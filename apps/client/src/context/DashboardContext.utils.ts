@@ -24,6 +24,12 @@ export const readLegacySeverityColors = (): boolean => {
 	}
 };
 
+// The window a dashboard starts with on a first visit or "New dashboard": today. An
+// installation with months of alerts then opens on what fired or was updated today
+// instead of the newest thousand of everything; "All time" is one click away in the
+// picker, and a saved dashboard keeps whatever window it stored.
+export const DEFAULT_TIME_RANGE: TimeRange = { from: null, to: null, preset: 'today' };
+
 // The state for a dashboard with no stored values of its own — first visit, or "New
 // dashboard". Every such path goes through here so they agree: the legacy per-browser
 // severity-colors preference applied everywhere, so a fresh draft keeps honouring it.

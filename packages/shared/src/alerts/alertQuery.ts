@@ -673,15 +673,39 @@ export interface AlertFacetsResult {
 // Faceted filtering, exactly as the sidebar computes it: an alert counts toward a
 // field's facet only if it passes every OTHER active filter (includes and "!field"
 // exclusions). A facet never constrains itself — neither its includes nor its
-// exclusions — so its own options stay fully visible. Computed over the RAW dataset:
-// the sidebar describes what filters WOULD show, so time window and search don't
-// constrain it.
+// exclusions — so its own options stay fully visible. Computed over the RAW dataset
+// inside the time window: the sidebar describes what filters WOULD show under the
+// window the user picked, so search doesn't constrain it but the window does.
+// The time window a facets request carries, as the list query does: the sidebar then
+// counts what the list under that window can show, so "Today" counts agree with the rows.
+export interface AlertFacetsWindow {
+	from?: string | null;
+	to?: string | null;
+}
+
+// The alerts inside a window, by the list's overlap test (started before the end, last
+// updated after the start). A fresh array only when a window is set; the per-array
+// memos below then apply to it. No episode rewrite: counts do not read startsAt.
+const alertsInWindow = (alerts: Alert[], window: AlertFacetsWindow | undefined): Alert[] => {
+	const from = window?.from ? new Date(window.from).getTime() : null;
+	const to = window?.to ? new Date(window.to).getTime() : null;
+	if (from === null && to === null) return alerts;
+	const start = from ?? 0;
+	const end = to ?? Number.POSITIVE_INFINITY;
+	return alerts.filter((alert) => {
+		const times = getAlertTimes(alert);
+		return times.startsAt <= end && times.updatedAt >= start;
+	});
+};
+
 export const computeAlertFacets = (
-	alerts: Alert[],
+	allAlerts: Alert[],
 	filters: AlertListFilters,
 	fields: string[] | undefined,
-	users: AlertOwnerInfo[]
+	users: AlertOwnerInfo[],
+	window?: AlertFacetsWindow
 ): AlertFacetsResult => {
+	const alerts = alertsInWindow(allAlerts, window);
 	let tagKeys = tagKeyInfos.get(alerts);
 	if (!tagKeys) {
 		tagKeys = collectAlertTagKeys(alerts);

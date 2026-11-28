@@ -136,7 +136,10 @@ export class AlertController {
 	async getAlertFacets(req: Request, res: Response) {
 		try {
 			const params = AlertFacetsParamsSchema.parse(req.query);
-			const result = await this.alertBL.getAlertFacets(params.filters ?? {}, params.fields);
+			const result = await this.alertBL.getAlertFacets(params.filters ?? {}, params.fields, {
+				from: params.from,
+				to: params.to,
+			});
 			return res.json({ success: true, data: result });
 		} catch (error) {
 			if (isZodError(error)) {
@@ -178,7 +181,10 @@ export class AlertController {
 	async getResolvedAlertFacets(req: Request, res: Response) {
 		try {
 			const params = AlertFacetsParamsSchema.parse(req.query);
-			const result = await this.alertBL.getResolvedAlertFacets(params.filters ?? {}, params.fields, params.from);
+			const result = await this.alertBL.getResolvedAlertFacets(params.filters ?? {}, params.fields, {
+				from: params.from,
+				to: params.to,
+			});
 			return res.json({ success: true, data: result });
 		} catch (error) {
 			if (isZodError(error)) {

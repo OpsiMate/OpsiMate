@@ -51,6 +51,7 @@ export const useAlerts = (query?: AlertQueryParams, options?: { refetchIntervalM
 		total,
 		isLoading: result.isLoading,
 		refetch: result.refetch,
+		dataUpdatedAt: result.dataUpdatedAt,
 		fetchNextPage: result.fetchNextPage,
 		hasNextPage: result.hasNextPage,
 		isFetchingNextPage: result.isFetchingNextPage,

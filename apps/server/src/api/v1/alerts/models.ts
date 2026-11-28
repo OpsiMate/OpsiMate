@@ -338,15 +338,17 @@ export const AlertAnalyticsParamsSchema = z
 		message: 'from must not be after to',
 	});
 
-export const AlertFacetsParamsSchema = z.object({
-	filters: FiltersParamSchema.optional(),
-	fields: FieldsParamSchema.optional(),
-	// Resolved facets only: the start of the window the sidebar describes. It selects the
-	// resolved list the counts come from (hot or archive, as for a page with this `from`);
-	// the time predicate itself is applied by the client PR that stacks on this one, which
-	// also keys the facet cache on the window.
-	from: z.iso.datetime({ offset: true }).optional(),
-});
+export const AlertFacetsParamsSchema = z
+	.object({
+		filters: FiltersParamSchema.optional(),
+		fields: FieldsParamSchema.optional(),
+		// The list's time window, so the sidebar counts match the rows under it.
+		from: z.iso.datetime({ offset: true }).optional(),
+		to: z.iso.datetime({ offset: true }).optional(),
+	})
+	.refine((params) => !params.from || !params.to || Date.parse(params.from) <= Date.parse(params.to), {
+		message: 'from must not be after to',
+	});
 
 export const AlertGroupsParamsSchema = z.object({
 	groupBy: FieldsParamSchema,

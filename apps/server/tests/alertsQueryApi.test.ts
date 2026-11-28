@@ -109,6 +109,25 @@ describe('GET /alerts/facets', () => {
 		expect(res.body.data.total).toBe(30);
 	});
 
+	test('a time window narrows the counts to the alerts the list shows under it', async () => {
+		// The fixture alerts all started within the last day; a window that starts
+		// tomorrow holds none of them, and one that starts long ago holds all of them.
+		const tomorrow = new Date(Date.now() + 24 * 3600_000).toISOString();
+		const longAgo = new Date(Date.now() - 365 * 24 * 3600_000).toISOString();
+		const none = await get(`/api/v1/alerts/facets?from=${encodeURIComponent(tomorrow)}`);
+		expect(none.status).toBe(200);
+		expect(none.body.data.total).toBe(0);
+		const all = await get(`/api/v1/alerts/facets?from=${encodeURIComponent(longAgo)}`);
+		expect(all.status).toBe(200);
+		expect(all.body.data.total).toBe(30);
+		expect(all.body.data.facets['tagKey:env']).toEqual({ prod: 10, staging: 20 });
+	});
+
+	test('a window with from after to is a 400', async () => {
+		const res = await get('/api/v1/alerts/facets?from=2026-02-01T00:00:00Z&to=2026-01-01T00:00:00Z');
+		expect(res.status).toBe(400);
+	});
+
 	test('omitting fields defaults to the base fields plus every tag key, and reports tag keys', async () => {
 		const res = await get('/api/v1/alerts/facets');
 		expect(res.status).toBe(200);

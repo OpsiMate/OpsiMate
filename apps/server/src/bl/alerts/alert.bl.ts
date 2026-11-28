@@ -54,6 +54,7 @@ import {
 	AlertListQuery,
 	AlertOwnerInfo,
 	applyAlertListQuery,
+	AlertFacetsWindow,
 	computeAlertFacets,
 	computeAlertGroupSummaries,
 	alertMatchesFilters,
@@ -277,12 +278,10 @@ export class AlertBL {
 		snapshotRefreshMs()
 	);
 	// Every resolved alert, for reads whose window reaches past the hot cutoff ("All
-	// time" on the Resolved tab, the parameterless snapshot, analytics, facets without a
-	// window). Dropped only by a write that moves an alert into or out of the resolved
-	// set (invalidateResolved); every other write marks it stale, so it rebuilds in the
-	// background at most once per refresh window and no click waits on it. Unused while
-	// the window is 0 — resolvedArchive() then hands out the hot list, which already
-	// holds everything.
+	// time" on the Resolved tab, the parameterless snapshot, analytics). Never dropped by
+	// a user action: writes only mark it stale, so it rebuilds in the background at most
+	// once per refresh window and no click waits on it. Unused while the window is 0 —
+	// resolvedArchive() then hands out the hot list, which already holds everything.
 	private readonly resolvedArchiveSnapshot = new SnapshotCache<Alert[]>(
 		() => this.computeResolvedAlerts(null),
 		resolvedSnapshotTtlMs(),
@@ -383,19 +382,7 @@ export class AlertBL {
 		this.markHistoryStale();
 	}
 
-	// A write that moves an alert into or out of the resolved set (resolve, unresolve,
-	// delete): both resolved lists drop, so an "All time" Resolved tab sees the move on
-	// its immediate refetch exactly like a windowed one does.
 	invalidateResolved(): void {
-		this.resolvedSnapshot.invalidate();
-		this.resolvedArchiveSnapshot.invalidate();
-		this.markHistoryStale();
-	}
-
-	// A write that changed a field on a resolved alert that is already there (owner,
-	// comment): the hot list drops, the archive is only marked stale. It rebuilds in the
-	// background within the refresh window, and no click waits on the whole history.
-	invalidateResolvedRow(): void {
 		this.resolvedSnapshot.invalidate();
 		this.resolvedArchiveSnapshot.markStale();
 		this.markHistoryStale();
@@ -405,7 +392,7 @@ export class AlertBL {
 	// dropped, the other one is left alone.
 	private async invalidateListHolding(alertId: string): Promise<void> {
 		if (await this.alertRepo.getAlert(alertId)) this.invalidateActive();
-		else this.invalidateResolvedRow();
+		else this.invalidateResolved();
 	}
 
 	// Incident membership is stamped on both lists. Members are nearly always active, so
@@ -536,33 +523,35 @@ export class AlertBL {
 
 	// Facets for the filter sidebar, computed over the RAW list (the sidebar describes
 	// what filters WOULD show — see computeAlertFacets).
-	async getAlertFacets(filters: Record<string, string[]>, fields?: string[]): Promise<AlertFacetsResult> {
+	async getAlertFacets(
+		filters: Record<string, string[]>,
+		fields?: string[],
+		window?: AlertFacetsWindow
+	): Promise<AlertFacetsResult> {
 		const [snapshot, owners] = await Promise.all([this.activeSnapshot.get(), this.ownersSnapshot.get()]);
-		const key = `${snapshot.etag}|${owners.etag}|${stableQueryKey({ filters, fields })}`;
+		const key = `${snapshot.etag}|${owners.etag}|${stableQueryKey({ filters, fields, window })}`;
 		const cached = this.facetsCache.get(key);
 		if (cached) return cached;
-		const result = computeAlertFacets(snapshot.value, filters, fields, owners.value);
+		const result = computeAlertFacets(snapshot.value, filters, fields, owners.value, window);
 		this.facetsCache.set(key, result);
 		return result;
 	}
 
-	// Resolved facets read the same list the resolved page for `from` reads (see
-	// resolvedSnapshotFor): the sidebar's counts and the MCP's filter vocabulary then
-	// describe exactly the rows a list call with that window returns. Without a window
-	// that is the archive — every resolved alert, as for the "All time" list.
+	// Resolved facets follow the request's window like the list does: a window inside the
+	// hot cutoff (or none) is counted over the hot list, an older one over the archive.
 	async getResolvedAlertFacets(
 		filters: Record<string, string[]>,
 		fields?: string[],
-		from?: string
+		window?: AlertFacetsWindow
 	): Promise<AlertFacetsResult> {
 		const [snapshot, owners] = await Promise.all([
-			this.resolvedSnapshotFor({ from }).get(),
+			this.resolvedSnapshotFor({ from: window?.from ?? undefined }).get(),
 			this.ownersSnapshot.get(),
 		]);
-		const key = `${snapshot.etag}|${owners.etag}|${stableQueryKey({ filters, fields })}`;
+		const key = `${snapshot.etag}|${owners.etag}|${stableQueryKey({ filters, fields, window })}`;
 		const cached = this.facetsCache.get(key);
 		if (cached) return cached;
-		const result = computeAlertFacets(snapshot.value, filters, fields, owners.value);
+		const result = computeAlertFacets(snapshot.value, filters, fields, owners.value, window);
 		this.facetsCache.set(key, result);
 		return result;
 	}
@@ -714,11 +703,9 @@ export class AlertBL {
 		try {
 			await this.alertHistoryRepo.recordEvent({ alertId, eventType, actorName, description });
 			// Only the events table changed; the analytics MTTA/responder numbers read it
-			// through this snapshot, so it is marked stale here too, for the writes that
-			// record an event without touching either alert table (e.g. an action run).
-			// Stale, not dropped: Insights tolerates a refresh-window lag, and a hard drop
-			// made every click re-read the whole events table (see invalidateActive).
-			this.eventTimesSnapshot.markStale();
+			// through this snapshot, so it must drop even when no alert-list write follows
+			// (e.g. an action run records an event without touching either alert table).
+			this.eventTimesSnapshot.invalidate();
 		} catch (error) {
 			logger.error(`Failed to record alert history event (${eventType}) for ${alertId}`, error);
 		}
@@ -1277,7 +1264,7 @@ export class AlertBL {
 				const takesOwnership = manualActor.id != null && Number.isFinite(Number(manualActor.id));
 				if (takesOwnership) {
 					await this.resolvedAlertRepo.updateResolvedAlertOwner(activeAlertId, Number(manualActor.id));
-					this.invalidateResolvedRow();
+					this.invalidateResolved();
 				}
 
 				// The alert as it now sits in the resolved table.
@@ -1629,7 +1616,7 @@ export class AlertBL {
 			const updated = isResolved
 				? await this.resolvedAlertRepo.updateResolvedAlertOwner(alertId, numericOwnerId)
 				: await this.alertRepo.updateAlertOwner(alertId, numericOwnerId);
-			if (isResolved) this.invalidateResolvedRow();
+			if (isResolved) this.invalidateResolved();
 			else this.invalidateActive();
 
 			if (updated) {
@@ -1718,7 +1705,7 @@ export class AlertBL {
 		await this.alertCommentsRepo.deleteComment(id, userId);
 		// The comment is gone, so the alert it belonged to is unknown here: both lists.
 		this.invalidateActive();
-		this.invalidateResolvedRow();
+		this.invalidateResolved();
 	}
 
 	async getCommentsByAlertId(alertId: string): Promise<AlertComment[]> {

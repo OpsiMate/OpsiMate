@@ -7,6 +7,7 @@ import {
 	loadFromStorage,
 	saveBaselineToStorage,
 	saveToStorage,
+	DEFAULT_TIME_RANGE,
 } from './DashboardContext.utils';
 
 import type { DashboardType } from '@OpsiMate/shared';
@@ -77,7 +78,7 @@ const defaultState: DashboardState = {
 	severityColors: false,
 	groupBy: [],
 	query: '',
-	timeRange: { from: null, to: null, preset: null },
+	timeRange: DEFAULT_TIME_RANGE,
 };
 
 const DashboardContext = createContext<DashboardContextType | undefined>(undefined);
