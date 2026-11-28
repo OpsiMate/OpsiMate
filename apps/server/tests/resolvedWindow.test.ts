@@ -73,9 +73,17 @@ describe('resolved window', () => {
 	});
 
 	test('the hot list keeps an ISO-stamped row from the cutoff day', async () => {
-		const res = await listResolved({ from: daysAgo(30).toISOString() });
+		// A start just inside the hot window routes to the hot list (asserted through the
+		// windowed read), whose day-boundary cutoff must keep the ISO row of that day.
+		const sinceSpy = vi.spyOn(ResolvedAlertRepository.prototype, 'getResolvedAlertsSince');
+		const allSpy = vi.spyOn(ResolvedAlertRepository.prototype, 'getAllResolvedAlerts');
+		const res = await listResolved({ from: daysAgo(29.75).toISOString() });
 		expect(res.status).toBe(200);
 		expect(ids(res.body)).toContain('iso-on-cutoff-day');
+		expect(sinceSpy).toHaveBeenCalled();
+		expect(allSpy).not.toHaveBeenCalled();
+		sinceSpy.mockRestore();
+		allSpy.mockRestore();
 	});
 
 	test('no window at all reads the archive: every resolved alert, old ones included', async () => {

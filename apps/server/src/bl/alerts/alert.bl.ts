@@ -396,11 +396,13 @@ export class AlertBL {
 
 	// Incident membership is stamped on both lists. Members are nearly always active, so
 	// the active list is dropped and the resolved ones are only marked stale: a resolved
-	// member's folder shows up on the Resolved tab within the refresh window.
+	// member's folder shows up on the Resolved tab within the refresh window. Membership
+	// changes also write history events (Insights reads those), hence the stale mark.
 	invalidateMemberships(): void {
 		this.activeSnapshot.invalidate();
 		this.resolvedSnapshot.markStale();
 		this.resolvedArchiveSnapshot.markStale();
+		this.markHistoryStale();
 	}
 
 	private markHistoryStale(): void {
