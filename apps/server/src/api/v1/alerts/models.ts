@@ -338,6 +338,15 @@ export const AlertAnalyticsParamsSchema = z
 		message: 'from must not be after to',
 	});
 
+// History drawer paging: newest first, `limit` entries (default 200, the drawer's page),
+// starting strictly before `before`. A flapping alert has thousands of transitions;
+// sending them all made the drawer "take forever" to paint.
+export const DEFAULT_HISTORY_PAGE = 200;
+export const AlertHistoryParamsSchema = z.object({
+	limit: z.coerce.number().int().min(1).max(1000).optional(),
+	before: z.iso.datetime({ offset: true }).optional(),
+});
+
 export const AlertFacetsParamsSchema = z
 	.object({
 		filters: FiltersParamSchema.optional(),

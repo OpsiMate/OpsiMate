@@ -229,7 +229,21 @@ export interface AppliedEnrichment {
 
 export interface AlertHistory {
 	alertId: string;
+	// Newest first. One page of the timeline (see nextBefore); the whole timeline when
+	// the request asked for no page.
 	data: AlertHistoryData[];
+	// Every entry the alert has, pages included.
+	total?: number;
+	// The date to pass as `before` for the next page of older entries; null when this
+	// page reached the oldest entry.
+	nextBefore?: string | null;
+}
+
+// How a history read is paged: `limit` entries newest first, starting strictly before
+// `before` (an ISO date from a previous page's nextBefore).
+export interface AlertHistoryPage {
+	limit?: number;
+	before?: string;
 }
 
 // An incident groups related alerts under one named umbrella. Membership is exclusive —

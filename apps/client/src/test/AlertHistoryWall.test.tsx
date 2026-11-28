@@ -2,7 +2,7 @@ import { AlertHistoryWall } from '@/components/Alerts/AlertDetails/AlertHistoryW
 import { AlertHistoryQueryState } from '@/components/Alerts/AlertDetails/hooks';
 import { AlertHistoryData, AlertHistoryEventType, AlertStatus } from '@OpsiMate/shared';
 import { fireEvent, screen } from '@testing-library/react';
-import { describe, expect, test } from 'vitest';
+import { describe, expect, test, vi } from 'vitest';
 import { render } from './test-utils';
 
 const entry = (overrides: Partial<AlertHistoryData>): AlertHistoryData => ({
@@ -61,6 +61,26 @@ describe('AlertHistoryWall', () => {
 
 		expect(screen.getByText('Alert started firing')).toBeInTheDocument();
 		expect(screen.queryByText('Alert silenced')).not.toBeInTheDocument();
+		expect(screen.getByText('1')).toBeInTheDocument();
+	});
+
+	test('older entries on the server show a Load older button that asks for the next page', () => {
+		const loadMore = vi.fn();
+		render(
+			<AlertHistoryWall
+				history={state({ data: { alertId: 'a', data: [entry({})], total: 500 }, hasMore: true, loadMore })}
+			/>
+		);
+
+		expect(screen.getByText('1+')).toBeInTheDocument();
+		fireEvent.click(screen.getByRole('button', { name: /load older entries/i }));
+		expect(loadMore).toHaveBeenCalledTimes(1);
+	});
+
+	test('no older entries means no Load older button', () => {
+		render(<AlertHistoryWall history={state({ data: { alertId: 'a', data: [entry({})] }, hasMore: false })} />);
+
+		expect(screen.queryByRole('button', { name: /load older entries/i })).not.toBeInTheDocument();
 		expect(screen.getByText('1')).toBeInTheDocument();
 	});
 });

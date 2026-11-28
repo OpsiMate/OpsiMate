@@ -10,6 +10,7 @@ import {
 	AlertCallbackEvent,
 	AlertComment,
 	AlertHistory,
+	AlertHistoryPage,
 	AlertHistoryData,
 	AlertHistoryEventType,
 	AlertStatus,
@@ -111,6 +112,9 @@ const resolvedSnapshotTtlMs = () =>
 // getAlertsConfig; read per rebuild so a test can change it without a restart.
 const resolvedWindowDays = () => getAlertsConfig().resolvedWindowDays;
 const DAY_MS = 24 * 60 * 60 * 1000;
+// A manual resolve's RESOLVED event and the trigger's status row for the same resolve
+// land within this of each other; the timeline shows one entry for the pair.
+const MANUAL_RESOLVE_WINDOW_MS = 10_000;
 
 const analyticsCacheTtlMs = () =>
 	Number(process.env.ALERTS_ANALYTICS_CACHE_TTL_MS ?? process.env.ALERTS_SNAPSHOT_TTL_MS ?? 15_000);
@@ -1521,7 +1525,10 @@ export class AlertBL {
 	}
 
 	// region history
-	async getAlertHistory(alertId: string): Promise<AlertHistory> {
+	// The full merged timeline, or one page of it (`page`): the merge still reads every
+	// row of this one alert (two indexed lookups, cheap even for thousands), then cuts the
+	// page, so a page is always a slice of the same ordering a full read would give.
+	async getAlertHistory(alertId: string, page?: AlertHistoryPage): Promise<AlertHistory> {
 		// Merge two sources: automatic status transitions (trigger-populated) and user-driven
 		// events (ownership, silencings, actions, comments), newest first.
 		const [statusHistory, events] = await Promise.all([
@@ -1542,12 +1549,26 @@ export class AlertBL {
 		// for manual resolves, without one for API/source-driven resolution. (Unresolve needs
 		// no counterpart: restoreAlert deletes the trigger's re-insert row, leaving the
 		// UNRESOLVED event as the transition's single record.)
-		const manualResolveTimes = eventEntries
-			.filter((e) => e.eventType === AlertHistoryEventType.RESOLVED)
-			.map((e) => new Date(e.date).getTime());
-		const coveredByManualResolve = (entry: { date: string; status?: AlertStatus }): boolean =>
-			entry.status !== AlertStatus.FIRING &&
-			manualResolveTimes.some((t) => Math.abs(t - new Date(toIsoUtc(entry.date)).getTime()) < 10_000);
+		// Manual-resolve instants bucketed by MANUAL_RESOLVE_WINDOW_MS, so each status row
+		// checks three buckets instead of every manual resolve (a flapping alert has
+		// thousands of each; the pairwise form was quadratic).
+		const manualResolveBuckets = new Map<number, number[]>();
+		for (const e of eventEntries) {
+			if (e.eventType !== AlertHistoryEventType.RESOLVED) continue;
+			const t = new Date(e.date).getTime();
+			const bucket = Math.floor(t / MANUAL_RESOLVE_WINDOW_MS);
+			(manualResolveBuckets.get(bucket) ?? manualResolveBuckets.set(bucket, []).get(bucket))?.push(t);
+		}
+		const coveredByManualResolve = (entry: { date: string; status?: AlertStatus }): boolean => {
+			if (entry.status === AlertStatus.FIRING || manualResolveBuckets.size === 0) return false;
+			const t = new Date(toIsoUtc(entry.date)).getTime();
+			const bucket = Math.floor(t / MANUAL_RESOLVE_WINDOW_MS);
+			for (const b of [bucket - 1, bucket, bucket + 1]) {
+				const times = manualResolveBuckets.get(b);
+				if (times && times.some((m) => Math.abs(m - t) < MANUAL_RESOLVE_WINDOW_MS)) return true;
+			}
+			return false;
+		};
 
 		// Exact-duplicate transitions collapse to one entry: unresolve re-inserts used to
 		// stamp the trigger row with the ORIGINAL starts_at, so older alerts carry several
@@ -1598,7 +1619,19 @@ export class AlertBL {
 		// Array.prototype.sort is stable.
 		data.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
 
-		return { alertId, data };
+		if (!page?.limit) return { alertId, data, total: data.length, nextBefore: null };
+
+		// One page: entries strictly older than `before`, then the first `limit` of them.
+		// The cursor is the oldest date on the page, so a page boundary inside a run of
+		// identical instants skips the rest of that run — the ms-exact tie a flapping alert
+		// can produce — which is the cost of a stateless cursor over a merged list.
+		const beforeMs = page.before ? new Date(page.before).getTime() : Number.POSITIVE_INFINITY;
+		const older = Number.isFinite(beforeMs)
+			? data.filter((entry) => new Date(entry.date).getTime() < beforeMs)
+			: data;
+		const items = older.slice(0, page.limit);
+		const nextBefore = older.length > items.length && items.length > 0 ? items[items.length - 1].date : null;
+		return { alertId, data: items, total: data.length, nextBefore };
 	}
 	// endregion
 

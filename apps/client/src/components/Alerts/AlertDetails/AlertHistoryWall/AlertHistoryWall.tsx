@@ -103,22 +103,25 @@ export const AlertHistoryWall = ({ history, timeRange }: AlertHistoryWallProps) 
 	const timeFiltered = useMemo(() => selectHistoryEntries(entries, timeRange), [entries, timeRange]);
 	const visible = useMemo(() => filterHistoryByLane(timeFiltered, lane), [timeFiltered, lane]);
 
-	// Export mirrors the timeline: same time window, same lane. The filename carries
-	// enough to tell exports apart without opening them.
-	const handleExport = (format: 'csv' | 'json') => {
+	// Export mirrors the timeline: same time window, same lane — over the WHOLE
+	// timeline, so pages not yet loaded are fetched first. The filename carries enough
+	// to tell exports apart without opening them.
+	const handleExport = async (format: 'csv' | 'json') => {
 		if (!historyData) return;
+		const all = history.hasMore && history.loadAll ? await history.loadAll() : entries;
+		const exported = filterHistoryByLane(selectHistoryEntries(all, timeRange), lane);
 		const stamp = new Date().toISOString().slice(0, 19).replace(/[T:]/g, '-');
 		// Alert ids come from external sources and can contain characters that are
 		// path separators or otherwise illegal in filenames.
 		const safeId = historyData.alertId.replace(/[^\w.-]+/g, '_');
 		const suffix = lane === 'all' ? '' : `-${lane}`;
 		if (format === 'csv') {
-			triggerDownload(`alert-history-${safeId}${suffix}-${stamp}.csv`, 'text/csv', historyToCsv(visible));
+			triggerDownload(`alert-history-${safeId}${suffix}-${stamp}.csv`, 'text/csv', historyToCsv(exported));
 		} else {
 			triggerDownload(
 				`alert-history-${safeId}${suffix}-${stamp}.json`,
 				'application/json',
-				historyToJson(visible)
+				historyToJson(exported)
 			);
 		}
 	};
@@ -129,8 +132,12 @@ export const AlertHistoryWall = ({ history, timeRange }: AlertHistoryWallProps) 
 				<History className="h-4 w-4 text-muted-foreground" />
 				<h3 className="font-semibold text-sm text-foreground">History</h3>
 				{visible.length > 0 && (
-					<span className="text-xs text-muted-foreground bg-muted px-1.5 py-0.5 rounded-full">
+					<span
+						className="text-xs text-muted-foreground bg-muted px-1.5 py-0.5 rounded-full"
+						title={history.hasMore ? 'Older entries are not loaded yet' : undefined}
+					>
 						{visible.length}
+						{history.hasMore ? '+' : ''}
 					</span>
 				)}
 				<div className="ml-auto flex items-center gap-1.5">
@@ -175,6 +182,16 @@ export const AlertHistoryWall = ({ history, timeRange }: AlertHistoryWallProps) 
 			<ScrollArea className="flex-1">
 				<div className="p-3">
 					<HistoryContent history={history} visible={visible} isFiltered={isFiltered} lane={lane} />
+					{history.hasMore && !history.isLoading && !history.isError && (
+						<button
+							type="button"
+							onClick={history.loadMore}
+							disabled={history.isLoadingMore}
+							className="mt-2 w-full rounded-md border border-border py-1.5 text-xs text-muted-foreground hover:text-foreground hover:bg-muted transition-colors disabled:opacity-50"
+						>
+							{history.isLoadingMore ? 'Loading older entries…' : 'Load older entries'}
+						</button>
+					)}
 				</div>
 			</ScrollArea>
 		</div>

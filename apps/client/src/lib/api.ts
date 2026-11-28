@@ -19,6 +19,7 @@ import {
 	ActionTestResult,
 	ActionType,
 	AlertHistory,
+	AlertHistoryPage,
 	AlertEnrichment,
 	AlertEnrichmentVersion,
 	MutePolicy,
@@ -462,8 +463,14 @@ export const alertsApi = {
 		return await apiRequest<{ alert: SharedAlert }>(`/alerts/${encodeURIComponent(alertId)}/read`, 'PATCH');
 	},
 
-	getAlertHistory: (alertId: string) => {
-		return apiRequest<AlertHistory>(`/alerts/${encodeURIComponent(alertId)}/history`, 'GET');
+	// One page of an alert's history, newest first (the server's default page without
+	// `page`); `before` is the previous page's nextBefore.
+	getAlertHistory: (alertId: string, page?: AlertHistoryPage) => {
+		const q = new URLSearchParams();
+		if (page?.limit) q.set('limit', String(page.limit));
+		if (page?.before) q.set('before', page.before);
+		const qs = q.toString();
+		return apiRequest<AlertHistory>(`/alerts/${encodeURIComponent(alertId)}/history${qs ? `?${qs}` : ''}`, 'GET');
 	},
 
 	// Insights aggregates; from=null means all time, tz buckets days/hours in the
