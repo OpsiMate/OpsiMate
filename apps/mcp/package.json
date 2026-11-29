@@ -38,7 +38,7 @@
 	"devDependencies": {
 		"@modelcontextprotocol/client": "2.4.0",
 		"@types/express": "^5.0.6",
-		"@types/node": "^26.6.6",
+		"@types/node": "^26.6.11",
 		"@types/supertest": "^7.2.1",
 		"eslint": "^10.15.0",
 		"supertest": "^7.3.2",
