@@ -138,35 +138,51 @@ describe('alerts snapshot cache over HTTP', () => {
 	});
 
 	test('a comment on a resolved alert drops the hot list but only marks the archive stale', async () => {
-		const hotQuery = {
-			sort: 'startsAt',
-			dir: 'desc',
-			limit: '100',
-			from: new Date(Date.now() - 3600_000).toISOString(),
-		};
-		const hotBefore = await app
-			.get('/api/v1/alerts/resolved')
-			.query(hotQuery)
-			.set('Authorization', `Bearer ${jwtToken}`);
-		const archiveBefore = await app.get('/api/v1/alerts/resolved').set('Authorization', `Bearer ${jwtToken}`);
-		const archiveRebuilds = vi.spyOn(ResolvedAlertRepository.prototype, 'getAllResolvedAlerts');
-
-		const commented = await app
-			.post('/api/v1/alerts/cache-alert-to-resolve/comments')
+		// Own alert, resolved here, so the test holds without the one before it.
+		insertAlert('cache-alert-commented', 'Cache Alert Commented');
+		const resolved = await app
+			.post('/api/v1/alerts/bulk')
 			.set('Authorization', `Bearer ${jwtToken}`)
-			.send({ comment: 'Looked into it' });
-		expect(commented.status).toBe(201);
+			.send({ action: 'resolve', ids: ['cache-alert-commented'] });
+		expect(resolved.body.data.succeeded).toBe(1);
+		// Date frozen (timers real, supertest needs them): the archive's refresh window
+		// cannot elapse mid-sequence, so a rebuild below could only come from the write.
+		vi.useFakeTimers({ toFake: ['Date'] });
+		const archiveRebuilds = vi.spyOn(ResolvedAlertRepository.prototype, 'getAllResolvedAlerts');
+		try {
+			const hotQuery = {
+				sort: 'startsAt',
+				dir: 'desc',
+				limit: '100',
+				from: new Date(Date.now() - 3600_000).toISOString(),
+			};
+			const hotBefore = await app
+				.get('/api/v1/alerts/resolved')
+				.query(hotQuery)
+				.set('Authorization', `Bearer ${jwtToken}`);
+			const archiveBefore = await app.get('/api/v1/alerts/resolved').set('Authorization', `Bearer ${jwtToken}`);
+			expect(archiveBefore.body.data.alerts.map((a: AlertIdRow) => a.id)).toContain('cache-alert-commented');
+			archiveRebuilds.mockClear();
 
-		const hotAfter = await app
-			.get('/api/v1/alerts/resolved')
-			.query(hotQuery)
-			.set('Authorization', `Bearer ${jwtToken}`);
-		expect(hotAfter.headers['etag']).not.toBe(hotBefore.headers['etag']);
-		// The archive is served as it was; its rebuild waits for the refresh window.
-		const archiveAfter = await app.get('/api/v1/alerts/resolved').set('Authorization', `Bearer ${jwtToken}`);
-		expect(archiveAfter.headers['etag']).toBe(archiveBefore.headers['etag']);
-		expect(archiveRebuilds).not.toHaveBeenCalled();
-		archiveRebuilds.mockRestore();
+			const commented = await app
+				.post('/api/v1/alerts/cache-alert-commented/comments')
+				.set('Authorization', `Bearer ${jwtToken}`)
+				.send({ comment: 'Looked into it' });
+			expect(commented.status).toBe(201);
+
+			const hotAfter = await app
+				.get('/api/v1/alerts/resolved')
+				.query(hotQuery)
+				.set('Authorization', `Bearer ${jwtToken}`);
+			expect(hotAfter.headers['etag']).not.toBe(hotBefore.headers['etag']);
+			// The archive is served as it was; its rebuild waits for the refresh window.
+			const archiveAfter = await app.get('/api/v1/alerts/resolved').set('Authorization', `Bearer ${jwtToken}`);
+			expect(archiveAfter.headers['etag']).toBe(archiveBefore.headers['etag']);
+			expect(archiveRebuilds).not.toHaveBeenCalled();
+		} finally {
+			archiveRebuilds.mockRestore();
+			vi.useRealTimers();
+		}
 	});
 
 	test('a webhook does not invalidate: the snapshot is served until the refresh window passes', async () => {
