@@ -108,15 +108,9 @@ export const AlertHistoryWall = ({ history, timeRange }: AlertHistoryWallProps) 
 	// to tell exports apart without opening them.
 	const handleExport = async (format: 'csv' | 'json') => {
 		if (!historyData) return;
-		let all = entries;
-		if (history.hasMore && history.loadAll) {
-			try {
-				all = await history.loadAll();
-			} catch {
-				// An older page failed to load: export what is loaded rather than nothing.
-				all = entries;
-			}
-		}
+		// The walk hands back what it gathered even when an older page failed, so the
+		// export holds every page that did load.
+		const all = history.hasMore && history.loadAll ? (await history.loadAll()).entries : entries;
 		const exported = filterHistoryByLane(selectHistoryEntries(all, timeRange), lane);
 		const stamp = new Date().toISOString().slice(0, 19).replace(/[T:]/g, '-');
 		// Alert ids come from external sources and can contain characters that are
@@ -195,9 +189,18 @@ export const AlertHistoryWall = ({ history, timeRange }: AlertHistoryWallProps) 
 							type="button"
 							onClick={history.loadMore}
 							disabled={history.isLoadingMore}
-							className="mt-2 w-full rounded-md border border-border py-1.5 text-xs text-muted-foreground hover:text-foreground hover:bg-muted transition-colors disabled:opacity-50"
+							className={cn(
+								'mt-2 w-full rounded-md border border-border py-1.5 text-xs transition-colors disabled:opacity-50',
+								history.loadMoreFailed
+									? 'text-destructive hover:bg-muted'
+									: 'text-muted-foreground hover:text-foreground hover:bg-muted'
+							)}
 						>
-							{history.isLoadingMore ? 'Loading older entries…' : 'Load older entries'}
+							{history.isLoadingMore
+								? 'Loading older entries…'
+								: history.loadMoreFailed
+									? "Couldn't load older entries. Retry"
+									: 'Load older entries'}
 						</button>
 					)}
 				</div>

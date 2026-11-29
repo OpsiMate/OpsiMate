@@ -1,7 +1,7 @@
 import { queryKeys } from '@/hooks/queries/queryKeys';
 import { alertsApi } from '@/lib/api';
 import { AlertHistory, AlertHistoryData } from '@OpsiMate/shared';
-import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
+import { InfiniteData, useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useMemo } from 'react';
 
 const fetchHistoryPage = async (alertId: string, cursor?: string): Promise<AlertHistory> => {
@@ -22,18 +22,30 @@ export const alertHistoryQueryOptions = (alertId: string) => ({
 	queryFn: async (): Promise<AlertHistory | null> => fetchHistoryPage(alertId),
 });
 
+// What an export walk came back with: the entries it has, and whether it reached the
+// oldest one. A page that fails ends the walk without losing what was loaded.
+export interface AlertHistoryWalk {
+	entries: AlertHistoryData[];
+	complete: boolean;
+}
+
 export interface AlertHistoryQueryState {
 	// null until the first successful fetch (or when the server sent nothing). `data`
 	// holds every page loaded so far, newest first.
 	data: AlertHistory | null;
 	isLoading: boolean;
+	// The timeline could not be loaded at all. An older page that fails is
+	// loadMoreFailed instead: the loaded entries stay on screen.
 	isError: boolean;
 	// Older entries exist on the server beyond what is loaded.
 	hasMore?: boolean;
 	isLoadingMore?: boolean;
+	loadMoreFailed?: boolean;
 	loadMore?: () => void;
-	// Fetches every remaining page and resolves with the whole timeline (for export).
-	loadAll?: () => Promise<AlertHistoryData[]>;
+	// Fetches every remaining page of the alert the drawer showed when it was called,
+	// for export. Bound to that alert: selecting another one mid-walk does not change
+	// what comes back.
+	loadAll?: () => Promise<AlertHistoryWalk>;
 }
 
 const pagesKey = (alertId: string) => [...queryKeys.alertHistory(alertId), 'pages'] as const;
@@ -48,6 +60,7 @@ const pagesKey = (alertId: string) => [...queryKeys.alertHistory(alertId), 'page
 // failed fetch.
 export const useAlertHistory = (alertId: string | undefined): AlertHistoryQueryState => {
 	const id = alertId ?? 'none';
+	const queryClient = useQueryClient();
 	const query = useInfiniteQuery({
 		queryKey: pagesKey(id),
 		queryFn: ({ pageParam }) => fetchHistoryPage(id, pageParam || undefined),
@@ -67,33 +80,56 @@ export const useAlertHistory = (alertId: string | undefined): AlertHistoryQueryS
 		};
 	}, [query.data]);
 
-	const { fetchNextPage, hasNextPage, isFetchingNextPage } = query;
+	const { fetchNextPage, hasNextPage, isFetching, isFetchingNextPage } = query;
+	// Gated on every fetch, not only the next-page one: a mutation's refetch of the
+	// newest page must not be cancelled by a page request landing on top of it.
 	const loadMore = useCallback(() => {
-		if (hasNextPage && !isFetchingNextPage) void fetchNextPage();
-	}, [fetchNextPage, hasNextPage, isFetchingNextPage]);
+		if (hasNextPage && !isFetching) void fetchNextPage();
+	}, [fetchNextPage, hasNextPage, isFetching]);
 
-	// Walks the remaining pages through the same query, so the loaded timeline and the
-	// export agree afterwards. A page that fails rejects the walk: fetchNextPage resolves
-	// with an error result and the pages already loaded stay, so looping on would ask
-	// for the same page again and again.
-	const loadAll = useCallback(async (): Promise<AlertHistoryData[]> => {
-		let result = query.data;
-		let more = hasNextPage;
-		while (more) {
-			const next = await fetchNextPage();
-			if (next.isError) throw next.error ?? new Error('Failed to fetch alert history');
-			result = next.data;
-			more = next.hasNextPage;
+	// Walks the remaining pages of THIS alert straight through the API, from the pages
+	// already loaded, and then stores the whole timeline under the alert's own key so
+	// the drawer (if it still shows this alert) holds everything the export did. Not
+	// through fetchNextPage: that follows whichever alert the hook observes when it is
+	// called, and the walk must stay with the alert it started on. A page that fails
+	// ends the walk with what was gathered and complete = false.
+	const loadedPages = query.data;
+	const loadAll = useCallback(async (): Promise<AlertHistoryWalk> => {
+		const walkId = id;
+		const pages = [...(loadedPages?.pages ?? [])];
+		let cursor = pages.length > 0 ? (pages[pages.length - 1].nextCursor ?? null) : null;
+		if (pages.length === 0) {
+			try {
+				const first = await fetchHistoryPage(walkId);
+				pages.push(first);
+				cursor = first.nextCursor ?? null;
+			} catch {
+				return { entries: [], complete: false };
+			}
 		}
-		return result?.pages.flatMap((page) => page.data) ?? [];
-	}, [fetchNextPage, hasNextPage, query.data]);
+		let complete = true;
+		while (cursor) {
+			try {
+				const page = await fetchHistoryPage(walkId, cursor);
+				pages.push(page);
+				cursor = page.nextCursor ?? null;
+			} catch {
+				complete = false;
+				break;
+			}
+		}
+		const pageParams = pages.map((page, index) => (index === 0 ? '' : (pages[index - 1].nextCursor ?? '')));
+		queryClient.setQueryData<InfiniteData<AlertHistory, string>>(pagesKey(walkId), { pages, pageParams });
+		return { entries: pages.flatMap((page) => page.data), complete };
+	}, [id, loadedPages, queryClient]);
 
 	return {
 		data,
 		isLoading: query.isLoading,
-		isError: query.isError,
+		isError: query.isError && !query.data,
 		hasMore: !!hasNextPage,
 		isLoadingMore: isFetchingNextPage,
+		loadMoreFailed: query.isError && !!query.data,
 		loadMore,
 		loadAll,
 	};

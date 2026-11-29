@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ReactNode } from 'react';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { AlertHistory, AlertHistoryEventType, AlertHistoryPage } from '@OpsiMate/shared';
-import { useAlertHistory } from '@/components/Alerts/AlertDetails/hooks/useAlertHistory';
+import { AlertHistoryWalk, useAlertHistory } from '@/components/Alerts/AlertDetails/hooks/useAlertHistory';
 
 interface HistoryResponse {
 	success: boolean;
@@ -70,27 +70,105 @@ describe('useAlertHistory paging', () => {
 		const { result } = renderHook(() => useAlertHistory('a'), { wrapper });
 		await waitFor(() => expect(result.current.data).not.toBeNull());
 
-		let all: Awaited<ReturnType<NonNullable<typeof result.current.loadAll>>> = [];
+		let walk: AlertHistoryWalk = { entries: [], complete: false };
 		await act(async () => {
-			all = (await result.current.loadAll?.()) ?? [];
+			walk = (await result.current.loadAll?.()) ?? walk;
 		});
-		expect(all).toHaveLength(6);
+		expect(walk.complete).toBe(true);
+		expect(walk.entries).toHaveLength(6);
 		expect(getAlertHistory).toHaveBeenCalledTimes(3);
-		await waitFor(() => expect(result.current.hasMore).toBe(false));
+		// The drawer now holds everything the export did.
+		await waitFor(() => expect(result.current.data?.data).toHaveLength(6));
+		expect(result.current.hasMore).toBe(false);
 	});
 
-	test('loadAll stops and rejects when an older page fails, instead of asking for it forever', async () => {
+	test('loadAll stops at a failed older page and hands back every page that did load', async () => {
+		getAlertHistory.mockImplementation(async (_id, page) =>
+			page?.cursor === 'c2' ? { success: false } : { success: true, data: pages[page?.cursor ?? ''] }
+		);
+		const { result } = renderHook(() => useAlertHistory('a'), { wrapper });
+		await waitFor(() => expect(result.current.data).not.toBeNull());
+
+		let walk: AlertHistoryWalk = { entries: [], complete: true };
+		await act(async () => {
+			walk = (await result.current.loadAll?.()) ?? walk;
+		});
+		expect(walk.complete).toBe(false);
+		// Page 1 (loaded) plus page 2 (fetched by the walk); page 3 failed once, no loop.
+		expect(walk.entries.map((e) => e.description)).toEqual(['event 9', 'event 8', 'event 7', 'event 6']);
+		expect(getAlertHistory).toHaveBeenCalledTimes(3);
+	});
+
+	test('loadAll stays with the alert it started on when another alert is selected mid-walk', async () => {
+		const bPage: AlertHistory = {
+			alertId: 'b',
+			data: [{ ...entry(1), description: 'b event' }],
+			total: 1,
+			nextCursor: null,
+		};
+		let releaseSecondPage: () => void = () => {};
+		const secondPageGate = new Promise<void>((resolve) => {
+			releaseSecondPage = resolve;
+		});
+		getAlertHistory.mockImplementation(async (id, page) => {
+			if (id === 'b') return { success: true, data: bPage };
+			if (page?.cursor === 'c1') await secondPageGate;
+			return { success: true, data: pages[page?.cursor ?? ''] };
+		});
+		const { result, rerender } = renderHook(({ id }) => useAlertHistory(id), {
+			wrapper,
+			initialProps: { id: 'a' },
+		});
+		await waitFor(() => expect(result.current.data?.alertId).toBe('a'));
+
+		let walk: Promise<AlertHistoryWalk> | undefined;
+		act(() => {
+			walk = result.current.loadAll?.();
+		});
+		rerender({ id: 'b' });
+		await waitFor(() => expect(result.current.data?.alertId).toBe('b'));
+		releaseSecondPage();
+		const done = await walk;
+		expect(done?.complete).toBe(true);
+		expect(done?.entries.map((e) => e.description)).toEqual([
+			'event 9',
+			'event 8',
+			'event 7',
+			'event 6',
+			'event 5',
+			'event 4',
+		]);
+	});
+
+	test('an older page that fails keeps the loaded entries and reports loadMoreFailed', async () => {
 		getAlertHistory.mockImplementation(async (_id, page) =>
 			page?.cursor ? { success: false } : { success: true, data: pages[''] }
 		);
 		const { result } = renderHook(() => useAlertHistory('a'), { wrapper });
 		await waitFor(() => expect(result.current.data).not.toBeNull());
 
-		await act(async () => {
-			await expect(result.current.loadAll?.()).rejects.toThrow();
+		act(() => result.current.loadMore?.());
+		await waitFor(() => expect(result.current.loadMoreFailed).toBe(true));
+		expect(result.current.isError).toBe(false);
+		expect(result.current.data?.data).toHaveLength(2);
+		expect(result.current.hasMore).toBe(true);
+	});
+
+	test('loadMore does not interrupt a fetch already in flight', async () => {
+		let releaseFirst: () => void = () => {};
+		const firstGate = new Promise<void>((resolve) => {
+			releaseFirst = resolve;
 		});
-		// One page call for the first page, one failed attempt at the second: no loop.
-		expect(getAlertHistory).toHaveBeenCalledTimes(2);
+		getAlertHistory.mockImplementation(async (_id, page) => {
+			if (!page?.cursor) await firstGate;
+			return { success: true, data: pages[page?.cursor ?? ''] };
+		});
+		const { result } = renderHook(() => useAlertHistory('a'), { wrapper });
+		// First page still loading: a loadMore now must be a no-op.
+		act(() => result.current.loadMore?.());
+		releaseFirst();
+		await waitFor(() => expect(result.current.data).not.toBeNull());
+		expect(getAlertHistory).toHaveBeenCalledTimes(1);
 	});
 
 	test('a failed fetch is an error, not an empty timeline', async () => {

@@ -77,6 +77,25 @@ describe('AlertHistoryWall', () => {
 		expect(loadMore).toHaveBeenCalledTimes(1);
 	});
 
+	test('a failed older page keeps the entries and turns the button into a retry', () => {
+		const loadMore = vi.fn();
+		render(
+			<AlertHistoryWall
+				history={state({
+					data: { alertId: 'a', data: [entry({})] },
+					hasMore: true,
+					loadMoreFailed: true,
+					loadMore,
+				})}
+			/>
+		);
+
+		expect(screen.getByText('Alert started firing')).toBeInTheDocument();
+		expect(screen.queryByText(/couldn't load history/i)).not.toBeInTheDocument();
+		fireEvent.click(screen.getByRole('button', { name: /couldn't load older entries\. retry/i }));
+		expect(loadMore).toHaveBeenCalledTimes(1);
+	});
+
 	test('no older entries means no Load older button', () => {
 		render(<AlertHistoryWall history={state({ data: { alertId: 'a', data: [entry({})] }, hasMore: false })} />);
 
