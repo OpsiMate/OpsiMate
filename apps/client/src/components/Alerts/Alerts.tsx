@@ -529,13 +529,12 @@ const Alerts = () => {
 					id: dashboardState.id,
 					...dashboardData,
 				});
+				markAsClean();
 			} else {
 				const result = await createDashboardMutation.mutateAsync(dashboardData);
-				if (result?.id) {
-					updateDashboardField('id', result.id);
-				}
+				// The new id becomes part of the saved version too (see markAsClean).
+				markAsClean(result?.id ? { id: result.id } : undefined);
 			}
-			markAsClean();
 			toast({
 				title: 'Dashboard saved',
 				description: 'Your changes have been saved successfully.',
