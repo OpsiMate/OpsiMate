@@ -37,6 +37,26 @@ describe('distributeWidths', () => {
 		}
 	});
 
+	it('shrunk widths sum to exactly the budget, never a pixel over', () => {
+		// The case from the field: eleven content columns, a budget the columns overshoot by
+		// one pixel when each is rounded on its own. Rounded sums used to come out 1px
+		// over the container, which flickered the horizontal scrollbar on Chrome/Windows.
+		const desired = { a: 120, b: 131, c: 137, d: 137, e: 211, f: 124, g: 103, h: 149, i: 160, j: 131, k: 136 };
+		const floors = Object.fromEntries(Object.keys(desired).map((col) => [col, 83]));
+		for (let available = 920; available <= 1538; available += 1) {
+			const result = distributeWidths(desired, floors, available);
+			const sum = Object.values(result).reduce((s, w) => s + w, 0);
+			expect(sum).toBe(available);
+			for (const w of Object.values(result)) expect(Number.isInteger(w)).toBe(true);
+		}
+	});
+
+	it('a fractional container budget is floored so the columns fit inside it', () => {
+		const result = distributeWidths({ a: 200, b: 150 }, { a: 100, b: 100 }, 250.7);
+		expect(result.a + result.b).toBe(250);
+		expect(distributeWidths({ a: 200, b: 150 }, { a: 100, b: 100 }, 349.9)).toEqual({ a: 199, b: 150 });
+	});
+
 	it('handles a single column', () => {
 		expect(distributeWidths({ a: 300 }, { a: 150 }, 200)).toEqual({ a: 200 });
 		expect(distributeWidths({ a: 300 }, { a: 150 }, 400)).toEqual({ a: 300 });
