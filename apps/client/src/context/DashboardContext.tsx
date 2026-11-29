@@ -53,7 +53,9 @@ interface DashboardContextType {
 	setInitialState: (state: DashboardState) => void;
 	updateDashboardField: <K extends keyof DashboardState>(field: K, value: DashboardState[K]) => void;
 	resetDashboard: () => void;
-	markAsClean: () => void;
+	// The open dashboard was just saved. `assigned` carries what the save itself set (the id
+	// of a newly created dashboard), applied to both the draft and the saved version.
+	markAsClean: (assigned?: Partial<DashboardState>) => void;
 	showUnsavedChangesDialog: boolean;
 	setShowUnsavedChangesDialog: (show: boolean) => void;
 	pendingNavigation: (() => void) | null;
@@ -89,7 +91,7 @@ const loadStartingPoint = () => {
 	const baseline = stored && stored.id === draft.id ? stored : null;
 	return {
 		draft,
-		baseline: baseline ?? loadFromStorage(defaultState),
+		baseline: baseline ?? structuredClone(draft),
 		// An edit made before the reload is still an unsaved change after it.
 		dirty: baseline !== null && dashboardsDiffer(draft, baseline),
 	};
@@ -157,10 +159,19 @@ export const DashboardProvider = ({ children }: { children: ReactNode }) => {
 		clearStorage();
 	}, []);
 
-	const markAsClean = useCallback(() => {
-		setInitialStateState(structuredClone(dashboardState));
-		setHasUserMadeChanges(false);
-	}, [dashboardState]);
+	const markAsClean = useCallback(
+		(assigned: Partial<DashboardState> = {}) => {
+			// The id of a just-created dashboard goes in here rather than through
+			// updateDashboardField first: this callback's dashboardState is still the one
+			// from before that update, so the saved version would keep id null while the
+			// draft got the new id — and after a reload a baseline with another id is
+			// ignored, which made the first edit after the first save look saved.
+			setInitialStateState(structuredClone({ ...dashboardState, ...assigned }));
+			setDashboardState((current) => ({ ...current, ...assigned }));
+			setHasUserMadeChanges(false);
+		},
+		[dashboardState]
+	);
 
 	const confirmNavigation = useCallback(() => {
 		if (pendingNavigation) {

@@ -82,6 +82,25 @@ describe('after a reload', () => {
 		first.unmount();
 		expect(mount().result.current.isDirty).toBe(true);
 	});
+
+	test('the first edit after the first save of a new dashboard stays unsaved', () => {
+		// The save returns the new id, which has to land in the saved version too: a saved
+		// version without it reads, after a reload, as belonging to another dashboard.
+		const first = mount();
+		act(() => first.result.current.resetDashboard());
+		act(() => first.result.current.updateDashboardField('name', 'Brand new'));
+		act(() => first.result.current.markAsClean({ id: '42' }));
+		expect(first.result.current.dashboardState.id).toBe('42');
+		expect(first.result.current.initialState.id).toBe('42');
+		expect(first.result.current.isDirty).toBe(false);
+		act(() => first.result.current.updateDashboardField('query', 'disk'));
+		expect(first.result.current.isDirty).toBe(true);
+		first.unmount();
+
+		const { result } = mount();
+		expect(result.current.dashboardState.query).toBe('disk');
+		expect(result.current.isDirty).toBe(true);
+	});
 });
 
 describe('after a reload, nothing is pending when', () => {
