@@ -245,6 +245,10 @@ const Alerts = () => {
 		};
 	}, [isRollingWindow]);
 
+	// The alert open in the details panel; declared here because the resolved query
+	// below depends on it.
+	const [selectedAlert, setSelectedAlert] = useState<Alert | null>(null);
+
 	const baseQuery = useMemo(() => {
 		const window = toCoarseWindow(dashboardState.timeRange);
 		return {
@@ -272,16 +276,6 @@ const Alerts = () => {
 		() => ({ ...baseQuery, limit: activeGroupLoadAll ? undefined : SERVER_PAGE_SIZE }),
 		[baseQuery, activeGroupLoadAll]
 	);
-	// A tab that does not show resolved alerts asks for one row: the response still
-	// carries the true total for the tab dropdown, and the Active tab's first paint no
-	// longer downloads a page of resolved alerts nobody is looking at.
-	const resolvedQuery = useMemo(
-		() => ({
-			...baseQuery,
-			limit: resolvedGroupLoadAll ? undefined : resolvedViewed ? SERVER_PAGE_SIZE : 1,
-		}),
-		[baseQuery, resolvedGroupLoadAll, resolvedViewed]
-	);
 
 	// The active list's ACTUAL poll cadence, shared with every count that must stay in
 	// step with it (split panes, status-aware tab count). Grouping slows the list to
@@ -298,6 +292,22 @@ const Alerts = () => {
 		fetchNextPage: fetchMoreActive,
 		hasNextPage: hasMoreActive,
 	} = useAlerts(activeQuery, { refetchIntervalMs: activeListPollMs });
+	// A tab that does not show resolved alerts asks for one row: the response still
+	// carries the true total for the tab dropdown, and the Active tab's first paint no
+	// longer downloads a page of resolved alerts nobody is looking at. The exception is
+	// an open details panel whose alert has left the active list (it resolved, or was
+	// deleted): the panel decides "active or resolved" by looking the id up in the
+	// resolved rows, so that page is fetched whole until the panel closes.
+	const openAlertLeftActive =
+		selectedAlert !== null && !isLoading && !alerts.some((alert) => alert.id === selectedAlert.id);
+	const resolvedQuery = useMemo(
+		() => ({
+			...baseQuery,
+			limit: resolvedGroupLoadAll ? undefined : resolvedViewed || openAlertLeftActive ? SERVER_PAGE_SIZE : 1,
+		}),
+		[baseQuery, resolvedGroupLoadAll, resolvedViewed, openAlertLeftActive]
+	);
+
 	const {
 		data: resolvedAlerts = [],
 		total: resolvedTotal,
@@ -391,7 +401,6 @@ const Alerts = () => {
 	useEffect(() => {
 		setAllMatchingSelected(false);
 	}, [activeTab, dashboardState.filters, dashboardState.query, dashboardState.timeRange]);
-	const [selectedAlert, setSelectedAlert] = useState<Alert | null>(null);
 	// A press on empty space lets the selection go (and closes the details), like a plain
 	// click took it: see useClickAwayDeselect for what counts as "away".
 	useClickAwayDeselect({
