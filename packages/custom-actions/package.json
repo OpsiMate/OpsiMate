@@ -26,7 +26,7 @@
     "*": "prettier --write --ignore-unknown"
   },
   "devDependencies": {
-    "@types/node": "^26.6.6",
+    "@types/node": "^26.6.11",
     "eslint": "^10.15.0",
     "typescript": "^5.9.3",
     "vite": "^8.3.8",
