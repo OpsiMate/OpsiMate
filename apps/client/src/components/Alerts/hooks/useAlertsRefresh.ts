@@ -1,11 +1,13 @@
 import { useToast } from '@/hooks/use-toast';
 import { QueryObserverResult, RefetchOptions } from '@tanstack/react-query';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 export interface UseAlertsRefreshOptions {
-	// The query's dataUpdatedAt: every successful fetch, polled or manual, moves the
-	// "last refreshed" stamp. 0 (no data yet) leaves the mount time in place.
-	dataUpdatedAt?: number;
+	// The query's fetch state: a fetch that ends without an error moves the "last
+	// refreshed" stamp. Not dataUpdatedAt — optimistic cache writes bump that too, and
+	// a rolled-back bulk action must not read as a fresh server answer.
+	isFetching?: boolean;
+	isError?: boolean;
 }
 
 // The manual refresh button and the "last refreshed" stamp. Polling itself is the
@@ -18,11 +20,14 @@ export const useAlertsRefresh = (
 	const [lastRefresh, setLastRefresh] = useState<Date>(new Date());
 	const [isRefreshing, setIsRefreshing] = useState(false);
 	const { toast } = useToast();
-	const dataUpdatedAt = options?.dataUpdatedAt ?? 0;
+	const isFetching = options?.isFetching ?? false;
+	const isError = options?.isError ?? false;
+	const wasFetching = useRef(false);
 
 	useEffect(() => {
-		if (dataUpdatedAt > 0) setLastRefresh(new Date(dataUpdatedAt));
-	}, [dataUpdatedAt]);
+		if (wasFetching.current && !isFetching && !isError) setLastRefresh(new Date());
+		wasFetching.current = isFetching;
+	}, [isFetching, isError]);
 
 	const handleManualRefresh = async () => {
 		setIsRefreshing(true);

@@ -115,20 +115,41 @@ describe("useAlertsRefresh and the query's own polling", () => {
 		expect(refetch).not.toHaveBeenCalled();
 	});
 
-	test("lastRefresh follows the query's dataUpdatedAt, so a poll moves the stamp", () => {
+	test('a fetch that ends without an error moves the stamp, so a poll counts', () => {
 		const refetch = vi.fn().mockResolvedValue(resultOf({ status: 'success' }));
-		const { result, rerender } = renderHook(({ dataUpdatedAt }) => useAlertsRefresh(refetch, { dataUpdatedAt }), {
-			initialProps: { dataUpdatedAt: 0 },
-		});
+		const { result, rerender } = renderHook(
+			({ isFetching, isError }) => useAlertsRefresh(refetch, { isFetching, isError }),
+			{ initialProps: { isFetching: false, isError: false } }
+		);
 		expect(result.current.lastRefresh).toEqual(START);
 
-		rerender({ dataUpdatedAt: LATER.getTime() });
+		rerender({ isFetching: true, isError: false });
+		expect(result.current.lastRefresh).toEqual(START);
+		vi.setSystemTime(LATER);
+		rerender({ isFetching: false, isError: false });
 		expect(result.current.lastRefresh).toEqual(LATER);
 	});
 
-	test('no data yet (dataUpdatedAt 0) keeps the mount time', () => {
+	test('a fetch that ends in an error leaves the stamp alone', () => {
+		const refetch = vi.fn().mockResolvedValue(resultOf({ status: 'error' }));
+		const { result, rerender } = renderHook(
+			({ isFetching, isError }) => useAlertsRefresh(refetch, { isFetching, isError }),
+			{ initialProps: { isFetching: true, isError: false } }
+		);
+		vi.setSystemTime(LATER);
+		rerender({ isFetching: false, isError: true });
+		expect(result.current.lastRefresh).toEqual(START);
+	});
+
+	test('a cache write with no fetch (an optimistic update) does not move the stamp', () => {
 		const refetch = vi.fn().mockResolvedValue(resultOf({ status: 'success' }));
-		const { result } = renderHook(() => useAlertsRefresh(refetch, { dataUpdatedAt: 0 }));
+		const { result, rerender } = renderHook(
+			({ isFetching, isError }) => useAlertsRefresh(refetch, { isFetching, isError }),
+			{ initialProps: { isFetching: false, isError: false } }
+		);
+		vi.setSystemTime(LATER);
+		// Nothing fetched: isFetching never went true, whatever the cache did.
+		rerender({ isFetching: false, isError: false });
 		expect(result.current.lastRefresh).toEqual(START);
 	});
 });

@@ -288,7 +288,8 @@ const Alerts = () => {
 		total: activeTotal,
 		isLoading,
 		refetch,
-		dataUpdatedAt: activeUpdatedAt,
+		isFetching: isFetchingActive,
+		isError: isErrorActive,
 		fetchNextPage: fetchMoreActive,
 		hasNextPage: hasMoreActive,
 	} = useAlerts(activeQuery, { refetchIntervalMs: activeListPollMs });
@@ -313,7 +314,8 @@ const Alerts = () => {
 		total: resolvedTotal,
 		isLoading: isLoadingResolved,
 		refetch: refetchResolved,
-		dataUpdatedAt: resolvedUpdatedAt,
+		isFetching: isFetchingResolved,
+		isError: isErrorResolved,
 		fetchNextPage: fetchMoreResolved,
 		hasNextPage: hasMoreResolved,
 	} = useResolvedAlerts(resolvedQuery, {
@@ -470,13 +472,13 @@ const Alerts = () => {
 		lastRefresh: lastRefreshActive,
 		isRefreshing: isRefreshingActive,
 		handleManualRefresh: handleManualRefreshActive,
-	} = useAlertsRefresh(refetch, { dataUpdatedAt: activeUpdatedAt });
+	} = useAlertsRefresh(refetch, { isFetching: isFetchingActive, isError: isErrorActive });
 
 	const {
 		lastRefresh: lastRefreshResolved,
 		isRefreshing: isRefreshingResolved,
 		handleManualRefresh: handleManualRefreshResolved,
-	} = useAlertsRefresh(refetchResolved, { dataUpdatedAt: resolvedUpdatedAt });
+	} = useAlertsRefresh(refetchResolved, { isFetching: isFetchingResolved, isError: isErrorResolved });
 
 	const lastRefresh = activeTab === AlertTab.Resolved ? lastRefreshResolved : lastRefreshActive;
 	const isRefreshing =
