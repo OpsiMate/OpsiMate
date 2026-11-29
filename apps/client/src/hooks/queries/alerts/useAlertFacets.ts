@@ -3,13 +3,22 @@ import { ALERT_FACETS_POLL_MS } from '@/lib/pollIntervals';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { queryKeys } from '../queryKeys';
 
+export interface UseAlertFacetsOptions extends AlertFacetsOptions {
+	// False keeps the request from being sent at all (a list the current tab does not
+	// show); the hook then reports no data instead of fetching counts nobody reads.
+	enabled?: boolean;
+}
+
 // Faceted sidebar counts, tag keys and the silenced total, computed server-side over
-// the RAW dataset — the sidebar describes what filters WOULD show, so it must not be
-// limited to the filtered page the table loaded. The playground serves this from a
-// mock handler over the same shared engine.
-export const useAlertFacets = (filters: Record<string, string[]>, options?: AlertFacetsOptions) => {
+// the RAW dataset inside the dashboard's time window — the sidebar describes what
+// filters WOULD show, so it must not be limited to the filtered page the table loaded,
+// but it does follow the window so its counts match the rows. The playground serves
+// this from a mock handler over the same shared engine.
+export const useAlertFacets = (filters: Record<string, string[]>, options?: UseAlertFacetsOptions) => {
+	const window = { from: options?.from ?? null, to: options?.to ?? null };
 	return useQuery<AlertFacetsResponse>({
-		queryKey: [...queryKeys.alerts, 'facets', options?.resolved ? 'resolved' : 'active', filters],
+		queryKey: [...queryKeys.alerts, 'facets', options?.resolved ? 'resolved' : 'active', filters, window],
+		enabled: options?.enabled ?? true,
 		queryFn: async () => {
 			const response = await alertsApi.getAlertFacets(filters, options);
 			if (!response.success || !response.data) {

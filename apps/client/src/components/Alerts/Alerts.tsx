@@ -245,6 +245,10 @@ const Alerts = () => {
 		};
 	}, [isRollingWindow]);
 
+	// The alert open in the details panel; declared here because the resolved query
+	// below depends on it.
+	const [selectedAlert, setSelectedAlert] = useState<Alert | null>(null);
+
 	const baseQuery = useMemo(() => {
 		const window = toCoarseWindow(dashboardState.timeRange);
 		return {
@@ -272,10 +276,6 @@ const Alerts = () => {
 		() => ({ ...baseQuery, limit: activeGroupLoadAll ? undefined : SERVER_PAGE_SIZE }),
 		[baseQuery, activeGroupLoadAll]
 	);
-	const resolvedQuery = useMemo(
-		() => ({ ...baseQuery, limit: resolvedGroupLoadAll ? undefined : SERVER_PAGE_SIZE }),
-		[baseQuery, resolvedGroupLoadAll]
-	);
 
 	// The active list's ACTUAL poll cadence, shared with every count that must stay in
 	// step with it (split panes, status-aware tab count). Grouping slows the list to
@@ -288,18 +288,41 @@ const Alerts = () => {
 		total: activeTotal,
 		isLoading,
 		refetch,
+		isFetching: isFetchingActive,
+		isError: isErrorActive,
 		fetchNextPage: fetchMoreActive,
 		hasNextPage: hasMoreActive,
 	} = useAlerts(activeQuery, { refetchIntervalMs: activeListPollMs });
+	// A tab that does not show resolved alerts asks for one row: the response still
+	// carries the true total for the tab dropdown, and the Active tab's first paint no
+	// longer downloads a page of resolved alerts nobody is looking at. The exception is
+	// an open details panel whose alert has left the active list (it resolved, or was
+	// deleted): the panel decides "active or resolved" by looking the id up in the
+	// resolved rows, so that page is fetched whole until the panel closes.
+	const openAlertLeftActive =
+		selectedAlert !== null && !isLoading && !alerts.some((alert) => alert.id === selectedAlert.id);
+	const resolvedQuery = useMemo(
+		() => ({
+			...baseQuery,
+			limit: resolvedGroupLoadAll ? undefined : resolvedViewed || openAlertLeftActive ? SERVER_PAGE_SIZE : 1,
+		}),
+		[baseQuery, resolvedGroupLoadAll, resolvedViewed, openAlertLeftActive]
+	);
+
 	const {
 		data: resolvedAlerts = [],
 		total: resolvedTotal,
 		isLoading: isLoadingResolved,
 		refetch: refetchResolved,
+		isFetching: isFetchingResolved,
+		isError: isErrorResolved,
 		fetchNextPage: fetchMoreResolved,
 		hasNextPage: hasMoreResolved,
 	} = useResolvedAlerts(resolvedQuery, {
-		refetchIntervalMs: isGrouping && resolvedViewed ? GROUPED_ALERTS_POLL_MS : undefined,
+		// Viewed, the resolved list polls like the active one; off-screen it keeps its
+		// slow cadence (the one-row count above). Grouping slows it like the active list.
+		refetchIntervalMs:
+			isGrouping && resolvedViewed ? GROUPED_ALERTS_POLL_MS : resolvedViewed ? ACTIVE_ALERTS_POLL_MS : undefined,
 	});
 	lastActiveTotal.current = activeTotal;
 	lastResolvedTotal.current = resolvedTotal;
@@ -380,7 +403,6 @@ const Alerts = () => {
 	useEffect(() => {
 		setAllMatchingSelected(false);
 	}, [activeTab, dashboardState.filters, dashboardState.query, dashboardState.timeRange]);
-	const [selectedAlert, setSelectedAlert] = useState<Alert | null>(null);
 	// A press on empty space lets the selection go (and closes the details), like a plain
 	// click took it: see useClickAwayDeselect for what counts as "away".
 	useClickAwayDeselect({
@@ -409,9 +431,16 @@ const Alerts = () => {
 	// would shrink the sidebar to what's already visible. Three variants because each
 	// view facets under its own effective filters. The client derivation stays as the
 	// fallback (facets request in flight or failed).
-	const activeFacets = useAlertFacets(dashboardState.filters);
-	const suspendedActiveFacets = useAlertFacets(statusSuspendedFilters);
-	const resolvedFacets = useAlertFacets(statusSuspendedFilters, { resolved: true });
+	// Every variant carries the list's coarse window, so a count never disagrees with the
+	// rows under it; the resolved counts are only fetched for a tab that shows resolved.
+	const facetsWindow = useMemo(() => ({ from: baseQuery.from, to: baseQuery.to }), [baseQuery.from, baseQuery.to]);
+	const activeFacets = useAlertFacets(dashboardState.filters, facetsWindow);
+	const suspendedActiveFacets = useAlertFacets(statusSuspendedFilters, facetsWindow);
+	const resolvedFacets = useAlertFacets(statusSuspendedFilters, {
+		...facetsWindow,
+		resolved: true,
+		enabled: resolvedViewed,
+	});
 
 	const clientTagKeys = useAlertTagKeys(allAlerts);
 	const tagKeys = useMemo(() => {
@@ -439,23 +468,17 @@ const Alerts = () => {
 		return updatedAlert || selectedAlert;
 	}, [selectedAlert, allAlerts]);
 
-	const shouldPauseRefresh = showDashboardSettings || showSaveAs;
-
 	const {
 		lastRefresh: lastRefreshActive,
 		isRefreshing: isRefreshingActive,
 		handleManualRefresh: handleManualRefreshActive,
-	} = useAlertsRefresh(refetch, {
-		shouldPause: shouldPauseRefresh || (activeTab !== AlertTab.Active && activeTab !== AlertTab.All),
-	});
+	} = useAlertsRefresh(refetch, { isFetching: isFetchingActive, isError: isErrorActive });
 
 	const {
 		lastRefresh: lastRefreshResolved,
 		isRefreshing: isRefreshingResolved,
 		handleManualRefresh: handleManualRefreshResolved,
-	} = useAlertsRefresh(refetchResolved, {
-		shouldPause: shouldPauseRefresh || (activeTab !== AlertTab.Resolved && activeTab !== AlertTab.All),
-	});
+	} = useAlertsRefresh(refetchResolved, { isFetching: isFetchingResolved, isError: isErrorResolved });
 
 	const lastRefresh = activeTab === AlertTab.Resolved ? lastRefreshResolved : lastRefreshActive;
 	const isRefreshing =
@@ -529,13 +552,12 @@ const Alerts = () => {
 					id: dashboardState.id,
 					...dashboardData,
 				});
+				markAsClean();
 			} else {
 				const result = await createDashboardMutation.mutateAsync(dashboardData);
-				if (result?.id) {
-					updateDashboardField('id', result.id);
-				}
+				// The new id becomes part of the saved version too (see markAsClean).
+				markAsClean(result?.id ? { id: result.id } : undefined);
 			}
-			markAsClean();
 			toast({
 				title: 'Dashboard saved',
 				description: 'Your changes have been saved successfully.',

@@ -28,7 +28,24 @@ export const Dashboards = () => {
 	const deleteDashboardMutation = useDeleteDashboard();
 	const addTagMutation = useAddTagToDashboard();
 	const removeTagMutation = useRemoveTagFromDashboard();
-	const { setInitialState, resetDashboard } = useDashboard();
+	const { setInitialState, resetDashboard, isDirty, setPendingNavigation, setShowUnsavedChangesDialog } =
+		useDashboard();
+
+	// Opening another dashboard (or a new one) replaces the open one, so unsaved changes to
+	// it go through the same "unsaved changes" prompt as the Alerts page's dashboard picker.
+	// Without it, a click here dropped them silently.
+	const afterUnsavedCheck = useCallback(
+		(open: () => void) => {
+			if (isDirty) {
+				// An updater: the state holds a function, so it is wrapped to be stored, not called.
+				setPendingNavigation(() => open);
+				setShowUnsavedChangesDialog(true);
+			} else {
+				open();
+			}
+		},
+		[isDirty, setPendingNavigation, setShowUnsavedChangesDialog]
+	);
 
 	const [searchTerm, setSearchTerm] = useState('');
 	const [selectedTagFilters, setSelectedTagFilters] = useState<number[]>([]);
@@ -87,27 +104,29 @@ export const Dashboards = () => {
 			// serializeTimeRange(undefined) — a blank white page, since the provider sits
 			// above the ErrorBoundary) and wiped columnOrder to [] — discarding the saved
 			// arrangement whenever a dashboard was opened from this page.
-			setInitialState({
-				id: dashboard.id,
-				name: dashboard.name,
-				type: dashboard.type,
-				description: dashboard.description || '',
-				visibleColumns: dashboard.visibleColumns || [],
-				filters: dashboard.filters || {},
-				columnOrder: dashboard.columnOrder || [],
-				columnWidths: dashboard.columnWidths || {},
-				splitByAssignment: dashboard.splitByAssignment ?? false,
-				// ?? not ||: a dashboard saved with severity colors explicitly OFF must stay
-				// off, and only a dashboard with no opinion at all falls back to the legacy
-				// per-browser preference.
-				severityColors: dashboard.severityColors ?? readLegacySeverityColors(),
-				groupBy: dashboard.groupBy || [],
-				query: dashboard.query || '',
-				timeRange: deserializeTimeRange(dashboard.timeRange),
+			afterUnsavedCheck(() => {
+				setInitialState({
+					id: dashboard.id,
+					name: dashboard.name,
+					type: dashboard.type,
+					description: dashboard.description || '',
+					visibleColumns: dashboard.visibleColumns || [],
+					filters: dashboard.filters || {},
+					columnOrder: dashboard.columnOrder || [],
+					columnWidths: dashboard.columnWidths || {},
+					splitByAssignment: dashboard.splitByAssignment ?? false,
+					// ?? not ||: a dashboard saved with severity colors explicitly OFF must stay
+					// off, and only a dashboard with no opinion at all falls back to the legacy
+					// per-browser preference.
+					severityColors: dashboard.severityColors ?? readLegacySeverityColors(),
+					groupBy: dashboard.groupBy || [],
+					query: dashboard.query || '',
+					timeRange: deserializeTimeRange(dashboard.timeRange),
+				});
+				navigate(`${ROUTES.alerts}${location.search}`);
 			});
-			navigate(`${ROUTES.alerts}${location.search}`);
 		},
-		[navigate, setInitialState, location.search]
+		[afterUnsavedCheck, navigate, setInitialState, location.search]
 	);
 
 	const handleDeleteDashboard = useCallback(
@@ -168,9 +187,11 @@ export const Dashboards = () => {
 	);
 
 	const handleCreateDashboard = useCallback(() => {
-		resetDashboard();
-		navigate(`${ROUTES.alerts}${location.search}`);
-	}, [navigate, resetDashboard, location.search]);
+		afterUnsavedCheck(() => {
+			resetDashboard();
+			navigate(`${ROUTES.alerts}${location.search}`);
+		});
+	}, [afterUnsavedCheck, navigate, resetDashboard, location.search]);
 
 	return (
 		<DashboardLayout>

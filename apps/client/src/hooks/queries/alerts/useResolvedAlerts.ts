@@ -34,6 +34,8 @@ export const useResolvedAlerts = (query?: AlertQueryParams, options?: { refetchI
 		total,
 		isLoading: result.isLoading,
 		refetch: result.refetch,
+		isFetching: result.isFetching,
+		isError: result.isError,
 		fetchNextPage: result.fetchNextPage,
 		hasNextPage: result.hasNextPage,
 		isFetchingNextPage: result.isFetchingNextPage,

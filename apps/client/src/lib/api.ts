@@ -19,6 +19,7 @@ import {
 	ActionTestResult,
 	ActionType,
 	AlertHistory,
+	AlertHistoryPage,
 	AlertEnrichment,
 	AlertEnrichmentVersion,
 	MutePolicy,
@@ -324,6 +325,9 @@ export interface AlertFacetsResponse {
 
 export interface AlertFacetsOptions {
 	resolved?: boolean;
+	// The list's coarse time window, so the sidebar counts what the rows under it show.
+	from?: string | null;
+	to?: string | null;
 }
 
 const alertQueryString = (params?: AlertQueryParams): string => {
@@ -421,6 +425,8 @@ export const alertsApi = {
 	): Promise<ApiResponse<AlertFacetsResponse>> {
 		const q = new URLSearchParams();
 		if (Object.keys(filters).length > 0) q.set('filters', JSON.stringify(filters));
+		if (options?.from) q.set('from', options.from);
+		if (options?.to) q.set('to', options.to);
 		const base = options?.resolved ? '/alerts/resolved/facets' : '/alerts/facets';
 		const qs = q.toString();
 		return await apiRequest<AlertFacetsResponse>(`${base}${qs ? `?${qs}` : ''}`);
@@ -457,8 +463,14 @@ export const alertsApi = {
 		return await apiRequest<{ alert: SharedAlert }>(`/alerts/${encodeURIComponent(alertId)}/read`, 'PATCH');
 	},
 
-	getAlertHistory: (alertId: string) => {
-		return apiRequest<AlertHistory>(`/alerts/${encodeURIComponent(alertId)}/history`, 'GET');
+	// One page of an alert's history, newest first (the server's default page without
+	// `page`); `cursor` is the previous page's nextCursor.
+	getAlertHistory: (alertId: string, page?: AlertHistoryPage) => {
+		const q = new URLSearchParams();
+		if (page?.limit) q.set('limit', String(page.limit));
+		if (page?.cursor) q.set('cursor', page.cursor);
+		const qs = q.toString();
+		return apiRequest<AlertHistory>(`/alerts/${encodeURIComponent(alertId)}/history${qs ? `?${qs}` : ''}`, 'GET');
 	},
 
 	// Insights aggregates; from=null means all time, tz buckets days/hours in the

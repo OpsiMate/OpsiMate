@@ -94,6 +94,16 @@ export interface OpsimateConfig {
 		};
 	};
 	ldap?: LdapConfig;
+	alerts?: {
+		// How many days of resolved alerts the server keeps in its hot, per-request cache.
+		// Resolved alerts older than this are still stored and still served, from a
+		// separate archive cache. A click on the live page never drops that archive
+		// (only a resolve, unresolve or delete does); when it is merely stale it is
+		// rebuilt in the background, and only a cold or TTL-expired archive is rebuilt
+		// on the request that needs it. 0 = keep every resolved alert hot (the pre-0.1.10
+		// behaviour). Env: ALERTS_RESOLVED_WINDOW_DAYS wins.
+		resolved_window_days?: number;
+	};
 	login?: {
 		// Typing a name without "@" at login means <name>@<this domain>, so people need not
 		// type their full address every time. One domain per installation. Env:
@@ -190,6 +200,31 @@ export function getDatabaseConfig() {
 
 export function getSecurityConfig() {
 	return loadConfig().security;
+}
+
+export const DEFAULT_RESOLVED_WINDOW_DAYS = 30;
+// Logged once per process: getAlertsConfig runs on every resolved read.
+let warnedResolvedWindow = false;
+
+export interface AlertsConfig {
+	resolvedWindowDays: number;
+}
+
+// The alerts section with its defaults applied; the environment overrides the file.
+export function getAlertsConfig(): AlertsConfig {
+	const fromEnv = process.env.ALERTS_RESOLVED_WINDOW_DAYS;
+	const fromFile = loadConfig().alerts?.resolved_window_days;
+	const raw = fromEnv !== undefined && fromEnv !== '' ? Number(fromEnv) : fromFile;
+	if (raw === undefined || (Number.isInteger(raw) && raw >= 0)) {
+		return { resolvedWindowDays: raw ?? DEFAULT_RESOLVED_WINDOW_DAYS };
+	}
+	if (!warnedResolvedWindow) {
+		warnedResolvedWindow = true;
+		logger.warn(
+			`alerts.resolved_window_days must be a non-negative integer (got ${JSON.stringify(raw)}); using ${DEFAULT_RESOLVED_WINDOW_DAYS}`
+		);
+	}
+	return { resolvedWindowDays: DEFAULT_RESOLVED_WINDOW_DAYS };
 }
 
 export function getMailerConfig() {

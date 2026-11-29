@@ -5,6 +5,7 @@ import {
 	clearStorage,
 	createFreshState,
 	DASHBOARD_STORAGE_KEY,
+	DEFAULT_TIME_RANGE,
 	deserializeTimeRange,
 	loadFromStorage,
 	readLegacySeverityColors,
@@ -141,6 +142,19 @@ describe('deserializeTimeRange', () => {
 		expect(result.from?.toISOString()).toBe('2026-06-01T12:00:00.000Z');
 		expect(result.to).toBeInstanceOf(Date);
 		expect(result.to?.toISOString()).toBe('2026-06-01T14:00:00.000Z');
+	});
+});
+
+describe('DEFAULT_TIME_RANGE', () => {
+	test('a first visit and a new dashboard start on today, not all time', () => {
+		expect(DEFAULT_TIME_RANGE).toEqual({ from: null, to: null, preset: 'today' });
+		const fresh = createFreshState({ ...mockDefaultState, timeRange: DEFAULT_TIME_RANGE });
+		expect(fresh.timeRange.preset).toBe('today');
+	});
+
+	test('a stored dashboard without a window still means all time', () => {
+		// Only fresh state gets the default: an older saved dashboard keeps showing everything.
+		expect(deserializeTimeRange(undefined)).toEqual({ from: null, to: null, preset: null });
 	});
 });
 

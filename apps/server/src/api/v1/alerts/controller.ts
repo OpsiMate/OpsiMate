@@ -17,6 +17,8 @@ import {
 	AlertAnalyticsParamsSchema,
 	AlertBulkActionSchema,
 	AlertFacetsParamsSchema,
+	AlertHistoryParamsSchema,
+	DEFAULT_HISTORY_PAGE,
 	AlertGroupsParamsSchema,
 	AlertListQueryParamsSchema,
 	DatadogAlertWebhookSchema,
@@ -136,7 +138,10 @@ export class AlertController {
 	async getAlertFacets(req: Request, res: Response) {
 		try {
 			const params = AlertFacetsParamsSchema.parse(req.query);
-			const result = await this.alertBL.getAlertFacets(params.filters ?? {}, params.fields);
+			const result = await this.alertBL.getAlertFacets(params.filters ?? {}, params.fields, {
+				from: params.from,
+				to: params.to,
+			});
 			return res.json({ success: true, data: result });
 		} catch (error) {
 			if (isZodError(error)) {
@@ -178,7 +183,10 @@ export class AlertController {
 	async getResolvedAlertFacets(req: Request, res: Response) {
 		try {
 			const params = AlertFacetsParamsSchema.parse(req.query);
-			const result = await this.alertBL.getResolvedAlertFacets(params.filters ?? {}, params.fields);
+			const result = await this.alertBL.getResolvedAlertFacets(params.filters ?? {}, params.fields, {
+				from: params.from,
+				to: params.to,
+			});
 			return res.json({ success: true, data: result });
 		} catch (error) {
 			if (isZodError(error)) {
@@ -1119,9 +1127,16 @@ export class AlertController {
 			if (alertId.length < 1) {
 				return res.status(400).json({ success: false, error: 'Invalid alert ID' });
 			}
-			const alertHistory: AlertHistory = await this.alertBL.getAlertHistory(alertId);
+			const page = AlertHistoryParamsSchema.parse(req.query);
+			const alertHistory: AlertHistory = await this.alertBL.getAlertHistory(alertId, {
+				limit: page.limit ?? DEFAULT_HISTORY_PAGE,
+				cursor: page.cursor,
+			});
 			return res.json({ success: true, data: { ...alertHistory } });
 		} catch (error) {
+			if (isZodError(error)) {
+				return res.status(400).json({ success: false, error: 'Validation error', details: error.issues });
+			}
 			logger.error('Error getting alert history:', error);
 			return res.status(500).json({ success: false, error: 'Internal server error' });
 		}
