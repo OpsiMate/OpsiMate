@@ -23,9 +23,9 @@ const entry = (minute: number) => ({
 
 // Three pages of two entries, newest first, served by cursor.
 const pages: Record<string, AlertHistory> = {
-	'': { alertId: 'a', data: [entry(9), entry(8)], total: 6, nextBefore: entry(8).date },
-	[entry(8).date]: { alertId: 'a', data: [entry(7), entry(6)], total: 6, nextBefore: entry(6).date },
-	[entry(6).date]: { alertId: 'a', data: [entry(5), entry(4)], total: 6, nextBefore: null },
+	'': { alertId: 'a', data: [entry(9), entry(8)], total: 6, nextCursor: 'c1' },
+	c1: { alertId: 'a', data: [entry(7), entry(6)], total: 6, nextCursor: 'c2' },
+	c2: { alertId: 'a', data: [entry(5), entry(4)], total: 6, nextCursor: null },
 };
 
 const wrapper = ({ children }: { children: ReactNode }) => (
@@ -38,7 +38,7 @@ afterEach(() => getAlertHistory.mockReset());
 
 describe('useAlertHistory paging', () => {
 	test('loads the newest page first, then older pages on loadMore, newest first throughout', async () => {
-		getAlertHistory.mockImplementation(async (_id, page) => ({ success: true, data: pages[page?.before ?? ''] }));
+		getAlertHistory.mockImplementation(async (_id, page) => ({ success: true, data: pages[page?.cursor ?? ''] }));
 		const { result } = renderHook(() => useAlertHistory('a'), { wrapper });
 
 		await waitFor(() => expect(result.current.data).not.toBeNull());
@@ -49,7 +49,7 @@ describe('useAlertHistory paging', () => {
 
 		act(() => result.current.loadMore?.());
 		await waitFor(() => expect(result.current.data?.data).toHaveLength(4));
-		expect(getAlertHistory).toHaveBeenLastCalledWith('a', { before: entry(8).date });
+		expect(getAlertHistory).toHaveBeenLastCalledWith('a', { cursor: 'c1' });
 		expect(result.current.hasMore).toBe(true);
 
 		act(() => result.current.loadMore?.());
@@ -66,7 +66,7 @@ describe('useAlertHistory paging', () => {
 	});
 
 	test('loadAll walks every remaining page and resolves with the whole timeline', async () => {
-		getAlertHistory.mockImplementation(async (_id, page) => ({ success: true, data: pages[page?.before ?? ''] }));
+		getAlertHistory.mockImplementation(async (_id, page) => ({ success: true, data: pages[page?.cursor ?? ''] }));
 		const { result } = renderHook(() => useAlertHistory('a'), { wrapper });
 		await waitFor(() => expect(result.current.data).not.toBeNull());
 
@@ -77,6 +77,20 @@ describe('useAlertHistory paging', () => {
 		expect(all).toHaveLength(6);
 		expect(getAlertHistory).toHaveBeenCalledTimes(3);
 		await waitFor(() => expect(result.current.hasMore).toBe(false));
+	});
+
+	test('loadAll stops and rejects when an older page fails, instead of asking for it forever', async () => {
+		getAlertHistory.mockImplementation(async (_id, page) =>
+			page?.cursor ? { success: false } : { success: true, data: pages[''] }
+		);
+		const { result } = renderHook(() => useAlertHistory('a'), { wrapper });
+		await waitFor(() => expect(result.current.data).not.toBeNull());
+
+		await act(async () => {
+			await expect(result.current.loadAll?.()).rejects.toThrow();
+		});
+		// One page call for the first page, one failed attempt at the second: no loop.
+		expect(getAlertHistory).toHaveBeenCalledTimes(2);
 	});
 
 	test('a failed fetch is an error, not an empty timeline', async () => {

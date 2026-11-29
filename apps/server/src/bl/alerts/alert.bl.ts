@@ -11,6 +11,8 @@ import {
 	AlertComment,
 	AlertHistory,
 	AlertHistoryPage,
+	decodeAlertHistoryCursor,
+	encodeAlertHistoryCursor,
 	AlertHistoryData,
 	AlertHistoryEventType,
 	AlertStatus,
@@ -115,6 +117,42 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 // A manual resolve's RESOLVED event and the trigger's status row for the same resolve
 // land within this of each other; the timeline shows one entry for the pair.
 const MANUAL_RESOLVE_WINDOW_MS = 10_000;
+
+interface HistoryPageCut {
+	data: AlertHistoryData[];
+	nextCursor: string | null;
+}
+
+// One page of a newest-first timeline. The cursor names the oldest instant the previous
+// page returned and how many entries AT that instant earlier pages already returned, so
+// the next page continues inside a run of same-millisecond entries instead of skipping
+// the rest of the run (see AlertHistoryCursor). A malformed cursor was rejected at the
+// API; an unknown one here (null) reads from the top.
+const cutHistoryPage = (data: AlertHistoryData[], limit: number, cursorText: string | undefined): HistoryPageCut => {
+	const cursor = cursorText ? decodeAlertHistoryCursor(cursorText) : null;
+	let start = 0;
+	if (cursor) {
+		const beforeMs = new Date(cursor.before).getTime();
+		// Past everything newer than the cursor instant, then past the entries at the
+		// instant that earlier pages already returned.
+		while (start < data.length && new Date(data[start].date).getTime() > beforeMs) start++;
+		let atInstant = 0;
+		while (start < data.length && atInstant < cursor.skip && new Date(data[start].date).getTime() === beforeMs) {
+			start++;
+			atInstant++;
+		}
+	}
+	const items = data.slice(start, start + limit);
+	if (items.length === 0 || start + items.length >= data.length) return { data: items, nextCursor: null };
+	const last = items[items.length - 1];
+	const lastMs = new Date(last.date).getTime();
+	// Entries at the last instant returned so far: this page's, plus the previous
+	// pages' when the page started inside the same instant.
+	let skip = 0;
+	for (let i = items.length - 1; i >= 0 && new Date(items[i].date).getTime() === lastMs; i--) skip++;
+	if (cursor && new Date(cursor.before).getTime() === lastMs) skip += cursor.skip;
+	return { data: items, nextCursor: encodeAlertHistoryCursor({ before: last.date, skip }) };
+};
 
 const analyticsCacheTtlMs = () =>
 	Number(process.env.ALERTS_ANALYTICS_CACHE_TTL_MS ?? process.env.ALERTS_SNAPSHOT_TTL_MS ?? 15_000);
@@ -1619,19 +1657,8 @@ export class AlertBL {
 		// Array.prototype.sort is stable.
 		data.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
 
-		if (!page?.limit) return { alertId, data, total: data.length, nextBefore: null };
-
-		// One page: entries strictly older than `before`, then the first `limit` of them.
-		// The cursor is the oldest date on the page, so a page boundary inside a run of
-		// identical instants skips the rest of that run — the ms-exact tie a flapping alert
-		// can produce — which is the cost of a stateless cursor over a merged list.
-		const beforeMs = page.before ? new Date(page.before).getTime() : Number.POSITIVE_INFINITY;
-		const older = Number.isFinite(beforeMs)
-			? data.filter((entry) => new Date(entry.date).getTime() < beforeMs)
-			: data;
-		const items = older.slice(0, page.limit);
-		const nextBefore = older.length > items.length && items.length > 0 ? items[items.length - 1].date : null;
-		return { alertId, data: items, total: data.length, nextBefore };
+		if (!page?.limit) return { alertId, data, total: data.length, nextCursor: null };
+		return { alertId, ...cutHistoryPage(data, page.limit, page.cursor), total: data.length };
 	}
 	// endregion
 

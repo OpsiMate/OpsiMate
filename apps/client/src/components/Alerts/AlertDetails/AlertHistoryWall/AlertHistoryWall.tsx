@@ -108,7 +108,15 @@ export const AlertHistoryWall = ({ history, timeRange }: AlertHistoryWallProps) 
 	// to tell exports apart without opening them.
 	const handleExport = async (format: 'csv' | 'json') => {
 		if (!historyData) return;
-		const all = history.hasMore && history.loadAll ? await history.loadAll() : entries;
+		let all = entries;
+		if (history.hasMore && history.loadAll) {
+			try {
+				all = await history.loadAll();
+			} catch {
+				// An older page failed to load: export what is loaded rather than nothing.
+				all = entries;
+			}
+		}
 		const exported = filterHistoryByLane(selectHistoryEntries(all, timeRange), lane);
 		const stamp = new Date().toISOString().slice(0, 19).replace(/[T:]/g, '-');
 		// Alert ids come from external sources and can contain characters that are

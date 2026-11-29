@@ -1,4 +1,4 @@
-import { ALERT_COMMENT_MAX_LENGTH } from '@OpsiMate/shared';
+import { ALERT_COMMENT_MAX_LENGTH, decodeAlertHistoryCursor } from '@OpsiMate/shared';
 import { z } from 'zod';
 
 export const GcpIncidentSchema = z.object({
@@ -339,12 +339,19 @@ export const AlertAnalyticsParamsSchema = z
 	});
 
 // History drawer paging: newest first, `limit` entries (default 200, the drawer's page),
-// starting strictly before `before`. A flapping alert has thousands of transitions;
-// sending them all made the drawer "take forever" to paint.
+// continuing from `cursor` (the previous page's nextCursor; see decodeAlertHistoryCursor).
+// A flapping alert has thousands of transitions; sending them all made the drawer "take
+// forever" to paint.
 export const DEFAULT_HISTORY_PAGE = 200;
 export const AlertHistoryParamsSchema = z.object({
 	limit: z.coerce.number().int().min(1).max(1000).optional(),
-	before: z.iso.datetime({ offset: true }).optional(),
+	cursor: z
+		.string()
+		.max(400)
+		.optional()
+		.refine((value) => value === undefined || decodeAlertHistoryCursor(value) !== null, {
+			message: 'Invalid history cursor',
+		}),
 });
 
 export const AlertFacetsParamsSchema = z

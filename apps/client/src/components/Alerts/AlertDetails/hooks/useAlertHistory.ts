@@ -4,12 +4,12 @@ import { AlertHistory, AlertHistoryData } from '@OpsiMate/shared';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { useCallback, useMemo } from 'react';
 
-const fetchHistoryPage = async (alertId: string, before?: string): Promise<AlertHistory> => {
-	const response = await alertsApi.getAlertHistory(alertId, before ? { before } : undefined);
+const fetchHistoryPage = async (alertId: string, cursor?: string): Promise<AlertHistory> => {
+	const response = await alertsApi.getAlertHistory(alertId, cursor ? { cursor } : undefined);
 	if (!response.success) {
 		throw new Error(response.error || 'Failed to fetch alert history');
 	}
-	return response.data ?? { alertId, data: [], total: 0, nextBefore: null };
+	return response.data ?? { alertId, data: [], total: 0, nextCursor: null };
 };
 
 // The one definition of "fetch this alert's newest history page": the incident panel
@@ -52,7 +52,7 @@ export const useAlertHistory = (alertId: string | undefined): AlertHistoryQueryS
 		queryKey: pagesKey(id),
 		queryFn: ({ pageParam }) => fetchHistoryPage(id, pageParam || undefined),
 		initialPageParam: '',
-		getNextPageParam: (lastPage) => lastPage.nextBefore ?? null,
+		getNextPageParam: (lastPage) => lastPage.nextCursor ?? null,
 		enabled: !!alertId,
 	});
 
@@ -63,7 +63,7 @@ export const useAlertHistory = (alertId: string | undefined): AlertHistoryQueryS
 			alertId: pages[0].alertId,
 			data: pages.flatMap((page) => page.data),
 			total: pages[0].total,
-			nextBefore: pages[pages.length - 1].nextBefore ?? null,
+			nextCursor: pages[pages.length - 1].nextCursor ?? null,
 		};
 	}, [query.data]);
 
@@ -73,12 +73,15 @@ export const useAlertHistory = (alertId: string | undefined): AlertHistoryQueryS
 	}, [fetchNextPage, hasNextPage, isFetchingNextPage]);
 
 	// Walks the remaining pages through the same query, so the loaded timeline and the
-	// export agree afterwards.
+	// export agree afterwards. A page that fails rejects the walk: fetchNextPage resolves
+	// with an error result and the pages already loaded stay, so looping on would ask
+	// for the same page again and again.
 	const loadAll = useCallback(async (): Promise<AlertHistoryData[]> => {
 		let result = query.data;
 		let more = hasNextPage;
 		while (more) {
 			const next = await fetchNextPage();
+			if (next.isError) throw next.error ?? new Error('Failed to fetch alert history');
 			result = next.data;
 			more = next.hasNextPage;
 		}

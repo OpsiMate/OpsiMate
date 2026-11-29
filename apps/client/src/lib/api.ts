@@ -464,11 +464,11 @@ export const alertsApi = {
 	},
 
 	// One page of an alert's history, newest first (the server's default page without
-	// `page`); `before` is the previous page's nextBefore.
+	// `page`); `cursor` is the previous page's nextCursor.
 	getAlertHistory: (alertId: string, page?: AlertHistoryPage) => {
 		const q = new URLSearchParams();
 		if (page?.limit) q.set('limit', String(page.limit));
-		if (page?.before) q.set('before', page.before);
+		if (page?.cursor) q.set('cursor', page.cursor);
 		const qs = q.toString();
 		return apiRequest<AlertHistory>(`/alerts/${encodeURIComponent(alertId)}/history${qs ? `?${qs}` : ''}`, 'GET');
 	},

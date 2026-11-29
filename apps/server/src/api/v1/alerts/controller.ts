@@ -1130,7 +1130,7 @@ export class AlertController {
 			const page = AlertHistoryParamsSchema.parse(req.query);
 			const alertHistory: AlertHistory = await this.alertBL.getAlertHistory(alertId, {
 				limit: page.limit ?? DEFAULT_HISTORY_PAGE,
-				before: page.before,
+				cursor: page.cursor,
 			});
 			return res.json({ success: true, data: { ...alertHistory } });
 		} catch (error) {

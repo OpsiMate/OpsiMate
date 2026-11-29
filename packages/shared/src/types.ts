@@ -234,16 +234,16 @@ export interface AlertHistory {
 	data: AlertHistoryData[];
 	// Every entry the alert has, pages included.
 	total?: number;
-	// The date to pass as `before` for the next page of older entries; null when this
-	// page reached the oldest entry.
-	nextBefore?: string | null;
+	// The cursor to pass as `cursor` for the next page of older entries; null when this
+	// page reached the oldest entry. Opaque; see encodeAlertHistoryCursor.
+	nextCursor?: string | null;
 }
 
-// How a history read is paged: `limit` entries newest first, starting strictly before
-// `before` (an ISO date from a previous page's nextBefore).
+// How a history read is paged: `limit` entries newest first, continuing from `cursor`
+// (a previous page's nextCursor).
 export interface AlertHistoryPage {
 	limit?: number;
-	before?: string;
+	cursor?: string;
 }
 
 // An incident groups related alerts under one named umbrella. Membership is exclusive —
