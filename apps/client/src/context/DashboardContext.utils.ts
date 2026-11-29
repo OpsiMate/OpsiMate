@@ -59,16 +59,25 @@ export const deserializeTimeRange = (stored: DashboardTimeRange | undefined): Ti
 	};
 };
 
+const isValidDate = (date: Date | null): boolean => date === null || !isNaN(date.getTime());
+
 // A dashboard state stored under `key`, or null when there is none (or it is unreadable).
+// Unreadable: not JSON, or a custom time range with a date that does not parse.
 const readStored = (key: string, defaultState: DashboardState): DashboardState | null => {
 	try {
 		const stored = localStorage.getItem(key);
 		if (stored) {
 			const parsed = JSON.parse(stored);
+			const timeRange = deserializeTimeRange(parsed.timeRange);
+			// A custom range whose dates do not parse is unreadable too: serializing such a
+			// date throws, and the draft and the saved version are compared while the app
+			// starts, where a throw would be a blank page on every load until storage is
+			// cleared.
+			if (!isValidDate(timeRange.from) || !isValidDate(timeRange.to)) return null;
 			return {
 				...defaultState,
 				...parsed,
-				timeRange: deserializeTimeRange(parsed.timeRange),
+				timeRange,
 				// A state stored before severity colors became a dashboard field has no
 				// opinion on it; inherit the old per-browser flag rather than silently
 				// turning it off. Once the state carries the field, it wins.

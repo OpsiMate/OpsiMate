@@ -159,6 +159,25 @@ describe('stored state from before this fix, or from elsewhere', () => {
 		expect(mount().result.current.isDirty).toBe(false);
 	});
 
+	test('a custom time range with a date that does not parse is unreadable, not a crash', () => {
+		// Comparing the draft with the saved version serializes the dates; an invalid one
+		// would throw while the provider starts, before anything is on screen.
+		const broken = { ...saved, timeRange: { from: '+999999-01-01T00:00:00.000Z', to: null, preset: 'custom' } };
+		localStorage.setItem(DASHBOARD_STORAGE_KEY, JSON.stringify({ ...saved, query: 'disk' }));
+		localStorage.setItem(DASHBOARD_BASELINE_STORAGE_KEY, JSON.stringify(broken));
+		const withBrokenBaseline = mount();
+		expect(withBrokenBaseline.result.current.dashboardState.query).toBe('disk');
+		expect(withBrokenBaseline.result.current.isDirty).toBe(false);
+		withBrokenBaseline.unmount();
+
+		localStorage.setItem(DASHBOARD_STORAGE_KEY, JSON.stringify(broken));
+		localStorage.setItem(DASHBOARD_BASELINE_STORAGE_KEY, JSON.stringify(saved));
+		const withBrokenDraft = mount();
+		// The draft falls back to a fresh dashboard, as an unreadable draft always did.
+		expect(withBrokenDraft.result.current.dashboardState.id).toBeNull();
+		expect(withBrokenDraft.result.current.isDirty).toBe(false);
+	});
+
 	test('starting a new dashboard clears both stored states', () => {
 		const first = mount();
 		act(() => first.result.current.setInitialState(saved));

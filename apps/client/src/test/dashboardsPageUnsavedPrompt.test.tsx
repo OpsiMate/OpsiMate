@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { ReactNode } from 'react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, useLocation } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Dashboards } from '@/components/Dashboards/Dashboards';
 import { DashboardProvider, DashboardState, useDashboard } from '@/context/DashboardContext';
@@ -53,13 +53,25 @@ const savedA: DashboardState = {
 	timeRange: { from: null, to: null, preset: null },
 };
 
-// What the context says, read off the screen so the test sees what the app sees.
+// What the context says, read off the screen so the test sees what the app sees — plus the
+// two answers to the prompt, which the app mounts globally (App.tsx) and this page relies on.
 const Probe = () => {
-	const { showUnsavedChangesDialog, dashboardState, isDirty } = useDashboard();
+	const { showUnsavedChangesDialog, dashboardState, isDirty, confirmNavigation, cancelNavigation } = useDashboard();
+	const { pathname } = useLocation();
 	return (
-		<output data-testid="probe">
-			{JSON.stringify({ prompt: showUnsavedChangesDialog, open: dashboardState.id, dirty: isDirty })}
-		</output>
+		<>
+			<output data-testid="probe">
+				{JSON.stringify({
+					prompt: showUnsavedChangesDialog,
+					open: dashboardState.id,
+					dirty: isDirty,
+					preset: dashboardState.timeRange.preset,
+					path: pathname,
+				})}
+			</output>
+			<button onClick={confirmNavigation}>Discard Changes</button>
+			<button onClick={cancelNavigation}>Cancel</button>
+		</>
 	);
 };
 const probe = () => JSON.parse(screen.getByTestId('probe').textContent ?? '{}');
@@ -90,12 +102,37 @@ describe('Dashboards page with unsaved changes', () => {
 		expect(probe()).toMatchObject({ open: '1', dirty: true, prompt: false });
 
 		fireEvent.click(screen.getAllByText('Repro B')[0]);
+		expect(probe()).toMatchObject({ open: '1', dirty: true, prompt: true, path: '/dashboards' });
+
+		// Cancel: still A, the edit still there, still on this page.
+		fireEvent.click(screen.getByText('Cancel'));
+		expect(probe()).toMatchObject({
+			open: '1',
+			dirty: true,
+			preset: 'last24h',
+			prompt: false,
+			path: '/dashboards',
+		});
+
+		// Discard: B opens on the Alerts page, clean.
+		fireEvent.click(screen.getAllByText('Repro B')[0]);
+		fireEvent.click(screen.getByText('Discard Changes'));
+		expect(probe()).toMatchObject({ open: '2', dirty: false, preset: null, prompt: false, path: '/alerts' });
+	});
+
+	test('"New Dashboard" asks too, and discarding starts a fresh one', () => {
+		saveToStorage({ ...savedA, query: 'disk' });
+		localStorage.setItem(DASHBOARD_BASELINE_STORAGE_KEY, JSON.stringify(savedA));
+		renderPage();
+		fireEvent.click(screen.getByRole('button', { name: /New Dashboard/ }));
 		expect(probe()).toMatchObject({ open: '1', dirty: true, prompt: true });
+		fireEvent.click(screen.getByText('Discard Changes'));
+		expect(probe()).toMatchObject({ open: null, dirty: false, prompt: false, path: '/alerts' });
 	});
 
 	test('with nothing unsaved, a click opens the dashboard straight away', () => {
 		renderPage();
 		fireEvent.click(screen.getAllByText('Repro B')[0]);
-		expect(probe()).toMatchObject({ open: '2', dirty: false, prompt: false });
+		expect(probe()).toMatchObject({ open: '2', dirty: false, prompt: false, path: '/alerts' });
 	});
 });
