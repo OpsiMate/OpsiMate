@@ -5,6 +5,7 @@ import {
 	DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { ScrollArea } from '@/components/ui/scroll-area';
+import { useToast } from '@/hooks/use-toast';
 import { cn } from '@/lib/utils';
 import { AlertHistoryData } from '@OpsiMate/shared';
 import { Download, History } from 'lucide-react';
@@ -92,6 +93,7 @@ const HistoryContent = ({ history, visible, isFiltered, lane }: HistoryContentPr
 export const AlertHistoryWall = ({ history, timeRange }: AlertHistoryWallProps) => {
 	const historyData = history.data;
 	const [lane, setLane] = useState<HistoryLaneFilter>('all');
+	const { toast } = useToast();
 
 	// Quick presets carry only `preset` (from/to stay null), so checking the dates
 	// alone would treat a preset window as unfiltered.
@@ -109,14 +111,22 @@ export const AlertHistoryWall = ({ history, timeRange }: AlertHistoryWallProps) 
 	const handleExport = async (format: 'csv' | 'json') => {
 		if (!historyData) return;
 		// The walk hands back what it gathered even when an older page failed, so the
-		// export holds every page that did load.
-		const all = history.hasMore && history.loadAll ? (await history.loadAll()).entries : entries;
-		const exported = filterHistoryByLane(selectHistoryEntries(all, timeRange), lane);
+		// export holds every page that did load; the file is then marked partial and
+		// the user told, instead of a normal-looking file that quietly ends early.
+		const walk = history.hasMore && history.loadAll ? await history.loadAll() : { entries, complete: true };
+		const exported = filterHistoryByLane(selectHistoryEntries(walk.entries, timeRange), lane);
+		if (!walk.complete) {
+			toast({
+				title: 'Partial history export',
+				description: `Older entries could not be loaded; the file holds the ${exported.length} that were.`,
+				variant: 'destructive',
+			});
+		}
 		const stamp = new Date().toISOString().slice(0, 19).replace(/[T:]/g, '-');
 		// Alert ids come from external sources and can contain characters that are
 		// path separators or otherwise illegal in filenames.
 		const safeId = historyData.alertId.replace(/[^\w.-]+/g, '_');
-		const suffix = lane === 'all' ? '' : `-${lane}`;
+		const suffix = `${lane === 'all' ? '' : `-${lane}`}${walk.complete ? '' : '-partial'}`;
 		if (format === 'csv') {
 			triggerDownload(`alert-history-${safeId}${suffix}-${stamp}.csv`, 'text/csv', historyToCsv(exported));
 		} else {

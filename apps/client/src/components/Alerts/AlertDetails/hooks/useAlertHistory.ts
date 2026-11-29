@@ -119,7 +119,13 @@ export const useAlertHistory = (alertId: string | undefined): AlertHistoryQueryS
 			}
 		}
 		const pageParams = pages.map((page, index) => (index === 0 ? '' : (pages[index - 1].nextCursor ?? '')));
-		queryClient.setQueryData<InfiniteData<AlertHistory, string>>(pagesKey(walkId), { pages, pageParams });
+		// Stored only if the first page is still the one the walk started from: a refresh
+		// during the walk (a dismiss, an owner change) wrote a newer first page, and the
+		// walk's older copy must not take its place.
+		const startedFrom = pages[0];
+		queryClient.setQueryData<InfiniteData<AlertHistory, string>>(pagesKey(walkId), (current) =>
+			current && current.pages[0] !== startedFrom && loadedPages ? current : { pages, pageParams }
+		);
 		return { entries: pages.flatMap((page) => page.data), complete };
 	}, [id, loadedPages, queryClient]);
 

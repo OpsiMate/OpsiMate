@@ -28,13 +28,15 @@ const pages: Record<string, AlertHistory> = {
 	c2: { alertId: 'a', data: [entry(5), entry(4)], total: 6, nextCursor: null },
 };
 
+let queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 const wrapper = ({ children }: { children: ReactNode }) => (
-	<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-		{children}
-	</QueryClientProvider>
+	<QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
 );
 
-afterEach(() => getAlertHistory.mockReset());
+afterEach(() => {
+	getAlertHistory.mockReset();
+	queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+});
 
 describe('useAlertHistory paging', () => {
 	test('loads the newest page first, then older pages on loadMore, newest first throughout', async () => {
@@ -138,6 +140,40 @@ describe('useAlertHistory paging', () => {
 			'event 5',
 			'event 4',
 		]);
+	});
+
+	test("a first page refreshed during the walk is not overwritten by the walk's older copy", async () => {
+		const refreshedFirst: AlertHistory = {
+			alertId: 'a',
+			data: [{ ...entry(10), description: 'event 10' }, entry(9), entry(8)],
+			total: 7,
+			nextCursor: 'c1',
+		};
+		let releaseSecondPage: () => void = () => {};
+		const secondPageGate = new Promise<void>((resolve) => {
+			releaseSecondPage = resolve;
+		});
+		let firstPageCalls = 0;
+		getAlertHistory.mockImplementation(async (_id, page) => {
+			if (!page?.cursor) return { success: true, data: ++firstPageCalls === 1 ? pages[''] : refreshedFirst };
+			if (page.cursor === 'c1') await secondPageGate;
+			return { success: true, data: pages[page.cursor] };
+		});
+		const { result } = renderHook(() => useAlertHistory('a'), { wrapper });
+		await waitFor(() => expect(result.current.data?.data).toHaveLength(2));
+
+		let walk: Promise<AlertHistoryWalk> | undefined;
+		act(() => {
+			walk = result.current.loadAll?.();
+		});
+		// A mutation refreshes the newest page while the walk is on page 2.
+		await act(async () => {
+			await queryClient.invalidateQueries({ queryKey: ['alertHistory', 'a'] });
+		});
+		await waitFor(() => expect(result.current.data?.data[0]?.description).toBe('event 10'));
+		releaseSecondPage();
+		await walk;
+		await waitFor(() => expect(result.current.data?.data[0]?.description).toBe('event 10'));
 	});
 
 	test('an older page that fails keeps the loaded entries and reports loadMoreFailed', async () => {
