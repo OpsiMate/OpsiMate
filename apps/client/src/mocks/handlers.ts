@@ -20,6 +20,7 @@ import {
 	TeamsActionConfig,
 	applyAlertListQuery,
 	computeAlertAnalytics,
+	AlertFacetsWindow,
 	computeAlertFacets,
 	computeAlertGroupSummaries,
 	EpisodeRow,
@@ -241,12 +242,19 @@ const withLastComment = <T extends { id: string }>(alert: T): T & { lastComment:
 
 // Mirrors the server's facets param contract: malformed JSON is a 400, and an explicit
 // fields list is honored, so the playground can't drift from production behavior.
-const parseFacetsParams = (url: URL): { filters: Record<string, string[]>; fields?: string[] } | null => {
+interface FacetsParams {
+	filters: Record<string, string[]>;
+	fields?: string[];
+	window: AlertFacetsWindow;
+}
+
+const parseFacetsParams = (url: URL): FacetsParams | null => {
 	try {
 		const filters = JSON.parse(url.searchParams.get('filters') ?? '{}') as Record<string, string[]>;
 		const rawFields = url.searchParams.get('fields');
 		const fields = rawFields ? (JSON.parse(rawFields) as string[]) : undefined;
-		return { filters, fields };
+		const window = { from: url.searchParams.get('from'), to: url.searchParams.get('to') };
+		return { filters, fields, window };
 	} catch {
 		return null;
 	}
@@ -615,7 +623,7 @@ export const handlers = [
 		const alerts = playgroundState.alerts.map(withAppliedEnrichments).map(withLastComment);
 		return HttpResponse.json({
 			success: true,
-			data: computeAlertFacets(alerts, params.filters, params.fields, playgroundState.users),
+			data: computeAlertFacets(alerts, params.filters, params.fields, playgroundState.users, params.window),
 		});
 	}),
 
@@ -626,7 +634,7 @@ export const handlers = [
 		const alerts = playgroundState.resolvedAlerts.map(withLastComment);
 		return HttpResponse.json({
 			success: true,
-			data: computeAlertFacets(alerts, params.filters, params.fields, playgroundState.users),
+			data: computeAlertFacets(alerts, params.filters, params.fields, playgroundState.users, params.window),
 		});
 	}),
 

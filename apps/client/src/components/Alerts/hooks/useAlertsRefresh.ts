@@ -1,12 +1,18 @@
 import { useToast } from '@/hooks/use-toast';
-import { ACTIVE_ALERTS_POLL_MS } from '@/lib/pollIntervals';
 import { QueryObserverResult, RefetchOptions } from '@tanstack/react-query';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 export interface UseAlertsRefreshOptions {
-	shouldPause?: boolean;
+	// The query's fetch state: a fetch that ends without an error moves the "last
+	// refreshed" stamp. Not dataUpdatedAt — optimistic cache writes bump that too, and
+	// a rolled-back bulk action must not read as a fresh server answer.
+	isFetching?: boolean;
+	isError?: boolean;
 }
 
+// The manual refresh button and the "last refreshed" stamp. Polling itself is the
+// query's refetchInterval (useAlerts / useResolvedAlerts): this hook used to run its
+// own 5 s timer on top, which doubled every list request.
 export const useAlertsRefresh = (
 	refetch: (options?: RefetchOptions) => Promise<QueryObserverResult>,
 	options?: UseAlertsRefreshOptions
@@ -14,26 +20,14 @@ export const useAlertsRefresh = (
 	const [lastRefresh, setLastRefresh] = useState<Date>(new Date());
 	const [isRefreshing, setIsRefreshing] = useState(false);
 	const { toast } = useToast();
-	const shouldPause = options?.shouldPause ?? false;
+	const isFetching = options?.isFetching ?? false;
+	const isError = options?.isError ?? false;
+	const wasFetching = useRef(false);
 
-	// Auto-refresh every 5 seconds when not paused
 	useEffect(() => {
-		if (shouldPause) return;
-
-		const interval = setInterval(() => {
-			// Join a fetch that is still running instead of cancelling it: a cancelled manual
-			// refresh resolves with the old, successful result and hides its error. The joined
-			// fetch can still fail, so move lastRefresh only once it has succeeded.
-			refetch({ cancelRefetch: false })
-				.then((result) => {
-					if (!result.isError) setLastRefresh(new Date());
-				})
-				// A failed poll keeps the old timestamp; the next tick tries again.
-				.catch(() => {});
-		}, ACTIVE_ALERTS_POLL_MS);
-
-		return () => clearInterval(interval);
-	}, [refetch, shouldPause]);
+		if (wasFetching.current && !isFetching && !isError) setLastRefresh(new Date());
+		wasFetching.current = isFetching;
+	}, [isFetching, isError]);
 
 	const handleManualRefresh = async () => {
 		setIsRefreshing(true);

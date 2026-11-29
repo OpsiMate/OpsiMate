@@ -107,20 +107,18 @@ describe('resolved window', () => {
 		expect(res.body.data.alerts.map((alert: AlertIdRow) => alert.id)).toContain('old-400');
 	});
 
-	test('resolved facets read the list a page with the same window reads', async () => {
-		const facets = (params: Record<string, string> = {}) =>
+	test('resolved facets follow the window like the list: hot inside the cutoff, archive without one', async () => {
+		const facets = (params: Record<string, string>) =>
 			app
 				.get('/api/v1/alerts/resolved/facets')
 				.query({ filters: '{}', ...params })
 				.set('Authorization', `Bearer ${jwtToken}`);
-		// No window: the archive, like the "All time" list — every resolved alert counts.
-		const all = await facets();
-		expect(all.status).toBe(200);
-		expect(all.body.data.total).toBe(5);
-		// A window inside the cutoff: the hot list.
 		const hot = await facets({ from: daysAgo(25).toISOString() });
 		expect(hot.status).toBe(200);
-		expect(hot.body.data.total).toBe(3);
+		expect(hot.body.data.total).toBe(2);
+		const everything = await facets({});
+		expect(everything.status).toBe(200);
+		expect(everything.body.data.total).toBe(5);
 		expect((await facets({ from: 'yesterday' })).status).toBe(400);
 	});
 

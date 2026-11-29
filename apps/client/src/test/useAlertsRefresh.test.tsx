@@ -58,7 +58,7 @@ afterEach(() => {
 describe('useAlertsRefresh manual refresh', () => {
 	test('a successful refetch shows the success toast and moves lastRefresh forward', async () => {
 		const refetch = vi.fn().mockResolvedValue(resultOf({ status: 'success' }));
-		const { result } = renderHook(() => useAlertsRefresh(refetch, { shouldPause: true }));
+		const { result } = renderHook(() => useAlertsRefresh(refetch));
 		vi.setSystemTime(LATER);
 
 		await act(async () => {
@@ -76,7 +76,7 @@ describe('useAlertsRefresh manual refresh', () => {
 
 	test('an error result shows the error toast and leaves lastRefresh alone', async () => {
 		const refetch = vi.fn().mockResolvedValue(resultOf({ status: 'error' }));
-		const { result } = renderHook(() => useAlertsRefresh(refetch, { shouldPause: true }));
+		const { result } = renderHook(() => useAlertsRefresh(refetch));
 		vi.setSystemTime(LATER);
 
 		await act(async () => {
@@ -90,7 +90,7 @@ describe('useAlertsRefresh manual refresh', () => {
 
 	test('a rejected refetch shows the error toast and leaves lastRefresh alone', async () => {
 		const refetch = vi.fn().mockRejectedValue(new Error('Network error'));
-		const { result } = renderHook(() => useAlertsRefresh(refetch, { shouldPause: true }));
+		const { result } = renderHook(() => useAlertsRefresh(refetch));
 		vi.setSystemTime(LATER);
 
 		await act(async () => {
@@ -103,71 +103,53 @@ describe('useAlertsRefresh manual refresh', () => {
 	});
 });
 
-describe('useAlertsRefresh auto-refresh', () => {
-	test('joins a running fetch instead of cancelling the manual refresh', async () => {
+describe("useAlertsRefresh and the query's own polling", () => {
+	test("runs no timer of its own: the query's refetchInterval is the only poll driver", async () => {
 		const refetch = vi.fn().mockResolvedValue(resultOf({ status: 'success' }));
 		renderHook(() => useAlertsRefresh(refetch));
 
 		await act(async () => {
-			await vi.advanceTimersByTimeAsync(ACTIVE_ALERTS_POLL_MS);
+			await vi.advanceTimersByTimeAsync(ACTIVE_ALERTS_POLL_MS * 3);
 		});
 
-		expect(refetch).toHaveBeenCalledTimes(1);
-		expect(refetch).toHaveBeenCalledWith({ cancelRefetch: false });
+		expect(refetch).not.toHaveBeenCalled();
 	});
 
-	test('a tick whose refetch rejects leaves lastRefresh alone', async () => {
-		const refetch = vi.fn().mockRejectedValue(new Error('Network error'));
-		const { result } = renderHook(() => useAlertsRefresh(refetch));
+	test('a fetch that ends without an error moves the stamp, so a poll counts', () => {
+		const refetch = vi.fn().mockResolvedValue(resultOf({ status: 'success' }));
+		const { result, rerender } = renderHook(
+			({ isFetching, isError }) => useAlertsRefresh(refetch, { isFetching, isError }),
+			{ initialProps: { isFetching: false, isError: false } }
+		);
+		expect(result.current.lastRefresh).toEqual(START);
 
-		await act(async () => {
-			await vi.advanceTimersByTimeAsync(ACTIVE_ALERTS_POLL_MS);
-		});
+		rerender({ isFetching: true, isError: false });
+		expect(result.current.lastRefresh).toEqual(START);
+		vi.setSystemTime(LATER);
+		rerender({ isFetching: false, isError: false });
+		expect(result.current.lastRefresh).toEqual(LATER);
+	});
 
-		expect(refetch).toHaveBeenCalledTimes(1);
+	test('a fetch that ends in an error leaves the stamp alone', () => {
+		const refetch = vi.fn().mockResolvedValue(resultOf({ status: 'error' }));
+		const { result, rerender } = renderHook(
+			({ isFetching, isError }) => useAlertsRefresh(refetch, { isFetching, isError }),
+			{ initialProps: { isFetching: true, isError: false } }
+		);
+		vi.setSystemTime(LATER);
+		rerender({ isFetching: false, isError: true });
 		expect(result.current.lastRefresh).toEqual(START);
 	});
 
-	test('a tick moves lastRefresh forward only after its fetch succeeds', async () => {
-		const pending = deferred();
-		const refetch = vi.fn().mockReturnValue(pending.promise);
-		const { result } = renderHook(() => useAlertsRefresh(refetch));
-
-		await act(async () => {
-			await vi.advanceTimersByTimeAsync(ACTIVE_ALERTS_POLL_MS);
-		});
-
-		expect(result.current.lastRefresh).toEqual(START);
-
-		await act(async () => {
-			pending.resolve(resultOf({ status: 'success' }));
-			await pending.promise;
-		});
-
-		expect(result.current.lastRefresh).toEqual(new Date(START.getTime() + ACTIVE_ALERTS_POLL_MS));
-	});
-
-	test('a tick that joins a pending manual refresh which then fails leaves lastRefresh alone', async () => {
-		const pending = deferred();
-		const refetch = vi.fn().mockReturnValue(pending.promise);
-		const { result } = renderHook(() => useAlertsRefresh(refetch));
-
-		let refresh: Promise<void> = Promise.resolve();
-		act(() => {
-			refresh = result.current.handleManualRefresh();
-		});
-		await act(async () => {
-			await vi.advanceTimersByTimeAsync(ACTIVE_ALERTS_POLL_MS);
-		});
-		expect(refetch).toHaveBeenCalledTimes(2);
-		expect(refetch).toHaveBeenNthCalledWith(1);
-		expect(refetch).toHaveBeenNthCalledWith(2, { cancelRefetch: false });
-		await act(async () => {
-			pending.resolve(resultOf({ status: 'error' }));
-			await refresh;
-		});
-
-		expect(toast).toHaveBeenCalledWith(ERROR_TOAST);
+	test('a cache write with no fetch (an optimistic update) does not move the stamp', () => {
+		const refetch = vi.fn().mockResolvedValue(resultOf({ status: 'success' }));
+		const { result, rerender } = renderHook(
+			({ isFetching, isError }) => useAlertsRefresh(refetch, { isFetching, isError }),
+			{ initialProps: { isFetching: false, isError: false } }
+		);
+		vi.setSystemTime(LATER);
+		// Nothing fetched: isFetching never went true, whatever the cache did.
+		rerender({ isFetching: false, isError: false });
 		expect(result.current.lastRefresh).toEqual(START);
 	});
 });
@@ -178,7 +160,7 @@ describe('useAlertsRefresh isRefreshing', () => {
 		async (outcome) => {
 			const pending = deferred();
 			const refetch = vi.fn().mockReturnValue(pending.promise);
-			const { result } = renderHook(() => useAlertsRefresh(refetch, { shouldPause: true }));
+			const { result } = renderHook(() => useAlertsRefresh(refetch));
 			expect(result.current.isRefreshing).toBe(false);
 
 			let refresh: Promise<void> = Promise.resolve();

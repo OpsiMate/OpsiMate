@@ -54,6 +54,7 @@ import {
 	AlertListQuery,
 	AlertOwnerInfo,
 	applyAlertListQuery,
+	AlertFacetsWindow,
 	computeAlertFacets,
 	computeAlertGroupSummaries,
 	alertMatchesFilters,
@@ -536,33 +537,35 @@ export class AlertBL {
 
 	// Facets for the filter sidebar, computed over the RAW list (the sidebar describes
 	// what filters WOULD show — see computeAlertFacets).
-	async getAlertFacets(filters: Record<string, string[]>, fields?: string[]): Promise<AlertFacetsResult> {
+	async getAlertFacets(
+		filters: Record<string, string[]>,
+		fields?: string[],
+		window?: AlertFacetsWindow
+	): Promise<AlertFacetsResult> {
 		const [snapshot, owners] = await Promise.all([this.activeSnapshot.get(), this.ownersSnapshot.get()]);
-		const key = `${snapshot.etag}|${owners.etag}|${stableQueryKey({ filters, fields })}`;
+		const key = `${snapshot.etag}|${owners.etag}|${stableQueryKey({ filters, fields, window })}`;
 		const cached = this.facetsCache.get(key);
 		if (cached) return cached;
-		const result = computeAlertFacets(snapshot.value, filters, fields, owners.value);
+		const result = computeAlertFacets(snapshot.value, filters, fields, owners.value, window);
 		this.facetsCache.set(key, result);
 		return result;
 	}
 
-	// Resolved facets read the same list the resolved page for `from` reads (see
-	// resolvedSnapshotFor): the sidebar's counts and the MCP's filter vocabulary then
-	// describe exactly the rows a list call with that window returns. Without a window
-	// that is the archive — every resolved alert, as for the "All time" list.
+	// Resolved facets follow the request's window like the list does: a window inside the
+	// hot cutoff (or none) is counted over the hot list, an older one over the archive.
 	async getResolvedAlertFacets(
 		filters: Record<string, string[]>,
 		fields?: string[],
-		from?: string
+		window?: AlertFacetsWindow
 	): Promise<AlertFacetsResult> {
 		const [snapshot, owners] = await Promise.all([
-			this.resolvedSnapshotFor({ from }).get(),
+			this.resolvedSnapshotFor({ from: window?.from ?? undefined }).get(),
 			this.ownersSnapshot.get(),
 		]);
-		const key = `${snapshot.etag}|${owners.etag}|${stableQueryKey({ filters, fields })}`;
+		const key = `${snapshot.etag}|${owners.etag}|${stableQueryKey({ filters, fields, window })}`;
 		const cached = this.facetsCache.get(key);
 		if (cached) return cached;
-		const result = computeAlertFacets(snapshot.value, filters, fields, owners.value);
+		const result = computeAlertFacets(snapshot.value, filters, fields, owners.value, window);
 		this.facetsCache.set(key, result);
 		return result;
 	}

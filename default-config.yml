@@ -14,9 +14,11 @@ database:
 alerts:
   # Resolved alerts from the last N days stay in the server's hot cache, which every
   # list, count and click reads. Older resolved alerts are still kept and still shown
-  # (pick a wider time range on the Resolved tab); they come from a cache that only
-  # rebuilds in the background, so old history never slows the live page. 0 keeps
-  # every resolved alert hot. Env ALERTS_RESOLVED_WINDOW_DAYS overrides this.
+  # (pick a wider time range on the Resolved tab); they come from an archive cache
+  # that clicks on the live page never drop, so old history does not slow it. The
+  # archive is rebuilt when an alert is resolved, unresolved or deleted, or on the
+  # first "All time" read after it expires. 0 keeps every resolved alert hot. Env
+  # ALERTS_RESOLVED_WINDOW_DAYS overrides this.
   resolved_window_days: 30
 
 # Security configuration

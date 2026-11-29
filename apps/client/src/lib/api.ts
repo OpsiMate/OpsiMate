@@ -324,6 +324,9 @@ export interface AlertFacetsResponse {
 
 export interface AlertFacetsOptions {
 	resolved?: boolean;
+	// The list's coarse time window, so the sidebar counts what the rows under it show.
+	from?: string | null;
+	to?: string | null;
 }
 
 const alertQueryString = (params?: AlertQueryParams): string => {
@@ -421,6 +424,8 @@ export const alertsApi = {
 	): Promise<ApiResponse<AlertFacetsResponse>> {
 		const q = new URLSearchParams();
 		if (Object.keys(filters).length > 0) q.set('filters', JSON.stringify(filters));
+		if (options?.from) q.set('from', options.from);
+		if (options?.to) q.set('to', options.to);
 		const base = options?.resolved ? '/alerts/resolved/facets' : '/alerts/facets';
 		const qs = q.toString();
 		return await apiRequest<AlertFacetsResponse>(`${base}${qs ? `?${qs}` : ''}`);
