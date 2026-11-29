@@ -79,9 +79,16 @@ describe('useAlertHistory paging', () => {
 		expect(walk.complete).toBe(true);
 		expect(walk.entries).toHaveLength(6);
 		expect(getAlertHistory).toHaveBeenCalledTimes(3);
-		// The drawer now holds everything the export did.
-		await waitFor(() => expect(result.current.data?.data).toHaveLength(6));
-		expect(result.current.hasMore).toBe(false);
+		// The drawer keeps only the page the user loaded: the walk is not stored, so a
+		// later invalidation refetches one page, not the whole timeline.
+		expect(result.current.data?.data).toHaveLength(2);
+		expect(result.current.hasMore).toBe(true);
+		getAlertHistory.mockClear();
+		await act(async () => {
+			await queryClient.invalidateQueries({ queryKey: ['alertHistory', 'a'] });
+		});
+		expect(getAlertHistory).toHaveBeenCalledTimes(1);
+		expect(getAlertHistory).toHaveBeenCalledWith('a', undefined);
 	});
 
 	test('loadAll stops at a failed older page and hands back every page that did load', async () => {
@@ -142,7 +149,7 @@ describe('useAlertHistory paging', () => {
 		]);
 	});
 
-	test("a first page refreshed during the walk is not overwritten by the walk's older copy", async () => {
+	test('a first page refreshed during the walk stays: the walk never touches the query', async () => {
 		const refreshedFirst: AlertHistory = {
 			alertId: 'a',
 			data: [{ ...entry(10), description: 'event 10' }, entry(9), entry(8)],
@@ -172,8 +179,12 @@ describe('useAlertHistory paging', () => {
 		});
 		await waitFor(() => expect(result.current.data?.data[0]?.description).toBe('event 10'));
 		releaseSecondPage();
-		await walk;
-		await waitFor(() => expect(result.current.data?.data[0]?.description).toBe('event 10'));
+		const done = await walk;
+		// The export still carries the pages the walk started from; the drawer shows the refresh.
+		expect(done?.complete).toBe(true);
+		expect(done?.entries).toHaveLength(6);
+		expect(result.current.data?.data[0]?.description).toBe('event 10');
+		expect(result.current.data?.data).toHaveLength(3);
 	});
 
 	test('an older page that fails keeps the loaded entries and reports loadMoreFailed', async () => {
