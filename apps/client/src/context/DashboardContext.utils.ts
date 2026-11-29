@@ -4,6 +4,11 @@ import { DashboardState, TimeRange } from './DashboardContext';
 const logger = new Logger('DashboardContext.utils');
 
 export const DASHBOARD_STORAGE_KEY = 'OpsiMate-active-dashboard';
+// The open dashboard as it was last loaded or saved — what "unsaved changes" compares the
+// draft above against. Kept next to the draft because a reload rebuilds both from storage:
+// with the draft alone, an edit survived F5 but no longer counted as unsaved, so the Save
+// icon vanished and switching dashboards discarded it without asking.
+export const DASHBOARD_BASELINE_STORAGE_KEY = 'OpsiMate-active-dashboard-saved';
 
 // Where "Severity colors" lived before it became a dashboard field: a per-browser flag.
 // It survives as the fallback for anything with no dashboard value of its own, so users
@@ -54,18 +59,19 @@ export const deserializeTimeRange = (stored: DashboardTimeRange | undefined): Ti
 	};
 };
 
-export const loadFromStorage = (defaultState: DashboardState): DashboardState => {
+// A dashboard state stored under `key`, or null when there is none (or it is unreadable).
+const readStored = (key: string, defaultState: DashboardState): DashboardState | null => {
 	try {
-		const stored = localStorage.getItem(DASHBOARD_STORAGE_KEY);
+		const stored = localStorage.getItem(key);
 		if (stored) {
 			const parsed = JSON.parse(stored);
 			return {
 				...defaultState,
 				...parsed,
 				timeRange: deserializeTimeRange(parsed.timeRange),
-				// A draft stored before severity colors became a dashboard field has no
+				// A state stored before severity colors became a dashboard field has no
 				// opinion on it; inherit the old per-browser flag rather than silently
-				// turning it off. Once the draft carries the field, it wins.
+				// turning it off. Once the state carries the field, it wins.
 				severityColors:
 					typeof parsed.severityColors === 'boolean' ? parsed.severityColors : readLegacySeverityColors(),
 			};
@@ -73,23 +79,59 @@ export const loadFromStorage = (defaultState: DashboardState): DashboardState =>
 	} catch (e) {
 		logger.warn('Failed to load dashboard from localStorage:', { extraArgs: { err: e } });
 	}
-	// No stored draft (or an unreadable one). Both dashboardState and initialState load
-	// through here, so they agree and the dashboard doesn't start out looking dirty.
-	return createFreshState(defaultState);
+	return null;
 };
 
-export const saveToStorage = (state: DashboardState): void => {
+const writeStored = (key: string, state: DashboardState): void => {
 	try {
-		const toStore = {
-			...state,
-			timeRange: serializeTimeRange(state.timeRange),
-		};
-		localStorage.setItem(DASHBOARD_STORAGE_KEY, JSON.stringify(toStore));
+		localStorage.setItem(key, JSON.stringify({ ...state, timeRange: serializeTimeRange(state.timeRange) }));
 	} catch (e) {
 		logger.warn('Failed to save dashboard to localStorage:', { extraArgs: { err: e } });
 	}
 };
 
+// The draft: the open dashboard with whatever the user changed. No stored draft (or an
+// unreadable one) is a fresh dashboard.
+export const loadFromStorage = (defaultState: DashboardState): DashboardState =>
+	readStored(DASHBOARD_STORAGE_KEY, defaultState) ?? createFreshState(defaultState);
+
+export const saveToStorage = (state: DashboardState): void => writeStored(DASHBOARD_STORAGE_KEY, state);
+
+// The baseline the draft is compared against, or null when none was stored (a draft
+// written before the baseline existed: it then reads as saved, as it always did).
+export const loadBaselineFromStorage = (defaultState: DashboardState): DashboardState | null =>
+	readStored(DASHBOARD_BASELINE_STORAGE_KEY, defaultState);
+
+export const saveBaselineToStorage = (state: DashboardState): void =>
+	writeStored(DASHBOARD_BASELINE_STORAGE_KEY, state);
+
 export const clearStorage = (): void => {
-	localStorage.removeItem(DASHBOARD_STORAGE_KEY);
+	try {
+		localStorage.removeItem(DASHBOARD_STORAGE_KEY);
+		localStorage.removeItem(DASHBOARD_BASELINE_STORAGE_KEY);
+	} catch (e) {
+		logger.warn('Failed to clear the stored dashboard:', { extraArgs: { err: e } });
+	}
 };
+
+// Everything the user can change and save. Not compared: id and type (identity, not
+// edits), and timeRange (compared on its serialized form below).
+const SAVED_FIELDS = [
+	'name',
+	'description',
+	'query',
+	'splitByAssignment',
+	'severityColors',
+	'groupBy',
+	'filters',
+	'visibleColumns',
+	'columnOrder',
+	'columnWidths',
+] as const satisfies readonly (keyof DashboardState)[];
+
+// True when `current` differs from `saved` in anything the user can save.
+export const dashboardsDiffer = (current: DashboardState, saved: DashboardState): boolean =>
+	SAVED_FIELDS.some((field) => JSON.stringify(current[field]) !== JSON.stringify(saved[field])) ||
+	// serializeTimeRange fixes the property order (and turns Dates into ISO strings), so
+	// the stringified comparison is stable.
+	JSON.stringify(serializeTimeRange(current.timeRange)) !== JSON.stringify(serializeTimeRange(saved.timeRange));

@@ -2,9 +2,11 @@ import React, { createContext, ReactNode, useCallback, useContext, useEffect, us
 import {
 	clearStorage,
 	createFreshState,
+	dashboardsDiffer,
+	loadBaselineFromStorage,
 	loadFromStorage,
+	saveBaselineToStorage,
 	saveToStorage,
-	serializeTimeRange,
 } from './DashboardContext.utils';
 
 import type { DashboardType } from '@OpsiMate/shared';
@@ -78,10 +80,26 @@ const defaultState: DashboardState = {
 
 const DashboardContext = createContext<DashboardContextType | undefined>(undefined);
 
+// What a page load starts from: the stored draft, and the saved version it is compared
+// against. A baseline stored for a different dashboard (or none at all — a draft from
+// before the baseline was stored) is ignored, and the draft then reads as saved.
+const loadStartingPoint = () => {
+	const draft = loadFromStorage(defaultState);
+	const stored = loadBaselineFromStorage(defaultState);
+	const baseline = stored && stored.id === draft.id ? stored : null;
+	return {
+		draft,
+		baseline: baseline ?? loadFromStorage(defaultState),
+		// An edit made before the reload is still an unsaved change after it.
+		dirty: baseline !== null && dashboardsDiffer(draft, baseline),
+	};
+};
+
 export const DashboardProvider = ({ children }: { children: ReactNode }) => {
-	const [dashboardState, setDashboardState] = useState<DashboardState>(() => loadFromStorage(defaultState));
-	const [initialState, setInitialStateState] = useState<DashboardState>(() => loadFromStorage(defaultState));
-	const [hasUserMadeChanges, setHasUserMadeChanges] = useState(false);
+	const [startingPoint] = useState(loadStartingPoint);
+	const [dashboardState, setDashboardState] = useState<DashboardState>(startingPoint.draft);
+	const [initialState, setInitialStateState] = useState<DashboardState>(startingPoint.baseline);
+	const [hasUserMadeChanges, setHasUserMadeChanges] = useState(startingPoint.dirty);
 	const [showUnsavedChangesDialog, setShowUnsavedChangesDialog] = useState(false);
 	const [pendingNavigation, setPendingNavigation] = useState<(() => void) | null>(null);
 	const isDirtyRef = useRef(false);
@@ -89,6 +107,10 @@ export const DashboardProvider = ({ children }: { children: ReactNode }) => {
 	useEffect(() => {
 		saveToStorage(dashboardState);
 	}, [dashboardState]);
+
+	useEffect(() => {
+		saveBaselineToStorage(initialState);
+	}, [initialState]);
 
 	const setInitialState = useCallback((state: DashboardState) => {
 		// structuredClone (not JSON round-trip) so timeRange's Date objects survive
@@ -99,45 +121,10 @@ export const DashboardProvider = ({ children }: { children: ReactNode }) => {
 		setHasUserMadeChanges(false);
 	}, []);
 
-	const isDirty = useMemo(() => {
-		if (!hasUserMadeChanges) {
-			return false;
-		}
-		const currentName = dashboardState.name;
-		const initialName = initialState.name;
-		const currentDescription = dashboardState.description;
-		const initialDescription = initialState.description;
-		const currentGroupBy = JSON.stringify(dashboardState.groupBy);
-		const initialGroupBy = JSON.stringify(initialState.groupBy);
-		const currentFilters = JSON.stringify(dashboardState.filters);
-		const initialFilters = JSON.stringify(initialState.filters);
-		const currentVisibleColumns = JSON.stringify(dashboardState.visibleColumns);
-		const initialVisibleColumns = JSON.stringify(initialState.visibleColumns);
-		const currentColumnOrder = JSON.stringify(dashboardState.columnOrder);
-		const initialColumnOrder = JSON.stringify(initialState.columnOrder);
-		const currentColumnWidths = JSON.stringify(dashboardState.columnWidths);
-		const initialColumnWidths = JSON.stringify(initialState.columnWidths);
-		const currentQuery = dashboardState.query;
-		const initialQuery = initialState.query;
-		// serializeTimeRange fixes the property order (and turns Dates into ISO
-		// strings), so the stringified comparison is stable.
-		const currentTimeRange = JSON.stringify(serializeTimeRange(dashboardState.timeRange));
-		const initialTimeRange = JSON.stringify(serializeTimeRange(initialState.timeRange));
-
-		return (
-			currentName !== initialName ||
-			currentDescription !== initialDescription ||
-			currentGroupBy !== initialGroupBy ||
-			currentFilters !== initialFilters ||
-			currentVisibleColumns !== initialVisibleColumns ||
-			currentColumnOrder !== initialColumnOrder ||
-			currentColumnWidths !== initialColumnWidths ||
-			currentQuery !== initialQuery ||
-			currentTimeRange !== initialTimeRange ||
-			dashboardState.splitByAssignment !== initialState.splitByAssignment ||
-			dashboardState.severityColors !== initialState.severityColors
-		);
-	}, [dashboardState, initialState, hasUserMadeChanges]);
+	const isDirty = useMemo(
+		() => hasUserMadeChanges && dashboardsDiffer(dashboardState, initialState),
+		[dashboardState, initialState, hasUserMadeChanges]
+	);
 
 	const updateDashboardField = useCallback(<K extends keyof DashboardState>(field: K, value: DashboardState[K]) => {
 		const userEditableFields: (keyof DashboardState)[] = [
