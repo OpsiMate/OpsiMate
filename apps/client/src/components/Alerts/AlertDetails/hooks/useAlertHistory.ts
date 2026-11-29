@@ -1,7 +1,7 @@
 import { queryKeys } from '@/hooks/queries/queryKeys';
 import { alertsApi } from '@/lib/api';
 import { AlertHistory, AlertHistoryData } from '@OpsiMate/shared';
-import { InfiniteData, useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
+import { InfiniteData, useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useMemo } from 'react';
 
 const fetchHistoryPage = async (alertId: string, cursor?: string): Promise<AlertHistory> => {
@@ -134,7 +134,3 @@ export const useAlertHistory = (alertId: string | undefined): AlertHistoryQueryS
 		loadAll,
 	};
 };
-
-// The newest page only, for callers that show a summary rather than the whole drawer.
-export const useAlertHistoryFirstPage = (alertId: string | undefined) =>
-	useQuery({ ...alertHistoryQueryOptions(alertId ?? 'none'), enabled: !!alertId });

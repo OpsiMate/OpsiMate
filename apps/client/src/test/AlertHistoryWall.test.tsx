@@ -96,6 +96,15 @@ describe('AlertHistoryWall', () => {
 		expect(loadMore).toHaveBeenCalledTimes(1);
 	});
 
+	test('export stays enabled while older pages may hold entries the lane filter would show', () => {
+		// The loaded page has only status flips; the Activity lane hides them all. Older,
+		// unloaded pages may still hold user actions, and export walks every page.
+		render(<AlertHistoryWall history={state({ data: { alertId: 'a', data: [entry({})] }, hasMore: true })} />);
+		fireEvent.click(screen.getByRole('button', { name: 'Activity', pressed: false }));
+
+		expect(screen.getByRole('button', { name: /export history/i })).toBeEnabled();
+	});
+
 	test('no older entries means no Load older button', () => {
 		render(<AlertHistoryWall history={state({ data: { alertId: 'a', data: [entry({})] }, hasMore: false })} />);
 

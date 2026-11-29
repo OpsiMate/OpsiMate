@@ -76,7 +76,7 @@ describe('alert history paging', () => {
 		const seen = new Set<string>();
 		let cursor: string | null = null;
 		let pages = 0;
-		let total = 0;
+		let total: number;
 		do {
 			const res: Response = await getHistory({ limit: '100', ...(cursor ? { cursor } : {}) });
 			expect(res.status).toBe(200);

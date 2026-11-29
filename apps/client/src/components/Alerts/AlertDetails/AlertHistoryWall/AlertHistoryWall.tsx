@@ -167,7 +167,7 @@ export const AlertHistoryWall = ({ history, timeRange }: AlertHistoryWallProps) 
 								type="button"
 								aria-label="Export history"
 								title="Export history"
-								disabled={visible.length === 0}
+								disabled={visible.length === 0 && !history.hasMore}
 								className="rounded p-1 text-muted-foreground hover:text-foreground hover:bg-muted transition-colors disabled:opacity-50 disabled:pointer-events-none"
 							>
 								<Download className="h-3.5 w-3.5" />
