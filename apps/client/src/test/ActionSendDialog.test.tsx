@@ -72,8 +72,8 @@ const httpUrl = 'https://example.com/hook';
 const httpAction = (config: Partial<HttpActionConfig> = {}) =>
 	makeAction('http', { url: httpUrl, method: 'POST', ...config });
 
-const renderDialog = (action: Action | null = slackAction) =>
-	render(<ActionSendDialog open action={action} alert={sampleAlert} onOpenChange={onOpenChange} />);
+const renderDialog = (action: Action | null = slackAction, open = true) =>
+	render(<ActionSendDialog open={open} action={action} alert={sampleAlert} onOpenChange={onOpenChange} />);
 
 const sendButton = () => screen.getByRole('button', { name: 'Send' });
 
@@ -215,6 +215,19 @@ describe('ActionSendDialog: dialog states', () => {
 		expect(sendButton()).toBeDisabled();
 	});
 
+	test('does not request a preview while the dialog is closed', () => {
+		renderDialog(slackAction, false);
+		expect(previewMutateAsync).not.toHaveBeenCalled();
+	});
+
+	test('shows a generic message and disables Send on a non-Error preview rejection', async () => {
+		previewMutateAsync.mockRejectedValue('boom');
+		renderDialog();
+
+		expect(await screen.findByText('Failed to build preview')).toBeInTheDocument();
+		expect(sendButton()).toBeDisabled();
+	});
+
 	test('shows the preview error and disables Send', async () => {
 		previewMutateAsync.mockRejectedValue(new Error('Webhook not configured'));
 		renderDialog();
@@ -249,7 +262,7 @@ describe('ActionSendDialog: dialog states', () => {
 		const user = userEvent.setup();
 		runMutateAsync.mockImplementationOnce(run);
 		renderDialog();
-		await screen.findByRole('textbox', { name: 'Message' });
+		await editField(user, 'Message', 'Disk full', 'Please investigate');
 		await user.click(sendButton());
 
 		await waitFor(() =>
@@ -259,6 +272,7 @@ describe('ActionSendDialog: dialog states', () => {
 				variant: 'destructive',
 			})
 		);
+		expect(screen.getByRole('textbox', { name: 'Message' })).toHaveValue('Please investigate');
 		expect(onOpenChange).not.toHaveBeenCalled();
 	});
 });
