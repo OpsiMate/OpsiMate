@@ -5,6 +5,7 @@ import {
 	DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { ScrollArea } from '@/components/ui/scroll-area';
+import { useToast } from '@/hooks/use-toast';
 import { cn } from '@/lib/utils';
 import { AlertHistoryData } from '@OpsiMate/shared';
 import { Download, History } from 'lucide-react';
@@ -92,6 +93,7 @@ const HistoryContent = ({ history, visible, isFiltered, lane }: HistoryContentPr
 export const AlertHistoryWall = ({ history, timeRange }: AlertHistoryWallProps) => {
 	const historyData = history.data;
 	const [lane, setLane] = useState<HistoryLaneFilter>('all');
+	const { toast } = useToast();
 
 	// Quick presets carry only `preset` (from/to stay null), so checking the dates
 	// alone would treat a preset window as unfiltered.
@@ -103,22 +105,35 @@ export const AlertHistoryWall = ({ history, timeRange }: AlertHistoryWallProps) 
 	const timeFiltered = useMemo(() => selectHistoryEntries(entries, timeRange), [entries, timeRange]);
 	const visible = useMemo(() => filterHistoryByLane(timeFiltered, lane), [timeFiltered, lane]);
 
-	// Export mirrors the timeline: same time window, same lane. The filename carries
-	// enough to tell exports apart without opening them.
-	const handleExport = (format: 'csv' | 'json') => {
+	// Export mirrors the timeline: same time window, same lane — over the WHOLE
+	// timeline, so pages not yet loaded are fetched first. The filename carries enough
+	// to tell exports apart without opening them.
+	const handleExport = async (format: 'csv' | 'json') => {
 		if (!historyData) return;
+		// The walk hands back what it gathered even when an older page failed, so the
+		// export holds every page that did load; the file is then marked partial and
+		// the user told, instead of a normal-looking file that quietly ends early.
+		const walk = history.hasMore && history.loadAll ? await history.loadAll() : { entries, complete: true };
+		const exported = filterHistoryByLane(selectHistoryEntries(walk.entries, timeRange), lane);
+		if (!walk.complete) {
+			toast({
+				title: 'Partial history export',
+				description: `Older entries could not be loaded; the file holds the ${exported.length} that were.`,
+				variant: 'destructive',
+			});
+		}
 		const stamp = new Date().toISOString().slice(0, 19).replace(/[T:]/g, '-');
 		// Alert ids come from external sources and can contain characters that are
 		// path separators or otherwise illegal in filenames.
 		const safeId = historyData.alertId.replace(/[^\w.-]+/g, '_');
-		const suffix = lane === 'all' ? '' : `-${lane}`;
+		const suffix = `${lane === 'all' ? '' : `-${lane}`}${walk.complete ? '' : '-partial'}`;
 		if (format === 'csv') {
-			triggerDownload(`alert-history-${safeId}${suffix}-${stamp}.csv`, 'text/csv', historyToCsv(visible));
+			triggerDownload(`alert-history-${safeId}${suffix}-${stamp}.csv`, 'text/csv', historyToCsv(exported));
 		} else {
 			triggerDownload(
 				`alert-history-${safeId}${suffix}-${stamp}.json`,
 				'application/json',
-				historyToJson(visible)
+				historyToJson(exported)
 			);
 		}
 	};
@@ -129,8 +144,12 @@ export const AlertHistoryWall = ({ history, timeRange }: AlertHistoryWallProps) 
 				<History className="h-4 w-4 text-muted-foreground" />
 				<h3 className="font-semibold text-sm text-foreground">History</h3>
 				{visible.length > 0 && (
-					<span className="text-xs text-muted-foreground bg-muted px-1.5 py-0.5 rounded-full">
+					<span
+						className="text-xs text-muted-foreground bg-muted px-1.5 py-0.5 rounded-full"
+						title={history.hasMore ? 'Older entries are not loaded yet' : undefined}
+					>
 						{visible.length}
+						{history.hasMore ? '+' : ''}
 					</span>
 				)}
 				<div className="ml-auto flex items-center gap-1.5">
@@ -158,7 +177,7 @@ export const AlertHistoryWall = ({ history, timeRange }: AlertHistoryWallProps) 
 								type="button"
 								aria-label="Export history"
 								title="Export history"
-								disabled={visible.length === 0}
+								disabled={visible.length === 0 && !history.hasMore}
 								className="rounded p-1 text-muted-foreground hover:text-foreground hover:bg-muted transition-colors disabled:opacity-50 disabled:pointer-events-none"
 							>
 								<Download className="h-3.5 w-3.5" />
@@ -175,6 +194,25 @@ export const AlertHistoryWall = ({ history, timeRange }: AlertHistoryWallProps) 
 			<ScrollArea className="flex-1">
 				<div className="p-3">
 					<HistoryContent history={history} visible={visible} isFiltered={isFiltered} lane={lane} />
+					{history.hasMore && !history.isLoading && !history.isError && (
+						<button
+							type="button"
+							onClick={history.loadMore}
+							disabled={history.isLoadingMore}
+							className={cn(
+								'mt-2 w-full rounded-md border border-border py-1.5 text-xs transition-colors disabled:opacity-50',
+								history.loadMoreFailed
+									? 'text-destructive hover:bg-muted'
+									: 'text-muted-foreground hover:text-foreground hover:bg-muted'
+							)}
+						>
+							{history.isLoadingMore
+								? 'Loading older entries…'
+								: history.loadMoreFailed
+									? "Couldn't load older entries. Retry"
+									: 'Load older entries'}
+						</button>
+					)}
 				</div>
 			</ScrollArea>
 		</div>

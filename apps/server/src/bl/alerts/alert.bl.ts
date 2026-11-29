@@ -10,6 +10,9 @@ import {
 	AlertCallbackEvent,
 	AlertComment,
 	AlertHistory,
+	AlertHistoryPage,
+	decodeAlertHistoryCursor,
+	encodeAlertHistoryCursor,
 	AlertHistoryData,
 	AlertHistoryEventType,
 	AlertStatus,
@@ -111,6 +114,45 @@ const resolvedSnapshotTtlMs = () =>
 // getAlertsConfig; read per rebuild so a test can change it without a restart.
 const resolvedWindowDays = () => getAlertsConfig().resolvedWindowDays;
 const DAY_MS = 24 * 60 * 60 * 1000;
+// A manual resolve's RESOLVED event and the trigger's status row for the same resolve
+// land within this of each other; the timeline shows one entry for the pair.
+const MANUAL_RESOLVE_WINDOW_MS = 10_000;
+
+interface HistoryPageCut {
+	data: AlertHistoryData[];
+	nextCursor: string | null;
+}
+
+// One page of a newest-first timeline. The cursor names the oldest instant the previous
+// page returned and how many entries AT that instant earlier pages already returned, so
+// the next page continues inside a run of same-millisecond entries instead of skipping
+// the rest of the run (see AlertHistoryCursor). A malformed cursor was rejected at the
+// API; an unknown one here (null) reads from the top.
+const cutHistoryPage = (data: AlertHistoryData[], limit: number, cursorText: string | undefined): HistoryPageCut => {
+	const cursor = cursorText ? decodeAlertHistoryCursor(cursorText) : null;
+	let start = 0;
+	if (cursor) {
+		const beforeMs = new Date(cursor.before).getTime();
+		// Past everything newer than the cursor instant, then past the entries at the
+		// instant that earlier pages already returned.
+		while (start < data.length && new Date(data[start].date).getTime() > beforeMs) start++;
+		let atInstant = 0;
+		while (start < data.length && atInstant < cursor.skip && new Date(data[start].date).getTime() === beforeMs) {
+			start++;
+			atInstant++;
+		}
+	}
+	const items = data.slice(start, start + limit);
+	if (items.length === 0 || start + items.length >= data.length) return { data: items, nextCursor: null };
+	const last = items[items.length - 1];
+	const lastMs = new Date(last.date).getTime();
+	// Entries at the last instant returned so far: this page's, plus the previous
+	// pages' when the page started inside the same instant.
+	let skip = 0;
+	for (let i = items.length - 1; i >= 0 && new Date(items[i].date).getTime() === lastMs; i--) skip++;
+	if (cursor && new Date(cursor.before).getTime() === lastMs) skip += cursor.skip;
+	return { data: items, nextCursor: encodeAlertHistoryCursor({ before: last.date, skip }) };
+};
 
 const analyticsCacheTtlMs = () =>
 	Number(process.env.ALERTS_ANALYTICS_CACHE_TTL_MS ?? process.env.ALERTS_SNAPSHOT_TTL_MS ?? 15_000);
@@ -1521,7 +1563,10 @@ export class AlertBL {
 	}
 
 	// region history
-	async getAlertHistory(alertId: string): Promise<AlertHistory> {
+	// The full merged timeline, or one page of it (`page`): the merge still reads every
+	// row of this one alert (two indexed lookups, cheap even for thousands), then cuts the
+	// page, so a page is always a slice of the same ordering a full read would give.
+	async getAlertHistory(alertId: string, page?: AlertHistoryPage): Promise<AlertHistory> {
 		// Merge two sources: automatic status transitions (trigger-populated) and user-driven
 		// events (ownership, silencings, actions, comments), newest first.
 		const [statusHistory, events] = await Promise.all([
@@ -1542,12 +1587,26 @@ export class AlertBL {
 		// for manual resolves, without one for API/source-driven resolution. (Unresolve needs
 		// no counterpart: restoreAlert deletes the trigger's re-insert row, leaving the
 		// UNRESOLVED event as the transition's single record.)
-		const manualResolveTimes = eventEntries
-			.filter((e) => e.eventType === AlertHistoryEventType.RESOLVED)
-			.map((e) => new Date(e.date).getTime());
-		const coveredByManualResolve = (entry: { date: string; status?: AlertStatus }): boolean =>
-			entry.status !== AlertStatus.FIRING &&
-			manualResolveTimes.some((t) => Math.abs(t - new Date(toIsoUtc(entry.date)).getTime()) < 10_000);
+		// Manual-resolve instants bucketed by MANUAL_RESOLVE_WINDOW_MS, so each status row
+		// checks three buckets instead of every manual resolve (a flapping alert has
+		// thousands of each; the pairwise form was quadratic).
+		const manualResolveBuckets = new Map<number, number[]>();
+		for (const e of eventEntries) {
+			if (e.eventType !== AlertHistoryEventType.RESOLVED) continue;
+			const t = new Date(e.date).getTime();
+			const bucket = Math.floor(t / MANUAL_RESOLVE_WINDOW_MS);
+			(manualResolveBuckets.get(bucket) ?? manualResolveBuckets.set(bucket, []).get(bucket))?.push(t);
+		}
+		const coveredByManualResolve = (entry: { date: string; status?: AlertStatus }): boolean => {
+			if (entry.status === AlertStatus.FIRING || manualResolveBuckets.size === 0) return false;
+			const t = new Date(toIsoUtc(entry.date)).getTime();
+			const bucket = Math.floor(t / MANUAL_RESOLVE_WINDOW_MS);
+			for (const b of [bucket - 1, bucket, bucket + 1]) {
+				const times = manualResolveBuckets.get(b);
+				if (times && times.some((m) => Math.abs(m - t) < MANUAL_RESOLVE_WINDOW_MS)) return true;
+			}
+			return false;
+		};
 
 		// Exact-duplicate transitions collapse to one entry: unresolve re-inserts used to
 		// stamp the trigger row with the ORIGINAL starts_at, so older alerts carry several
@@ -1598,7 +1657,8 @@ export class AlertBL {
 		// Array.prototype.sort is stable.
 		data.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
 
-		return { alertId, data };
+		if (!page?.limit) return { alertId, data, total: data.length, nextCursor: null };
+		return { alertId, ...cutHistoryPage(data, page.limit, page.cursor), total: data.length };
 	}
 	// endregion
 

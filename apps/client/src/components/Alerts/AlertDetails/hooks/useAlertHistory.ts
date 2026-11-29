@@ -1,40 +1,136 @@
 import { queryKeys } from '@/hooks/queries/queryKeys';
 import { alertsApi } from '@/lib/api';
-import { AlertHistory } from '@OpsiMate/shared';
-import { useQuery } from '@tanstack/react-query';
+import { AlertHistory, AlertHistoryData } from '@OpsiMate/shared';
+import { useInfiniteQuery } from '@tanstack/react-query';
+import { useCallback, useMemo } from 'react';
 
-// The one definition of "fetch this alert's history": the details panel queries it on
-// its own, the incident panel fans it out over every member (useMergedIncidentHistory).
-// Sharing the key AND the fetch keeps both views on the same cache entry, so a mutation
-// that invalidates queryKeys.alertHistory(id) refreshes whichever is open.
+const fetchHistoryPage = async (alertId: string, cursor?: string): Promise<AlertHistory> => {
+	const response = await alertsApi.getAlertHistory(alertId, cursor ? { cursor } : undefined);
+	if (!response.success) {
+		throw new Error(response.error || 'Failed to fetch alert history');
+	}
+	return response.data ?? { alertId, data: [], total: 0, nextCursor: null };
+};
+
+// The one definition of "fetch this alert's newest history page": the incident panel
+// fans it out over every member (useMergedIncidentHistory). The details panel pages
+// through the same endpoint with useAlertHistory below; both keys start with
+// queryKeys.alertHistory(id), so a mutation that invalidates it refreshes whichever
+// view is open.
 export const alertHistoryQueryOptions = (alertId: string) => ({
 	queryKey: queryKeys.alertHistory(alertId),
-	queryFn: async (): Promise<AlertHistory | null> => {
-		const response = await alertsApi.getAlertHistory(alertId);
-		if (!response.success) {
-			throw new Error(response.error || 'Failed to fetch alert history');
-		}
-		return response.data ?? null;
-	},
+	queryFn: async (): Promise<AlertHistory | null> => fetchHistoryPage(alertId),
 });
 
-export interface AlertHistoryQueryState {
-	// null until the first successful fetch (or when the server sent nothing).
-	data: AlertHistory | null;
-	isLoading: boolean;
-	isError: boolean;
+// What an export walk came back with: the entries it has, and whether it reached the
+// oldest one. A page that fails ends the walk without losing what was loaded.
+export interface AlertHistoryWalk {
+	entries: AlertHistoryData[];
+	complete: boolean;
 }
 
-// Fetches an alert's history timeline. Backed by React Query keyed on the alert id, so any
-// mutation that records a history event (ownership, silence, action run) can invalidate
-// queryKeys.alertHistory(...) and the open panel refreshes immediately — no need to reopen it.
-// Loading and error are surfaced separately from "no data" so the History tab can say
-// which one it is instead of showing a loading message forever after a failed fetch.
+export interface AlertHistoryQueryState {
+	// null until the first successful fetch (or when the server sent nothing). `data`
+	// holds every page loaded so far, newest first.
+	data: AlertHistory | null;
+	isLoading: boolean;
+	// The timeline could not be loaded at all. An older page that fails is
+	// loadMoreFailed instead: the loaded entries stay on screen.
+	isError: boolean;
+	// Older entries exist on the server beyond what is loaded.
+	hasMore?: boolean;
+	isLoadingMore?: boolean;
+	loadMoreFailed?: boolean;
+	loadMore?: () => void;
+	// Fetches every remaining page of the alert the drawer showed when it was called,
+	// for export. Bound to that alert: selecting another one mid-walk does not change
+	// what comes back.
+	loadAll?: () => Promise<AlertHistoryWalk>;
+}
+
+const pagesKey = (alertId: string) => [...queryKeys.alertHistory(alertId), 'pages'] as const;
+
+// Fetches an alert's history timeline one page at a time, newest first. A flapping
+// alert has thousands of transitions; the drawer paints the first page at once and
+// offers "Load older". Backed by React Query under the alert's history key, so any
+// mutation that records a history event (ownership, silence, action run) invalidates
+// queryKeys.alertHistory(...) and the open panel refreshes immediately — no need to
+// reopen it. Loading and error are surfaced separately from "no data" so the History
+// tab can say which one it is instead of showing a loading message forever after a
+// failed fetch.
 export const useAlertHistory = (alertId: string | undefined): AlertHistoryQueryState => {
-	const { data, isLoading, isError } = useQuery({
-		...alertHistoryQueryOptions(alertId ?? 'none'),
+	const id = alertId ?? 'none';
+	const query = useInfiniteQuery({
+		queryKey: pagesKey(id),
+		queryFn: ({ pageParam }) => fetchHistoryPage(id, pageParam || undefined),
+		initialPageParam: '',
+		getNextPageParam: (lastPage) => lastPage.nextCursor ?? null,
 		enabled: !!alertId,
 	});
 
-	return { data: data ?? null, isLoading, isError };
+	const data = useMemo((): AlertHistory | null => {
+		const pages = query.data?.pages;
+		if (!pages || pages.length === 0) return null;
+		return {
+			alertId: pages[0].alertId,
+			data: pages.flatMap((page) => page.data),
+			total: pages[0].total,
+			nextCursor: pages[pages.length - 1].nextCursor ?? null,
+		};
+	}, [query.data]);
+
+	const { fetchNextPage, hasNextPage, isFetching, isFetchingNextPage } = query;
+	// Gated on every fetch, not only the next-page one: a mutation's refetch of the
+	// newest page must not be cancelled by a page request landing on top of it.
+	const loadMore = useCallback(() => {
+		if (hasNextPage && !isFetching) void fetchNextPage();
+	}, [fetchNextPage, hasNextPage, isFetching]);
+
+	// Walks the remaining pages of THIS alert straight through the API, from the pages
+	// already loaded, and resolves with the whole timeline for the export. Not through
+	// fetchNextPage: that follows whichever alert the hook observes when it is called,
+	// and the walk must stay with the alert it started on. The pages are NOT written back
+	// into the query: an infinite query refetches every stored page, one after another,
+	// on each invalidation (any history-recording mutation, window focus), so a 50-page
+	// walk stored would turn every later click into 50 sequential history requests. The
+	// export has its file; the drawer keeps the pages the user loaded. A page that fails
+	// ends the walk with what was gathered and complete = false.
+	const loadedPages = query.data;
+	const loadAll = useCallback(async (): Promise<AlertHistoryWalk> => {
+		const walkId = id;
+		const pages = [...(loadedPages?.pages ?? [])];
+		let cursor = pages.length > 0 ? (pages[pages.length - 1].nextCursor ?? null) : null;
+		if (pages.length === 0) {
+			try {
+				const first = await fetchHistoryPage(walkId);
+				pages.push(first);
+				cursor = first.nextCursor ?? null;
+			} catch {
+				return { entries: [], complete: false };
+			}
+		}
+		let complete = true;
+		while (cursor) {
+			try {
+				const page = await fetchHistoryPage(walkId, cursor);
+				pages.push(page);
+				cursor = page.nextCursor ?? null;
+			} catch {
+				complete = false;
+				break;
+			}
+		}
+		return { entries: pages.flatMap((page) => page.data), complete };
+	}, [id, loadedPages]);
+
+	return {
+		data,
+		isLoading: query.isLoading,
+		isError: query.isError && !query.data,
+		hasMore: !!hasNextPage,
+		isLoadingMore: isFetchingNextPage,
+		loadMoreFailed: query.isError && !!query.data,
+		loadMore,
+		loadAll,
+	};
 };
