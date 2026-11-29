@@ -200,6 +200,8 @@ export function getSecurityConfig() {
 }
 
 export const DEFAULT_RESOLVED_WINDOW_DAYS = 30;
+// Logged once per process: getAlertsConfig runs on every resolved read.
+let warnedResolvedWindow = false;
 
 export interface AlertsConfig {
 	resolvedWindowDays: number;
@@ -210,9 +212,16 @@ export function getAlertsConfig(): AlertsConfig {
 	const fromEnv = process.env.ALERTS_RESOLVED_WINDOW_DAYS;
 	const fromFile = loadConfig().alerts?.resolved_window_days;
 	const raw = fromEnv !== undefined && fromEnv !== '' ? Number(fromEnv) : fromFile;
-	const resolvedWindowDays =
-		raw !== undefined && Number.isInteger(raw) && raw >= 0 ? raw : DEFAULT_RESOLVED_WINDOW_DAYS;
-	return { resolvedWindowDays };
+	if (raw === undefined || (Number.isInteger(raw) && raw >= 0)) {
+		return { resolvedWindowDays: raw ?? DEFAULT_RESOLVED_WINDOW_DAYS };
+	}
+	if (!warnedResolvedWindow) {
+		warnedResolvedWindow = true;
+		logger.warn(
+			`alerts.resolved_window_days must be a non-negative integer (got ${JSON.stringify(raw)}); using ${DEFAULT_RESOLVED_WINDOW_DAYS}`
+		);
+	}
+	return { resolvedWindowDays: DEFAULT_RESOLVED_WINDOW_DAYS };
 }
 
 export function getMailerConfig() {

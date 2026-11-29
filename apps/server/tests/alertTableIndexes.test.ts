@@ -3,8 +3,10 @@ import { setupDB } from './setup';
 import { AlertHistoryRepository } from '../src/dal/alertHistoryRepository';
 
 // The active table had no secondary index at all: the timed-silence sweep that runs
-// before every active-list rebuild scanned it, and so did retention. These pin the
-// indexes and that SQLite picks them for the exact statements the code runs.
+// before every active-list rebuild scanned it. These pin the indexes and that SQLite
+// picks them for the exact statements the code runs. Retention compares
+// datetime(column), which no index on the raw column serves, so the timestamp-only
+// indexes an earlier build created for it are dropped again on init.
 
 interface IndexListRow {
 	name: string;
@@ -24,10 +26,23 @@ describe('alert table indexes', () => {
 		await new AlertHistoryRepository(db).initAlertHistoryEventsTable();
 		const names = (table: string) =>
 			(db.prepare(`PRAGMA index_list(${table})`).all() as IndexListRow[]).map((index) => index.name);
-		expect(names('alerts')).toEqual(expect.arrayContaining(['idx_alerts_silence_expiry', 'idx_alerts_updated_at']));
+		expect(names('alerts')).toContain('idx_alerts_silence_expiry');
 		expect(names('alerts_resolved')).toContain('idx_alerts_resolved_archived_at');
-		expect(names('alerts_history')).toContain('idx_alerts_history_archived_at');
-		expect(names('alert_history_events')).toContain('idx_alert_history_events_created_at');
+		expect(names('alerts')).not.toContain('idx_alerts_updated_at');
+		expect(names('alerts_history')).not.toContain('idx_alerts_history_archived_at');
+		expect(names('alert_history_events')).not.toContain('idx_alert_history_events_created_at');
+	});
+
+	test('the retention purge cannot use a raw-column index, so none is kept for it', async () => {
+		const db = await setupDB();
+		db.exec('CREATE INDEX idx_probe_updated_at ON alerts (updated_at)');
+		const details = planFor(
+			db,
+			`DELETE FROM alerts WHERE datetime(updated_at) < datetime(?)`,
+			'2026-01-01T00:00:00Z'
+		);
+		expect(details).not.toContain('idx_probe_updated_at');
+		expect(details).toContain('SCAN alerts');
 	});
 
 	test('the timed-silence sweep probes the expiry index', async () => {

@@ -84,13 +84,12 @@ export class ResolvedAlertRepository {
 							ON alerts_history (alert_id, archived_at);
 
 						-- The hot resolved cache reads only the last N days (getResolvedAlertsSince)
-						-- and both resolved reads order by archived_at; retention purges by it too.
+						-- and both resolved reads order by archived_at. (Retention compares
+						-- datetime(archived_at), which this index cannot serve; it is a scan
+						-- either way, so alerts_history gets no archived_at-only index.)
 						CREATE INDEX IF NOT EXISTS idx_alerts_resolved_archived_at
 							ON alerts_resolved (archived_at);
-						-- Retention purges alerts_history by archived_at alone, which the
-						-- (alert_id, archived_at) index cannot serve.
-						CREATE INDEX IF NOT EXISTS idx_alerts_history_archived_at
-							ON alerts_history (archived_at);
+						DROP INDEX IF EXISTS idx_alerts_history_archived_at;
 
 						`
 			);

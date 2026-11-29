@@ -369,12 +369,13 @@ export class AlertRepository {
 			}
 
 			// Every active-list rebuild first sweeps expired timed silences
-			// (clearExpiredSilences: is_dismissed = 1 AND silenced_until <= now), and
-			// retention purges active alerts by updated_at. Both were full scans of the
-			// active table on every rebuild.
+			// (clearExpiredSilences: is_dismissed = 1 AND silenced_until <= now), which was
+			// a full scan of the active table on every rebuild. (Retention's purge compares
+			// datetime(updated_at), which no index on the raw column can serve, so it
+			// deliberately has none.)
 			this.db.exec(`
 				CREATE INDEX IF NOT EXISTS idx_alerts_silence_expiry ON alerts (is_dismissed, silenced_until);
-				CREATE INDEX IF NOT EXISTS idx_alerts_updated_at ON alerts (updated_at);
+				DROP INDEX IF EXISTS idx_alerts_updated_at;
 			`);
 
 			// Repair: an alert id must never exist as both active and resolved. Ingestion used

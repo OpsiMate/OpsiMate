@@ -178,7 +178,7 @@ export class AlertController {
 	async getResolvedAlertFacets(req: Request, res: Response) {
 		try {
 			const params = AlertFacetsParamsSchema.parse(req.query);
-			const result = await this.alertBL.getResolvedAlertFacets(params.filters ?? {}, params.fields);
+			const result = await this.alertBL.getResolvedAlertFacets(params.filters ?? {}, params.fields, params.from);
 			return res.json({ success: true, data: result });
 		} catch (error) {
 			if (isZodError(error)) {

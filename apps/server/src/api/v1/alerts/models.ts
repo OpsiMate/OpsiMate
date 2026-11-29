@@ -341,6 +341,9 @@ export const AlertAnalyticsParamsSchema = z
 export const AlertFacetsParamsSchema = z.object({
 	filters: FiltersParamSchema.optional(),
 	fields: FieldsParamSchema.optional(),
+	// Resolved facets only: the start of the window the sidebar describes, so the counts
+	// come from the same resolved list a page with this `from` reads.
+	from: z.iso.datetime({ offset: true }).optional(),
 });
 
 export const AlertGroupsParamsSchema = z.object({

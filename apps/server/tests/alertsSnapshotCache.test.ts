@@ -125,14 +125,48 @@ describe('alerts snapshot cache over HTTP', () => {
 		expect(resolved.body.data.succeeded).toBe(1);
 		const activeAfter = await getAlerts();
 		expect(activeAfter.body.data.alerts.map((a: AlertIdRow) => a.id)).not.toContain('cache-alert-to-resolve');
-		// A windowed read is the hot list, which the resolve dropped: fresh at once. (The
-		// parameterless read is the archive, which a resolve only marks stale — it catches
-		// up in the background within the refresh window; see AlertBL.invalidateResolved.)
+		// A resolve moves an alert between the lists, so BOTH resolved lists drop: the
+		// windowed read (hot list) and the parameterless one (archive, what "All time"
+		// shows) are fresh at once. See AlertBL.invalidateResolved.
 		const resolvedList = await app
 			.get('/api/v1/alerts/resolved')
 			.query({ sort: 'startsAt', dir: 'desc', limit: '100', from: new Date(Date.now() - 3600_000).toISOString() })
 			.set('Authorization', `Bearer ${jwtToken}`);
 		expect(resolvedList.body.data.alerts.map((a: AlertIdRow) => a.id)).toContain('cache-alert-to-resolve');
+		const allTime = await app.get('/api/v1/alerts/resolved').set('Authorization', `Bearer ${jwtToken}`);
+		expect(allTime.body.data.alerts.map((a: AlertIdRow) => a.id)).toContain('cache-alert-to-resolve');
+	});
+
+	test('a comment on a resolved alert drops the hot list but only marks the archive stale', async () => {
+		const hotQuery = {
+			sort: 'startsAt',
+			dir: 'desc',
+			limit: '100',
+			from: new Date(Date.now() - 3600_000).toISOString(),
+		};
+		const hotBefore = await app
+			.get('/api/v1/alerts/resolved')
+			.query(hotQuery)
+			.set('Authorization', `Bearer ${jwtToken}`);
+		const archiveBefore = await app.get('/api/v1/alerts/resolved').set('Authorization', `Bearer ${jwtToken}`);
+		const archiveRebuilds = vi.spyOn(ResolvedAlertRepository.prototype, 'getAllResolvedAlerts');
+
+		const commented = await app
+			.post('/api/v1/alerts/cache-alert-to-resolve/comments')
+			.set('Authorization', `Bearer ${jwtToken}`)
+			.send({ comment: 'Looked into it' });
+		expect(commented.status).toBe(201);
+
+		const hotAfter = await app
+			.get('/api/v1/alerts/resolved')
+			.query(hotQuery)
+			.set('Authorization', `Bearer ${jwtToken}`);
+		expect(hotAfter.headers['etag']).not.toBe(hotBefore.headers['etag']);
+		// The archive is served as it was; its rebuild waits for the refresh window.
+		const archiveAfter = await app.get('/api/v1/alerts/resolved').set('Authorization', `Bearer ${jwtToken}`);
+		expect(archiveAfter.headers['etag']).toBe(archiveBefore.headers['etag']);
+		expect(archiveRebuilds).not.toHaveBeenCalled();
+		archiveRebuilds.mockRestore();
 	});
 
 	test('a webhook does not invalidate: the snapshot is served until the refresh window passes', async () => {
