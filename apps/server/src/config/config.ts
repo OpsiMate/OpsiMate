@@ -97,8 +97,11 @@ export interface OpsimateConfig {
 	alerts?: {
 		// How many days of resolved alerts the server keeps in its hot, per-request cache.
 		// Resolved alerts older than this are still stored and still served, from a
-		// separate cache that is only rebuilt in the background. 0 = keep every resolved
-		// alert hot (the pre-0.1.10 behaviour). Env: ALERTS_RESOLVED_WINDOW_DAYS wins.
+		// separate archive cache. A click on the live page never drops that archive
+		// (only a resolve, unresolve or delete does); when it is merely stale it is
+		// rebuilt in the background, and only a cold or TTL-expired archive is rebuilt
+		// on the request that needs it. 0 = keep every resolved alert hot (the pre-0.1.10
+		// behaviour). Env: ALERTS_RESOLVED_WINDOW_DAYS wins.
 		resolved_window_days?: number;
 	};
 	login?: {
