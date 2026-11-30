@@ -92,14 +92,19 @@ describe('readOrCreateInstanceSecret', () => {
 		expect(readOrCreateInstanceSecret(dir, 'jwt-secret', { settleMs: 100 }).secret).toBe(content);
 	});
 
-	test('a symlink to a secret that is not mounted is reported plainly, and nothing is created in its place', () => {
-		const file = path.join(dir, 'jwt-secret');
-		fs.symlinkSync(path.join(dir, 'not-mounted', 'jwt-secret'), file);
-		expect(() => readOrCreateInstanceSecret(dir, 'jwt-secret', { settleMs: 100 })).toThrow(
-			/points to a file that does not exist/
-		);
-		expect(fs.lstatSync(file).isSymbolicLink()).toBe(true);
-	});
+	// Creating a symlink on Windows needs Developer Mode or admin rights (EPERM otherwise),
+	// so this case is skipped there and reported as a skip, not a failure (#1492).
+	test.skipIf(process.platform === 'win32')(
+		'a symlink to a secret that is not mounted is reported plainly, and nothing is created in its place',
+		() => {
+			const file = path.join(dir, 'jwt-secret');
+			fs.symlinkSync(path.join(dir, 'not-mounted', 'jwt-secret'), file);
+			expect(() => readOrCreateInstanceSecret(dir, 'jwt-secret', { settleMs: 100 })).toThrow(
+				/points to a file that does not exist/
+			);
+			expect(fs.lstatSync(file).isSymbolicLink()).toBe(true);
+		}
+	);
 
 	test.each([
 		['empty', ''],
