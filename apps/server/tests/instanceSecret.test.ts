@@ -92,9 +92,21 @@ describe('readOrCreateInstanceSecret', () => {
 		expect(readOrCreateInstanceSecret(dir, 'jwt-secret', { settleMs: 100 }).secret).toBe(content);
 	});
 
-	test('a symlink to a secret that is not mounted is reported plainly, and nothing is created in its place', () => {
+	test('a symlink to a secret that is not mounted is reported plainly, and nothing is created in its place', ({
+		skip,
+	}) => {
 		const file = path.join(dir, 'jwt-secret');
-		fs.symlinkSync(path.join(dir, 'not-mounted', 'jwt-secret'), file);
+		try {
+			fs.symlinkSync(path.join(dir, 'not-mounted', 'jwt-secret'), file);
+		} catch (error) {
+			// Creating a symlink on Windows needs Developer Mode or admin rights; without them
+			// it is EPERM. That is the only case skipped (#1492) — with the rights, the case
+			// runs on Windows too, and any other failure still fails the test.
+			if (process.platform === 'win32' && (error as NodeJS.ErrnoException).code === 'EPERM') {
+				skip('symlinks need Developer Mode or admin rights on Windows');
+			}
+			throw error;
+		}
 		expect(() => readOrCreateInstanceSecret(dir, 'jwt-secret', { settleMs: 100 })).toThrow(
 			/points to a file that does not exist/
 		);
