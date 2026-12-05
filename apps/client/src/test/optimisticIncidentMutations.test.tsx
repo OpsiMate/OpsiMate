@@ -8,6 +8,7 @@ import {
 	useCreateIncident,
 	useDeleteIncident,
 	useRemoveIncidentAlerts,
+	useSetIncidentOwner,
 	useUpdateIncident,
 } from '@/hooks/queries/incidents/useIncidentMutations';
 import { summarizeMembers } from '@/hooks/queries/incidents/incidentCache';
@@ -18,6 +19,7 @@ const addIncidentAlerts = vi.fn();
 const removeIncidentAlerts = vi.fn();
 const deleteIncident = vi.fn();
 const updateIncident = vi.fn();
+const setIncidentOwner = vi.fn();
 vi.mock('@/lib/api', () => ({
 	incidentsApi: {
 		createIncident: (payload: unknown) => createIncident(payload),
@@ -25,6 +27,7 @@ vi.mock('@/lib/api', () => ({
 		removeIncidentAlerts: (id: number, alertIds: string[]) => removeIncidentAlerts(id, alertIds),
 		deleteIncident: (id: number) => deleteIncident(id),
 		updateIncident: (id: number, payload: unknown) => updateIncident(id, payload),
+		setIncidentOwner: (id: number, ownerId: string | null) => setIncidentOwner(id, ownerId),
 	},
 }));
 vi.mock('@/lib/auth', () => ({ getCurrentUser: () => ({ id: 7 }) }));
@@ -81,6 +84,7 @@ const incident = (id: number, alertIds: string[], overrides: Partial<IncidentSum
 	name: `Incident #${id}`,
 	description: null,
 	createdBy: 1,
+	ownerId: 1,
 	createdAt: '2026-11-02T09:00:00.000Z',
 	updatedAt: '2026-11-02T09:00:00.000Z',
 	ownerName: 'Someone',
@@ -157,7 +161,14 @@ const incidentIn = (queryClient: QueryClient, id: number): IncidentSummary | und
 	incidentsIn(queryClient).find((i) => i.id === id);
 
 beforeEach(() => {
-	for (const mock of [createIncident, addIncidentAlerts, removeIncidentAlerts, deleteIncident, updateIncident]) {
+	for (const mock of [
+		createIncident,
+		addIncidentAlerts,
+		removeIncidentAlerts,
+		deleteIncident,
+		updateIncident,
+		setIncidentOwner,
+	]) {
 		mock.mockReset();
 	}
 });
@@ -429,6 +440,66 @@ describe('useUpdateIncident', () => {
 		await waitFor(() => expect(incidentIn(queryClient, 1)?.name).toBe('Renamed'));
 		act(() => pending.fail(new Error('nope')));
 		await waitFor(() => expect(incidentIn(queryClient, 1)?.name).toBe('Incident #1'));
+		queryClient.clear();
+	});
+});
+
+describe('useSetIncidentOwner', () => {
+	test('updates the folder immediately and uses the server owner name once accepted', async () => {
+		const queryClient = seed();
+		queryClient.setQueryData(['users'], [{ id: '2', fullName: 'Bob' }]);
+		const pending = hold(setIncidentOwner);
+		const { result } = renderHook(() => useSetIncidentOwner(), { wrapper: wrapperFor(queryClient) });
+
+		act(() => result.current.mutate({ id: 1, ownerId: '2' }));
+		await waitFor(() =>
+			expect(incidentIn(queryClient, 1)).toMatchObject({ ownerId: 2, ownerName: 'Bob', createdBy: 1 })
+		);
+		expect(setIncidentOwner).toHaveBeenCalledWith(1, '2');
+
+		const updated = incident(1, ['a3'], { ownerId: 2, ownerName: 'Bob Updated' });
+		act(() => pending.release({ success: true, data: updated }));
+		await waitFor(() => expect(result.current.isSuccess).toBe(true));
+		expect(incidentIn(queryClient, 1)).toEqual(updated);
+		queryClient.clear();
+	});
+
+	test('a failed handover restores the previous owner without undoing concurrent changes', async () => {
+		const queryClient = seed();
+		const previous = incidentIn(queryClient, 1)!;
+		const pending = hold(setIncidentOwner);
+		const { result } = renderHook(() => useSetIncidentOwner(), { wrapper: wrapperFor(queryClient) });
+		act(() => result.current.mutate({ id: 1, ownerId: '2' }));
+		await waitFor(() => expect(incidentIn(queryClient, 1)?.ownerId).toBe(2));
+
+		queryClient.setQueryData<IncidentSummary[]>(incidentsKey, (old) =>
+			old?.map((entry) => (entry.id === 1 ? { ...entry, name: 'Renamed' } : { ...entry, ownerId: 3 }))
+		);
+		act(() => pending.fail(new Error('Update failed')));
+		await waitFor(() => expect(result.current.isError).toBe(true));
+		expect(incidentIn(queryClient, 1)).toEqual({ ...previous, name: 'Renamed' });
+		expect(incidentIn(queryClient, 2)?.ownerId).toBe(3);
+		queryClient.clear();
+	});
+
+	test('clearing ownership preserves alert owners and memberships', async () => {
+		const queryClient = seed();
+		queryClient.setQueryData(
+			activeListKey,
+			updateAlertInCache('a3', (entry) => ({ ...entry, ownerId: '1' }))
+		);
+		const previousAlerts = alertsIn(queryClient, activeListKey);
+		const previousResolved = alertsIn(queryClient, resolvedListKey);
+		const pending = hold(setIncidentOwner);
+		const { result } = renderHook(() => useSetIncidentOwner(), { wrapper: wrapperFor(queryClient) });
+
+		act(() => result.current.mutate({ id: 1, ownerId: null }));
+		await waitFor(() => expect(incidentIn(queryClient, 1)?.ownerId).toBeNull());
+		expect(alertsIn(queryClient, activeListKey)).toEqual(previousAlerts);
+		expect(alertsIn(queryClient, resolvedListKey)).toEqual(previousResolved);
+
+		act(() => pending.release({ success: true, data: incident(1, ['a3'], { ownerId: null, ownerName: null }) }));
+		await waitFor(() => expect(result.current.isSuccess).toBe(true));
 		queryClient.clear();
 	});
 });

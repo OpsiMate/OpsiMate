@@ -1,7 +1,15 @@
 import { Alert, IncidentSummary } from '@OpsiMate/shared';
 import { DragEndEvent, DragStartEvent, useSensor, useSensors } from '@dnd-kit/core';
 import { useRef, useState } from 'react';
-import { AlertDragData, AlertPointerSensor, DropAction, incidentsDissolvedBy, resolveDrop } from '../AlertDragAndDrop';
+import {
+	AlertDragData,
+	AlertPointerSensor,
+	DropAction,
+	IncidentDragData,
+	incidentsDissolvedBy,
+	resolveDrop,
+	resolveIncidentOwnerDrop,
+} from '../AlertDragAndDrop';
 import { IncidentDialogPreset } from '../IncidentDialog';
 
 interface UseAlertDragAndDropProps {
@@ -9,6 +17,7 @@ interface UseAlertDragAndDropProps {
 	onSelectAlerts: (alerts: Alert[]) => void;
 	alertsById: Map<string, Alert>;
 	incidents: IncidentSummary[];
+	changeIncidentOwner: (incidentId: number, ownerId: string | null) => Promise<void>;
 	// The incident actions a drop turns into (see useIncidentActions).
 	addAlertsToIncident: (alerts: Alert[], incidentId: number) => Promise<void>;
 	removeAlertsFromIncidents: (alerts: Alert[]) => Promise<void>;
@@ -40,9 +49,11 @@ export const useAlertDragAndDrop = ({
 	...actions
 }: UseAlertDragAndDropProps) => {
 	const [dragging, setDragging] = useState<Alert[] | null>(null);
+	const [draggingIncident, setDraggingIncident] = useState<IncidentSummary | null>(null);
 	// The drag-end handler runs from a dnd-kit listener, so it reads the set from a ref
 	// rather than from state that may lag a render.
 	const draggingRef = useRef<Alert[] | null>(null);
+	const draggingIncidentRef = useRef<IncidentSummary | null>(null);
 	const sensors = useSensors(useSensor(AlertPointerSensor, { activationConstraint: { distance: DRAG_DISTANCE_PX } }));
 
 	const startDrag = (alerts: Alert[]) => {
@@ -55,9 +66,22 @@ export const useAlertDragAndDrop = ({
 		setDragging(null);
 		return alerts;
 	};
+	const endIncidentDrag = () => {
+		const incident = draggingIncidentRef.current;
+		draggingIncidentRef.current = null;
+		setDraggingIncident(null);
+		return incident;
+	};
 
 	const onDragStart = ({ active }: DragStartEvent) => {
-		const alert = (active.data.current as AlertDragData | undefined)?.alert;
+		const data = active.data.current as AlertDragData | IncidentDragData | undefined;
+		if (!data) return;
+		if ('incident' in data) {
+			draggingIncidentRef.current = data.incident;
+			setDraggingIncident(data.incident);
+			return;
+		}
+		const alert = data.alert;
 		if (!alert) return;
 		const inSelection = selectedAlerts.some((a) => a.id === alert.id);
 		if (!inSelection) onSelectAlerts([alert]);
@@ -66,19 +90,26 @@ export const useAlertDragAndDrop = ({
 
 	const onDragCancel = () => {
 		endDrag();
+		endIncidentDrag();
 	};
 
 	const onDragEnd = async ({ over, collisions }: DragEndEvent) => {
+		const incident = endIncidentDrag();
 		const alerts = endDrag();
-		if (!alerts) return;
 		// Every target under the pointer, most specific first (the collision detection
 		// already ordered them); a row inside a pane is tried before the pane itself.
 		const overIds = collisions?.length ? collisions.map((c) => String(c.id)) : over ? [String(over.id)] : [];
+		if (incident) {
+			const action = resolveIncidentOwnerDrop(overIds, incident);
+			if (action) await actions.changeIncidentOwner(action.incidentId, action.ownerId);
+			return;
+		}
+		if (!alerts) return;
 		const action = resolveDrop(overIds, alerts, alertsById);
 		if (action) await performDrop(action, alerts, incidents, actions);
 	};
 
-	return { sensors, dragging, onDragStart, onDragEnd, onDragCancel };
+	return { sensors, dragging, draggingIncident, onDragStart, onDragEnd, onDragCancel };
 };
 
 export type DropActions = Pick<

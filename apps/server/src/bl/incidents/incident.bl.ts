@@ -38,7 +38,7 @@ const groupByIncident = (alertIds: string[], incidentOf: (alertId: string) => nu
 // would be a dependency cycle.
 export interface IncidentAlertsPort {
 	// Membership changes alter the incidentId stamped on alert snapshots.
-	invalidateSnapshots(): void;
+	invalidateSnapshots(ownershipChanged?: boolean): void;
 	// Assign the actor to every listed alert that has no owner yet (either table).
 	claimUnowned(alertIds: string[], actor: IncidentActor): Promise<void>;
 }
@@ -55,6 +55,13 @@ export class UnknownAlertIdsError extends Error {
 	constructor(public readonly unknownIds: string[]) {
 		super(`Unknown alert ids: ${unknownIds.join(', ')}`);
 		this.name = 'UnknownAlertIdsError';
+	}
+}
+
+export class UnknownIncidentOwnerError extends Error {
+	constructor(public readonly ownerId: number) {
+		super(`User ${ownerId} not found`);
+		this.name = 'UnknownIncidentOwnerError';
 	}
 }
 
@@ -223,6 +230,37 @@ export class IncidentBL {
 		return this.incidentRepo.getIncidentById(id);
 	}
 
+	async setOwner(id: number, ownerId: number | null, actor: IncidentActor): Promise<IncidentSummary | undefined> {
+		const result = await this.incidentRepo.updateIncidentOwner(id, ownerId);
+
+		if (result.status !== 'updated') {
+			if (result.status === 'user_not_found' && ownerId !== null) {
+				throw new UnknownIncidentOwnerError(ownerId);
+			}
+
+			return undefined;
+		}
+
+		await Promise.all(
+			result.changedAlertIds.map(async (alertId) => {
+				try {
+					await this.alertHistoryRepo.recordEvent({
+						alertId,
+						eventType: AlertHistoryEventType.OWNER_ASSIGNED,
+						actorName: actor.name,
+						description: `Incident "${result.incidentName}" handed to ${result.ownerName ?? `user #${ownerId}`}`,
+					});
+				} catch (error) {
+					logger.error(`Failed to record ownership history for alert ${alertId}`, error);
+				}
+			})
+		);
+
+		this.alerts.invalidateSnapshots(true);
+
+		return this.incidentRepo.getIncidentSummaryById(id);
+	}
+
 	// Add alerts to an existing incident. Same ownership rule as create, anchored on the
 	// person doing it: unowned newcomers go to whoever adds them, not to the incident's
 	// creator — the one who dragged the alert in is the one who took it on. Members that
@@ -232,7 +270,15 @@ export class IncidentBL {
 		if (!incident) return undefined;
 		await this.assertAlertsExist(alertIds);
 		const { transitions } = await this.incidentRepo.addAlerts(id, alertIds);
-		await this.afterMembersAdded(incident, transitions, actor, actor, `Alerts were added to incident ${id}`);
+		const owner: IncidentActor =
+			incident.ownerId !== null
+				? {
+						id: incident.ownerId,
+						name: incident.ownerName,
+					}
+				: actor;
+
+		await this.afterMembersAdded(incident, transitions, actor, owner, `Alerts were added to incident ${id}`);
 		return this.incidentRepo.getIncidentSummaryById(id);
 	}
 

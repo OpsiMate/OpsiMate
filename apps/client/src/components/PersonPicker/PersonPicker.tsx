@@ -52,6 +52,7 @@ export const PersonPicker = ({
 		<Popover open={open} onOpenChange={setOpen}>
 			<PopoverTrigger asChild>
 				<Button
+					type="button"
 					variant="ghost"
 					size="sm"
 					disabled={disabled}

@@ -5,6 +5,15 @@ export interface AlertDragData {
 	alert: Alert;
 }
 
+export interface IncidentDragData {
+	incident: IncidentSummary;
+}
+
+export interface IncidentOwnerDropAction {
+	incidentId: number;
+	ownerId: string | null;
+}
+
 // dnd-kit keeps droppables in a map by id, so two with the same id would shadow each
 // other. Targets that can render more than once — a folder for an incident spanning
 // several group-by segments, each split-view table's "ungrouped" band and background —
@@ -27,9 +36,12 @@ export const dropId = {
 	// dragger; owned alerts dropped on Unassigned are unassigned.
 	assignedPane: 'pane:assigned',
 	unassignedPane: 'pane:unassigned',
+	person: (userId: string) => `person:${userId}`,
+	personUnassigned: 'person:unassigned',
 };
 
 const INCIDENT_TARGET = /^(?:tray:)?incident:(\d+)(?::|$)/;
+const PERSON_TARGET = /^person:([1-9]\d*)$/;
 const isUngroupedArea = (id: string) => /^ungrouped-area(?::|$)/.test(id);
 const isRemoveTarget = (id: string) => id === dropId.trayRemove || /^ungrouped(?:-area)?(?::|$)/.test(id);
 
@@ -52,6 +64,7 @@ export const preferSpecificTargets = <T extends { id: string | number }>(collisi
 };
 
 export const dragId = (alertId: string) => `drag:${alertId}`;
+export const incidentDragId = (incidentId: number, scope: string) => `drag:incident:${incidentId}:${scope}`;
 
 export type DropAction =
 	// Add the dragged alerts to an existing incident.
@@ -163,5 +176,22 @@ const resolveDropOnAlert = (target: Alert, dragged: Alert[], panes: PaneContext)
 	}
 	if (panes.inAssignedPane) return assignUnowned(dragged);
 	if (panes.inUnassignedPane) return unassignOwned(dragged);
+	return null;
+};
+
+export const resolveIncidentOwnerDrop = (
+	overIds: string[],
+	incident: IncidentSummary
+): IncidentOwnerDropAction | null => {
+	const currentOwnerId = incident.ownerId?.toString() ?? null;
+	for (const overId of overIds) {
+		// A folder inside the Unassigned pane still takes precedence over the pane.
+		if (INCIDENT_TARGET.test(overId)) return null;
+		const ownerId =
+			overId === dropId.personUnassigned || overId === dropId.unassignedPane
+				? null
+				: PERSON_TARGET.exec(overId)?.[1];
+		if (ownerId !== undefined) return ownerId === currentOwnerId ? null : { incidentId: incident.id, ownerId };
+	}
 	return null;
 };
