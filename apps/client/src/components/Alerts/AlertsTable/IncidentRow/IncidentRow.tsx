@@ -4,7 +4,11 @@ import { INCIDENT_SELECTION_LABELS, IncidentSelectionState } from './IncidentRow
 import { MemberCheckbox } from '../MemberCheckbox';
 import { formatShortDateTime } from '@/lib/datetime';
 import { cn } from '@/lib/utils';
-import { useId } from 'react';
+import { useCallback, useId } from 'react';
+import { PersonPicker } from '@/components/PersonPicker';
+import { useUsers } from '@/hooks/queries/users';
+import { useSetIncidentOwner } from '@/hooks/queries/incidents';
+import { useToast } from '@/hooks/use-toast';
 import {
 	DropdownMenu,
 	DropdownMenuContent,
@@ -13,9 +17,9 @@ import {
 	DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { IncidentSummary } from '@OpsiMate/shared';
-import { useDroppable } from '@dnd-kit/core';
-import { dropId } from '../../AlertDragAndDrop';
-import { ChevronDown, ChevronRight, FolderOpen, Folder, MoreVertical, Pencil, Ungroup, User } from 'lucide-react';
+import { useDraggable, useDroppable } from '@dnd-kit/core';
+import { dropId, incidentDragId } from '../../AlertDragAndDrop';
+import { ChevronDown, ChevronRight, FolderOpen, Folder, MoreVertical, Pencil, Ungroup } from 'lucide-react';
 
 interface IncidentRowProps {
 	incident: IncidentSummary;
@@ -34,7 +38,7 @@ interface IncidentRowProps {
 	selectionState?: IncidentSelectionState;
 	// The folder checkbox: select every member, or unselect them all.
 	onToggleSelection?: () => void;
-	// Accept alerts dragged onto the folder (the page owns the DndContext).
+	// Accept alerts dropped on the folder and allow dragging the folder to a person.
 	dropTarget?: boolean;
 }
 
@@ -58,13 +62,59 @@ export const IncidentRow = ({
 	// An incident spanning several group-by segments renders one folder per segment; each
 	// is its own drop target.
 	const dropScope = useId();
-	const { setNodeRef, isOver } = useDroppable({ id: dropId.incident(incident.id, dropScope), disabled: !dropTarget });
+	const { setNodeRef, isOver, active } = useDroppable({
+		id: dropId.incident(incident.id, dropScope),
+		disabled: !dropTarget,
+	});
+	const {
+		setNodeRef: setDragNodeRef,
+		listeners,
+		isDragging,
+	} = useDraggable({
+		id: incidentDragId(incident.id, dropScope),
+		data: { incident },
+		disabled: !dropTarget || incident.id <= 0,
+	});
+	const setRowRef = useCallback(
+		(node: HTMLDivElement | null) => {
+			setNodeRef(node);
+			setDragNodeRef(node);
+		},
+		[setNodeRef, setDragNodeRef]
+	);
+	const { data: users = [], isLoading: usersLoading } = useUsers();
+	const setOwnerMutation = useSetIncidentOwner();
+	const { toast } = useToast();
+
+	const handleOwnerChange = (userId: string | null) => {
+		if (userId === (incident.ownerId === null ? null : String(incident.ownerId))) {
+			return;
+		}
+
+		setOwnerMutation.mutate(
+			{
+				id: incident.id,
+				ownerId: userId,
+			},
+			{
+				onError: (error) => {
+					toast({
+						title: 'Failed to update incident owner',
+						description: error.message,
+						variant: 'destructive',
+					});
+				},
+			}
+		);
+	};
 	return (
 		<div
-			ref={setNodeRef}
+			ref={setRowRef}
+			{...listeners}
 			className={cn(
 				'flex items-center gap-2 h-9 border-b border-border bg-primary/[0.04] hover:bg-primary/[0.08] pr-2 cursor-pointer select-none',
-				isOver && 'ring-2 ring-inset ring-primary bg-primary/15',
+				isOver && !active?.data.current?.incident && 'ring-2 ring-inset ring-primary bg-primary/15',
+				isDragging && 'opacity-40',
 				// Without a checkbox cell the chevron takes the select column's padding.
 				selectionState === undefined && 'pl-2',
 				isActive && 'bg-primary/10 shadow-[inset_3px_0_0_0] shadow-primary'
@@ -115,12 +165,15 @@ export const IncidentRow = ({
 				{incident.name}
 			</button>
 			{incident.worstSeverity && <SeverityBadge severity={incident.worstSeverity} />}
-			{incident.ownerName && (
-				<span className="flex items-center gap-1 text-xs text-muted-foreground shrink-0" title="Incident owner">
-					<User className="h-3 w-3" />
-					{incident.ownerName}
-				</span>
-			)}
+			<div className="max-w-36 shrink-0" onClick={(e) => e.stopPropagation()}>
+				<PersonPicker
+					selectedUserId={incident.ownerId === null ? null : String(incident.ownerId)}
+					users={users}
+					onSelect={handleOwnerChange}
+					disabled={setOwnerMutation.isPending || usersLoading || incident.id <= 0}
+					placeholder={incident.ownerName ?? 'Unassigned'}
+				/>
+			</div>
 			<span className="ml-auto text-xs text-muted-foreground shrink-0">
 				{incident.latestUpdatedAt ? formatShortDateTime(incident.latestUpdatedAt, '') : ''}
 			</span>

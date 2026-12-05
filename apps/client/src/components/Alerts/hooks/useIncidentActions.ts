@@ -4,6 +4,7 @@ import {
 	useDeleteIncident,
 	useIncidents,
 	useRemoveIncidentAlerts,
+	useSetIncidentOwner,
 	useUpdateIncident,
 } from '@/hooks/queries/incidents';
 import { useToast } from '@/hooks/use-toast';
@@ -36,6 +37,7 @@ export const useIncidentActions = ({ selectedAlerts, onSelectAlerts, alertsById 
 	const createIncidentMutation = useCreateIncident();
 	const addIncidentAlertsMutation = useAddIncidentAlerts();
 	const updateIncidentMutation = useUpdateIncident();
+	const setIncidentOwnerMutation = useSetIncidentOwner();
 	const deleteIncidentMutation = useDeleteIncident();
 	const removeIncidentAlertsMutation = useRemoveIncidentAlerts();
 
@@ -168,13 +170,37 @@ export const useIncidentActions = ({ selectedAlerts, onSelectAlerts, alertsById 
 		}
 	};
 
-	const saveIncident = async (id: number, name: string, description: string) => {
+	const changeIncidentOwner = async (id: number, ownerId: string | null) => {
+		const incident = incidentsById.get(id);
+		if (!incident || id <= 0 || (incident.ownerId?.toString() ?? null) === ownerId) return;
 		try {
-			await updateIncidentMutation.mutateAsync({ id, name, description: description || null });
+			await setIncidentOwnerMutation.mutateAsync({ id, ownerId });
+			toast({ title: 'Incident owner updated' });
+		} catch (err) {
+			toast({ title: 'Failed to update incident owner', description: errorMessage(err), variant: 'destructive' });
+		}
+	};
+
+	const saveIncident = async (id: number, name: string, description: string, ownerId: string | null) => {
+		const incident = incidentsById.get(id);
+		if (!incident || id <= 0) return;
+		const detailsChanged = name !== incident.name || (description || null) !== incident.description;
+		const ownerChanged = ownerId !== (incident.ownerId?.toString() ?? null);
+		let detailsSaved = false;
+		try {
+			if (detailsChanged) {
+				await updateIncidentMutation.mutateAsync({ id, name, description: description || null });
+				detailsSaved = true;
+			}
+			if (ownerChanged) await setIncidentOwnerMutation.mutateAsync({ id, ownerId });
 			toast({ title: 'Incident updated', description: name });
 			closeDialogIf(id);
 		} catch (err) {
-			toast({ title: 'Failed to update incident', description: errorMessage(err), variant: 'destructive' });
+			toast({
+				title: detailsSaved ? 'Details saved, but owner update failed' : 'Failed to update incident',
+				description: errorMessage(err),
+				variant: 'destructive',
+			});
 		}
 	};
 
@@ -185,7 +211,8 @@ export const useIncidentActions = ({ selectedAlerts, onSelectAlerts, alertsById 
 			if (result.kind === 'create') await createIncident(result.name, result.description);
 			else if (result.kind === 'add') await addSelectionToIncident(result.incidentId);
 			else if (result.kind === 'remove') await removeSelectionFromIncidents();
-			else if (typeof dialog === 'number') await saveIncident(dialog, result.name, result.description);
+			else if (typeof dialog === 'number')
+				await saveIncident(dialog, result.name, result.description, result.ownerId);
 		} finally {
 			submitInFlight.current = false;
 		}
@@ -240,6 +267,7 @@ export const useIncidentActions = ({ selectedAlerts, onSelectAlerts, alertsById 
 		// The incidents list is loaded and trustworthy (drag targets, dissolution checks).
 		incidentsReady: !isLoading && !isError,
 		addAlertsToIncident,
+		changeIncidentOwner,
 		removeAlertsFromIncidents,
 		openCreateDialogFor,
 		// The open panel's incident, or null (also while the list has not loaded it yet).
@@ -255,6 +283,7 @@ export const useIncidentActions = ({ selectedAlerts, onSelectAlerts, alertsById 
 			createIncidentMutation.isPending ||
 			addIncidentAlertsMutation.isPending ||
 			updateIncidentMutation.isPending ||
+			setIncidentOwnerMutation.isPending ||
 			removalPending,
 		ungroupIncident,
 		removeAlertFromIncident,

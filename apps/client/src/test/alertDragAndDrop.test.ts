@@ -5,6 +5,7 @@ import {
 	dropId,
 	incidentsDissolvedBy,
 	resolveDrop,
+	resolveIncidentOwnerDrop,
 	preferSpecificTargets,
 	followPointer,
 } from '@/components/Alerts/AlertDragAndDrop';
@@ -14,6 +15,32 @@ const alert = (id: string, incidentId: number | null = null): Alert => ({ id, in
 const incident = (id: number, alertIds: string[]): IncidentSummary =>
 	({ id, name: `I${id}`, alertIds }) as IncidentSummary;
 const byId = (...alerts: Alert[]) => new Map(alerts.map((a) => [a.id, a]));
+
+describe('resolveIncidentOwnerDrop', () => {
+	const folder = { ...incident(7, ['a', 'b']), ownerId: 1 };
+
+	test('dropping an incident on a person transfers ownership', () => {
+		expect(resolveIncidentOwnerDrop([dropId.person('2')], folder)).toEqual({ incidentId: 7, ownerId: '2' });
+	});
+
+	test.each([dropId.personUnassigned, dropId.unassignedPane])('dropping on %s clears ownership', (id) => {
+		expect(resolveIncidentOwnerDrop([id], folder)).toEqual({ incidentId: 7, ownerId: null });
+		expect(resolveIncidentOwnerDrop([id], { ...folder, ownerId: null })).toBeNull();
+	});
+
+	test('dropping on the current owner does nothing', () => {
+		expect(resolveIncidentOwnerDrop([dropId.person('1')], folder)).toBeNull();
+	});
+
+	test('dropping on another incident does nothing, even inside Unassigned', () => {
+		expect(resolveIncidentOwnerDrop([dropId.incident(8), dropId.unassignedPane], folder)).toBeNull();
+	});
+
+	test('dropping outside an ownership target does nothing', () => {
+		expect(resolveIncidentOwnerDrop([dropId.trayNew], folder)).toBeNull();
+		expect(resolveIncidentOwnerDrop([], folder)).toBeNull();
+	});
+});
 
 describe('resolveDrop', () => {
 	const a = alert('a');

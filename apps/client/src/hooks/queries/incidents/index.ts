@@ -5,4 +5,5 @@ export {
 	useDeleteIncident,
 	useRemoveIncidentAlerts,
 	useUpdateIncident,
+	useSetIncidentOwner,
 } from './useIncidentMutations';

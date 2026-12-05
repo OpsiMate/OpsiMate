@@ -2,6 +2,7 @@ import { incidentsApi } from '@/lib/api';
 import { Alert, IncidentSummary, UpdateIncidentPayload } from '@OpsiMate/shared';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { queryKeys } from '../queryKeys';
+import type { UserInfo } from '../users';
 import {
 	applyIncidentChange,
 	currentUserOwnerId,
@@ -67,6 +68,16 @@ interface CreateIncidentContext extends IncidentMutationContext {
 // removals, confirmed or not. It puts back only its own incident's summary.
 interface RemoveIncidentContext {
 	previous: IncidentSummary | undefined;
+}
+
+interface SetIncidentOwnerVariables {
+	id: number;
+	ownerId: string | null;
+}
+
+interface SetIncidentOwnerContext {
+	previous: IncidentSummary | undefined;
+	optimisticOwnerId: number | null;
 }
 
 const unwrap = <T>(response: ApiEnvelope<T>, fallback: string): T => {
@@ -139,6 +150,63 @@ export const useUpdateIncident = () => {
 	});
 };
 
+export const useSetIncidentOwner = () => {
+	const queryClient = useQueryClient();
+	const settle = useSettleIncidentData();
+
+	return useMutation({
+		mutationFn: async ({ id, ownerId }: SetIncidentOwnerVariables) =>
+			unwrap(await incidentsApi.setIncidentOwner(id, ownerId), 'Failed to update incident owner'),
+
+		onMutate: async ({ id, ownerId }): Promise<SetIncidentOwnerContext> => {
+			await queryClient.cancelQueries({ queryKey: queryKeys.incidents });
+			const previous = queryClient
+				.getQueryData<IncidentSummary[]>(queryKeys.incidents)
+				?.find((incident) => incident.id === id);
+			const users = queryClient.getQueryData<UserInfo[]>(queryKeys.users);
+			const ownerName = users?.find((user) => user.id === ownerId)?.fullName ?? null;
+			const optimisticOwnerId = ownerId === null ? null : Number(ownerId);
+			queryClient.setQueryData<IncidentSummary[]>(queryKeys.incidents, (old) =>
+				old?.map((incident) =>
+					incident.id === id ? { ...incident, ownerId: optimisticOwnerId, ownerName } : incident
+				)
+			);
+			return { previous, optimisticOwnerId };
+		},
+
+		onSuccess: (updated, _variables, context) => {
+			queryClient.setQueryData<IncidentSummary[]>(queryKeys.incidents, (old) =>
+				old?.map((incident) =>
+					incident.id === updated.id && incident.ownerId === context?.optimisticOwnerId
+						? {
+								...incident,
+								ownerId: updated.ownerId,
+								ownerName: updated.ownerName,
+								updatedAt:
+									updated.updatedAt > incident.updatedAt ? updated.updatedAt : incident.updatedAt,
+							}
+						: incident
+				)
+			);
+		},
+
+		onError: (_err, { id }, context) => {
+			if (!context?.previous) return;
+			const { ownerId, ownerName } = context.previous;
+			// A failed handover must preserve any concurrent edits to other fields or incidents.
+			queryClient.setQueryData<IncidentSummary[]>(queryKeys.incidents, (old) =>
+				old?.map((incident) =>
+					incident.id === id && incident.ownerId === context.optimisticOwnerId
+						? { ...incident, ownerId, ownerName }
+						: incident
+				)
+			);
+		},
+
+		onSettled: settle,
+	});
+};
+
 export const useAddIncidentAlerts = () => {
 	const queryClient = useQueryClient();
 	const settle = useSettleIncidentData();
@@ -156,10 +224,11 @@ export const useAddIncidentAlerts = () => {
 			// dissolve a sole-member incident the moment it is "added" to itself.
 			const joining = alerts.filter((alert) => alert.incidentId !== id);
 			// Unowned newcomers go to the incident's owner (the adder when it has none).
-			const createdBy = queryClient
+			const ownerId = queryClient
 				.getQueryData<IncidentSummary[]>(queryKeys.incidents)
-				?.find((incident) => incident.id === id)?.createdBy;
-			const owner = createdBy != null ? String(createdBy) : currentUserOwnerId();
+				?.find((incident) => incident.id === id)?.ownerId;
+
+			const owner = ownerId != null ? String(ownerId) : currentUserOwnerId();
 			// The claim covers every alert in the request, existing members included (an
 			// API-token incident can hold unowned ones); only the newcomers change the counts.
 			return {
