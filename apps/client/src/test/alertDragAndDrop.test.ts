@@ -1,4 +1,6 @@
 import { Alert, IncidentSummary } from '@OpsiMate/shared';
+import { act, renderHook } from '@testing-library/react';
+import type { Active } from '@dnd-kit/core';
 import { describe, expect, test, vi } from 'vitest';
 import {
 	canStartAlertDrag,
@@ -9,7 +11,7 @@ import {
 	preferSpecificTargets,
 	followPointer,
 } from '@/components/Alerts/AlertDragAndDrop';
-import { performDrop } from '@/components/Alerts/hooks/useAlertDragAndDrop';
+import { performDrop, useAlertDragAndDrop } from '@/components/Alerts/hooks/useAlertDragAndDrop';
 
 const alert = (id: string, incidentId: number | null = null): Alert => ({ id, incidentId }) as Alert;
 const incident = (id: number, alertIds: string[]): IncidentSummary =>
@@ -41,6 +43,54 @@ describe('resolveIncidentOwnerDrop', () => {
 		expect(resolveIncidentOwnerDrop([], folder)).toBeNull();
 	});
 });
+
+test.each([
+	{ currentOwnerId: 2, target: dropId.personUnassigned, shouldClear: true },
+	{ currentOwnerId: 2, target: dropId.person('2'), shouldClear: false },
+	{ currentOwnerId: undefined, target: dropId.person('2'), shouldClear: false },
+])(
+	'incident drop uses the latest incident for $target (owner $currentOwnerId)',
+	async ({ currentOwnerId, target, shouldClear }) => {
+		const dragged = { ...incident(7, ['a']), ownerId: null };
+		const changeIncidentOwner = vi.fn(async () => {});
+		const { result, rerender } = renderHook(
+			(incidents: IncidentSummary[]) =>
+				useAlertDragAndDrop({
+					selectedAlerts: [],
+					onSelectAlerts: vi.fn(),
+					alertsById: new Map(),
+					incidents,
+					changeIncidentOwner,
+					addAlertsToIncident: vi.fn(),
+					removeAlertsFromIncidents: vi.fn(),
+					openCreateDialogFor: vi.fn(),
+					assignAlertsToMe: vi.fn(),
+					unassignAlerts: vi.fn(),
+					confirmUnassign: vi.fn(),
+				}),
+			{ initialProps: [dragged] }
+		);
+		const active: Active = {
+			id: 'dragged',
+			data: { current: { incident: dragged } },
+			rect: { current: { initial: null, translated: null } },
+		};
+		const activatorEvent = new Event('pointerdown');
+		act(() => result.current.onDragStart({ active, activatorEvent }));
+		rerender(currentOwnerId === undefined ? [] : [{ ...dragged, ownerId: currentOwnerId }]);
+		await act(() =>
+			result.current.onDragEnd({
+				active,
+				activatorEvent,
+				collisions: [{ id: target }],
+				delta: { x: 0, y: 0 },
+				over: null,
+			})
+		);
+		if (shouldClear) expect(changeIncidentOwner).toHaveBeenCalledWith(7, null);
+		else expect(changeIncidentOwner).not.toHaveBeenCalled();
+	}
+);
 
 describe('resolveDrop', () => {
 	const a = alert('a');

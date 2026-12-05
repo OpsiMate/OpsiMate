@@ -445,6 +445,69 @@ describe('useUpdateIncident', () => {
 });
 
 describe('useSetIncidentOwner', () => {
+	test('a pending details save holds its place in the ownership queue', async () => {
+		const queryClient = seed();
+		const beforeUpdate = vi.fn<() => Promise<void>>();
+		const details = hold(beforeUpdate);
+		const { result } = renderHook(() => useSetIncidentOwner(), { wrapper: wrapperFor(queryClient) });
+		act(() => result.current.mutate({ id: 1, ownerId: '2', beforeUpdate }));
+		await waitFor(() => expect(beforeUpdate).toHaveBeenCalledOnce());
+
+		act(() => result.current.mutate({ id: 1, ownerId: '3' }));
+		await waitFor(() => expect(incidentIn(queryClient, 1)?.ownerId).toBe(3));
+		expect(setIncidentOwner).not.toHaveBeenCalled();
+
+		const last = incident(1, ['a3'], { ownerId: 3, ownerName: 'Carol' });
+		setIncidentOwner
+			.mockResolvedValueOnce({ success: true, data: incident(1, ['a3'], { ownerId: 2 }) })
+			.mockResolvedValueOnce({ success: true, data: last });
+		act(() => details.release(undefined));
+		await waitFor(() => expect(result.current.isSuccess).toBe(true));
+		expect(setIncidentOwner.mock.calls).toEqual([
+			[1, '2'],
+			[1, '3'],
+		]);
+		expect(incidentIn(queryClient, 1)).toEqual(last);
+		queryClient.clear();
+	});
+
+	test.each([true, false])(
+		'orders changes across controls and reconciles the latest request (success: %s)',
+		async (latestSucceeds) => {
+			const queryClient = seed();
+			const { result } = renderHook(() => ({ first: useSetIncidentOwner(), second: useSetIncidentOwner() }), {
+				wrapper: wrapperFor(queryClient),
+			});
+			const first = hold(setIncidentOwner);
+			act(() => result.current.first.mutate({ id: 1, ownerId: '2' }));
+			await waitFor(() => expect(setIncidentOwner).toHaveBeenNthCalledWith(1, 1, '2'));
+
+			const second = hold(setIncidentOwner);
+			act(() => result.current.second.mutate({ id: 1, ownerId: '3' }));
+			await waitFor(() => expect(incidentIn(queryClient, 1)?.ownerId).toBe(3));
+			act(() => result.current.second.mutate({ id: 1, ownerId: '2' }));
+			await waitFor(() => expect(incidentIn(queryClient, 1)?.ownerId).toBe(2));
+			expect(setIncidentOwner).toHaveBeenCalledTimes(1);
+
+			act(() => first.fail(new Error('First assignment failed')));
+			await waitFor(() => expect(setIncidentOwner).toHaveBeenNthCalledWith(2, 1, '3'));
+			expect(incidentIn(queryClient, 1)?.ownerId).toBe(2);
+
+			const third = hold(setIncidentOwner);
+			const middle = incident(1, ['a3'], { ownerId: 3, ownerName: 'Carol' });
+			act(() => second.release({ success: true, data: middle }));
+			await waitFor(() => expect(setIncidentOwner).toHaveBeenNthCalledWith(3, 1, '2'));
+			expect(incidentIn(queryClient, 1)?.ownerId).toBe(2);
+
+			const last = incident(1, ['a3'], { ownerId: 2, ownerName: 'Bob' });
+			if (latestSucceeds) act(() => third.release({ success: true, data: last }));
+			else act(() => third.fail(new Error('Latest assignment failed')));
+			await waitFor(() => expect(result.current.second.status).toBe(latestSucceeds ? 'success' : 'error'));
+			expect(incidentIn(queryClient, 1)).toEqual(latestSucceeds ? last : middle);
+			queryClient.clear();
+		}
+	);
+
 	test('updates the folder immediately and uses the server owner name once accepted', async () => {
 		const queryClient = seed();
 		queryClient.setQueryData(['users'], [{ id: '2', fullName: 'Bob' }]);

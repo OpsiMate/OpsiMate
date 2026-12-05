@@ -1,4 +1,4 @@
-import { AlertHistoryEventType, Incident, IncidentSummary, Logger } from '@OpsiMate/shared';
+import { AlertCallbackActor, AlertHistoryEventType, Incident, IncidentSummary, Logger } from '@OpsiMate/shared';
 import { AlertHistoryRepository } from '../../dal/alertHistoryRepository';
 import { IncidentRepository, MembershipTransition, UpdateIncidentInput } from '../../dal/incidentRepository';
 
@@ -20,6 +20,11 @@ export const toIncidentActor = (
 	return { id: Number.isInteger(numeric) ? numeric : null, name: name ?? null };
 };
 
+const toAlertCallbackActor = ({ id, name }: IncidentActor): AlertCallbackActor => ({
+	id: id?.toString() ?? null,
+	name,
+});
+
 // alertIds bucketed by the incident each one maps to; alerts with no incident are skipped.
 const groupByIncident = (alertIds: string[], incidentOf: (alertId: string) => number | null | undefined) => {
 	const byIncident = new Map<number, string[]>();
@@ -39,8 +44,8 @@ const groupByIncident = (alertIds: string[], incidentOf: (alertId: string) => nu
 export interface IncidentAlertsPort {
 	// Membership changes alter the incidentId stamped on alert snapshots.
 	invalidateSnapshots(ownershipChanged?: boolean): void;
-	// Assign the actor to every listed alert that has no owner yet (either table).
-	claimUnowned(alertIds: string[], actor: IncidentActor): Promise<void>;
+	claimUnowned(alertIds: string[], ownerId: number | null, actor: AlertCallbackActor): Promise<void>;
+	emitOwnerAssigned(alertId: string, ownerId: number, ownerName: string, actor: AlertCallbackActor): Promise<void>;
 }
 
 export interface CreateIncidentRequest {
@@ -165,14 +170,14 @@ export class IncidentBL {
 	//
 	// Order matters: removal events for re-homed alerts are written BEFORE the emptied
 	// source incidents dissolve, while their names are still readable. Then the ownership
-	// rule — grouping is taking charge: `owner` (the creator, or whoever adds later) gets
-	// every member nobody owned yet, and members that already have an owner keep them;
+	// rule: unowned alerts go to the incident owner, or the actor if there is no owner.
+	// Members that already have an owner keep them;
 	// see handleAlertUnassigned for the other half.
 	private async afterMembersAdded(
 		incident: { id: number; name: string },
 		transitions: MembershipTransition[],
 		actor: IncidentActor,
-		owner: IncidentActor,
+		ownerId: number | null,
 		context: string
 	): Promise<void> {
 		const bestEffort = async (what: string, step: () => Promise<void>) => {
@@ -190,7 +195,9 @@ export class IncidentBL {
 		);
 		await bestEffort('dissolving emptied incidents', () => this.dissolveIfEmpty(previousIds));
 		const alertIds = transitions.map((t) => t.alertId);
-		await bestEffort('claiming unowned members', () => this.alerts.claimUnowned(alertIds, owner));
+		await bestEffort('claiming unowned members', () =>
+			this.alerts.claimUnowned(alertIds, ownerId, toAlertCallbackActor(actor))
+		);
 		this.alerts.invalidateSnapshots();
 	}
 
@@ -207,7 +214,7 @@ export class IncidentBL {
 		);
 		const summary = await this.incidentRepo.getIncidentSummaryById(lastID);
 		if (!summary) throw new Error(`Incident ${lastID} vanished right after creation`);
-		await this.afterMembersAdded(summary, transitions, actor, actor, `Incident ${lastID} was created`);
+		await this.afterMembersAdded(summary, transitions, actor, actor.id, `Incident ${lastID} was created`);
 		return summary;
 	}
 
@@ -241,44 +248,45 @@ export class IncidentBL {
 			return undefined;
 		}
 
-		await Promise.all(
-			result.changedAlertIds.map(async (alertId) => {
-				try {
-					await this.alertHistoryRepo.recordEvent({
-						alertId,
-						eventType: AlertHistoryEventType.OWNER_ASSIGNED,
-						actorName: actor.name,
-						description: `Incident "${result.incidentName}" handed to ${result.ownerName ?? `user #${ownerId}`}`,
-					});
-				} catch (error) {
-					logger.error(`Failed to record ownership history for alert ${alertId}`, error);
-				}
-			})
-		);
+		if (ownerId !== null) {
+			const ownerName = result.ownerName ?? `user #${ownerId}`;
+			const callbackActor = toAlertCallbackActor(actor);
+			await Promise.all(
+				result.changedAlertIds.map(async (alertId) => {
+					try {
+						await this.alertHistoryRepo.recordEvent({
+							alertId,
+							eventType: AlertHistoryEventType.OWNER_ASSIGNED,
+							actorName: actor.name,
+							description: `Incident "${result.incidentName}" handed to ${ownerName}`,
+						});
+					} catch (error) {
+						logger.error(`Failed to record ownership history for alert ${alertId}`, error);
+					}
+					await this.alerts.emitOwnerAssigned(alertId, ownerId, ownerName, callbackActor);
+				})
+			);
+		}
 
 		this.alerts.invalidateSnapshots(true);
 
 		return this.incidentRepo.getIncidentSummaryById(id);
 	}
 
-	// Add alerts to an existing incident. Same ownership rule as create, anchored on the
-	// person doing it: unowned newcomers go to whoever adds them, not to the incident's
-	// creator — the one who dragged the alert in is the one who took it on. Members that
-	// already have an owner keep them. Alerts already in another incident move over.
+	// Alerts already in another incident move over. The requester is the actor even when
+	// the incident owner receives the unowned alerts.
 	async addAlerts(id: number, alertIds: string[], actor: IncidentActor): Promise<IncidentSummary | undefined> {
 		const incident = await this.incidentRepo.getIncidentSummaryById(id);
 		if (!incident) return undefined;
 		await this.assertAlertsExist(alertIds);
 		const { transitions } = await this.incidentRepo.addAlerts(id, alertIds);
-		const owner: IncidentActor =
-			incident.ownerId !== null
-				? {
-						id: incident.ownerId,
-						name: incident.ownerName,
-					}
-				: actor;
-
-		await this.afterMembersAdded(incident, transitions, actor, owner, `Alerts were added to incident ${id}`);
+		await this.afterMembersAdded(
+			incident,
+			transitions,
+			actor,
+			incident.ownerId ?? actor.id,
+			`Alerts were added to incident ${id}`
+		);
 		return this.incidentRepo.getIncidentSummaryById(id);
 	}
 

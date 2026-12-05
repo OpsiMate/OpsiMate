@@ -187,12 +187,17 @@ export const useIncidentActions = ({ selectedAlerts, onSelectAlerts, alertsById 
 		const detailsChanged = name !== incident.name || (description || null) !== incident.description;
 		const ownerChanged = ownerId !== (incident.ownerId?.toString() ?? null);
 		let detailsSaved = false;
+		const saveDetails = async () => {
+			if (!detailsChanged) return;
+			await updateIncidentMutation.mutateAsync({ id, name, description: description || null });
+			detailsSaved = true;
+		};
 		try {
-			if (detailsChanged) {
-				await updateIncidentMutation.mutateAsync({ id, name, description: description || null });
-				detailsSaved = true;
+			if (ownerChanged) {
+				await setIncidentOwnerMutation.mutateAsync({ id, ownerId, beforeUpdate: saveDetails });
+			} else {
+				await saveDetails();
 			}
-			if (ownerChanged) await setIncidentOwnerMutation.mutateAsync({ id, ownerId });
 			toast({ title: 'Incident updated', description: name });
 			closeDialogIf(id);
 		} catch (err) {

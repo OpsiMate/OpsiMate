@@ -1,6 +1,6 @@
 import { incidentsApi } from '@/lib/api';
 import { Alert, IncidentSummary, UpdateIncidentPayload } from '@OpsiMate/shared';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { QueryClient, useMutation, useQueryClient } from '@tanstack/react-query';
 import { queryKeys } from '../queryKeys';
 import type { UserInfo } from '../users';
 import {
@@ -73,12 +73,38 @@ interface RemoveIncidentContext {
 interface SetIncidentOwnerVariables {
 	id: number;
 	ownerId: string | null;
+	beforeUpdate?: () => Promise<void>;
 }
 
-interface SetIncidentOwnerContext {
-	previous: IncidentSummary | undefined;
-	optimisticOwnerId: number | null;
+interface IncidentOwnerFields extends Pick<IncidentSummary, 'ownerId' | 'ownerName'> {
+	updatedAt?: string;
 }
+
+interface IncidentOwnerQueue {
+	confirmed: IncidentOwnerFields | undefined;
+	tail?: Promise<IncidentSummary>;
+}
+
+const incidentOwnerQueues = new WeakMap<QueryClient, Map<number, IncidentOwnerQueue>>();
+
+const writeIncidentOwner = (
+	queryClient: QueryClient,
+	id: number,
+	{ ownerId, ownerName, updatedAt }: IncidentOwnerFields
+) => {
+	queryClient.setQueryData<IncidentSummary[]>(queryKeys.incidents, (old) =>
+		old?.map((incident) =>
+			incident.id === id
+				? {
+						...incident,
+						ownerId,
+						ownerName,
+						updatedAt: updatedAt && updatedAt > incident.updatedAt ? updatedAt : incident.updatedAt,
+					}
+				: incident
+		)
+	);
+};
 
 const unwrap = <T>(response: ApiEnvelope<T>, fallback: string): T => {
 	if (!response.success) throw new Error(response.error || fallback);
@@ -155,55 +181,51 @@ export const useSetIncidentOwner = () => {
 	const settle = useSettleIncidentData();
 
 	return useMutation({
-		mutationFn: async ({ id, ownerId }: SetIncidentOwnerVariables) =>
-			unwrap(await incidentsApi.setIncidentOwner(id, ownerId), 'Failed to update incident owner'),
+		// A retry must enter the queue as a new selection, after any intervening choices.
+		retry: false,
+		mutationFn: ({ id, ownerId, beforeUpdate }: SetIncidentOwnerVariables): Promise<IncidentSummary> => {
+			void queryClient.cancelQueries({ queryKey: queryKeys.incidents });
+			let queues = incidentOwnerQueues.get(queryClient);
+			if (!queues) {
+				queues = new Map<number, IncidentOwnerQueue>();
+				incidentOwnerQueues.set(queryClient, queues);
+			}
+			const queue: IncidentOwnerQueue = queues.get(id) ?? {
+				confirmed: queryClient
+					.getQueryData<IncidentSummary[]>(queryKeys.incidents)
+					?.find((incident) => incident.id === id),
+			};
+			queues.set(id, queue);
 
-		onMutate: async ({ id, ownerId }): Promise<SetIncidentOwnerContext> => {
-			await queryClient.cancelQueries({ queryKey: queryKeys.incidents });
-			const previous = queryClient
-				.getQueryData<IncidentSummary[]>(queryKeys.incidents)
-				?.find((incident) => incident.id === id);
+			// Send handovers in selection order across all controls for this incident. Only
+			// the last request can replace the optimistic owner, even if two pick the same user.
+			const request: Promise<IncidentSummary> = (queue.tail?.catch(() => undefined) ?? Promise.resolve()).then(
+				async () => {
+					try {
+						await beforeUpdate?.();
+						const updated = unwrap(
+							await incidentsApi.setIncidentOwner(id, ownerId),
+							'Failed to update incident owner'
+						);
+						queue.confirmed = updated;
+						return updated;
+					} finally {
+						if (queue.tail === request) {
+							if (queue.confirmed) writeIncidentOwner(queryClient, id, queue.confirmed);
+							queues.delete(id);
+							settle();
+						}
+					}
+				}
+			);
+			queue.tail = request;
 			const users = queryClient.getQueryData<UserInfo[]>(queryKeys.users);
-			const ownerName = users?.find((user) => user.id === ownerId)?.fullName ?? null;
-			const optimisticOwnerId = ownerId === null ? null : Number(ownerId);
-			queryClient.setQueryData<IncidentSummary[]>(queryKeys.incidents, (old) =>
-				old?.map((incident) =>
-					incident.id === id ? { ...incident, ownerId: optimisticOwnerId, ownerName } : incident
-				)
-			);
-			return { previous, optimisticOwnerId };
+			writeIncidentOwner(queryClient, id, {
+				ownerId: ownerId === null ? null : Number(ownerId),
+				ownerName: users?.find((user) => user.id === ownerId)?.fullName ?? null,
+			});
+			return request;
 		},
-
-		onSuccess: (updated, _variables, context) => {
-			queryClient.setQueryData<IncidentSummary[]>(queryKeys.incidents, (old) =>
-				old?.map((incident) =>
-					incident.id === updated.id && incident.ownerId === context?.optimisticOwnerId
-						? {
-								...incident,
-								ownerId: updated.ownerId,
-								ownerName: updated.ownerName,
-								updatedAt:
-									updated.updatedAt > incident.updatedAt ? updated.updatedAt : incident.updatedAt,
-							}
-						: incident
-				)
-			);
-		},
-
-		onError: (_err, { id }, context) => {
-			if (!context?.previous) return;
-			const { ownerId, ownerName } = context.previous;
-			// A failed handover must preserve any concurrent edits to other fields or incidents.
-			queryClient.setQueryData<IncidentSummary[]>(queryKeys.incidents, (old) =>
-				old?.map((incident) =>
-					incident.id === id && incident.ownerId === context.optimisticOwnerId
-						? { ...incident, ownerId, ownerName }
-						: incident
-				)
-			);
-		},
-
-		onSettled: settle,
 	});
 };
 

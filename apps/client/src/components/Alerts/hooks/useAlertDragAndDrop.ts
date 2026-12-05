@@ -94,12 +94,14 @@ export const useAlertDragAndDrop = ({
 	};
 
 	const onDragEnd = async ({ over, collisions }: DragEndEvent) => {
-		const incident = endIncidentDrag();
+		const draggedIncident = endIncidentDrag();
 		const alerts = endDrag();
 		// Every target under the pointer, most specific first (the collision detection
 		// already ordered them); a row inside a pane is tried before the pane itself.
 		const overIds = collisions?.length ? collisions.map((c) => String(c.id)) : over ? [String(over.id)] : [];
-		if (incident) {
+		if (draggedIncident) {
+			const incident = incidents.find(({ id }) => id === draggedIncident.id);
+			if (!incident) return;
 			const action = resolveIncidentOwnerDrop(overIds, incident);
 			if (action) await actions.changeIncidentOwner(action.incidentId, action.ownerId);
 			return;

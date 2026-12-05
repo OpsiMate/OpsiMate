@@ -1,7 +1,8 @@
 import Database from 'better-sqlite3';
 import { SuperTest, Test } from 'supertest';
-import { beforeAll, describe, expect, test } from 'vitest';
+import { beforeAll, describe, expect, onTestFinished, test, vi } from 'vitest';
 import { setupDB, setupExpressApp, setupUserWithToken } from './setup';
+import { CallbackDispatcher } from '../src/bl/callbacks/callbackDispatcher';
 
 // HTTP + persistence contract of the incidents feature: grouping, exclusivity
 // (one incident per alert, re-homing moves), roll-ups over both alert tables,
@@ -12,6 +13,18 @@ import { setupDB, setupExpressApp, setupUserWithToken } from './setup';
 let app: SuperTest<Test>;
 let db: Database.Database;
 let jwtToken: string;
+
+const captureOwnerCallbacks = () => {
+	const wants = vi
+		.spyOn(CallbackDispatcher.prototype, 'wants')
+		.mockImplementation((event) => event === 'owner_assigned');
+	const emit = vi.spyOn(CallbackDispatcher.prototype, 'emit').mockImplementation(() => {});
+	onTestFinished(() => {
+		emit.mockRestore();
+		wants.mockRestore();
+	});
+	return emit;
+};
 
 const insertAlert = (id: string, name: string, severity: string, startsAt: string) => {
 	db.prepare(
@@ -341,6 +354,7 @@ describe('incident ownership', () => {
 		expect(login.status).toBe(200);
 
 		const adderToken = login.body.token as string;
+		const emit = captureOwnerCallbacks();
 
 		const addedByAdder = await app
 			.post(`/api/v1/incidents/${id}/alerts`)
@@ -361,6 +375,23 @@ describe('incident ownership', () => {
 		expect(incident.body.data.ownerId).toBe(creatorId);
 
 		const addHistory = await get('/api/v1/alerts/add-d/history');
+		expect(addHistory.body.data.data).toEqual(
+			expect.arrayContaining([
+				expect.objectContaining({
+					eventType: 'owner_assigned',
+					actorName: 'Adder',
+					description: 'Assigned to Provider User',
+				}),
+			])
+		);
+		expect(emit).toHaveBeenCalledWith(
+			expect.objectContaining({
+				event: 'owner_assigned',
+				alert: expect.objectContaining({ id: 'add-d', ownerId: String(creatorId) }),
+				actor: { id: String(made.body.data.id), name: 'Adder' },
+				details: { ownerId: String(creatorId), ownerName: 'Provider User' },
+			})
+		);
 
 		const grouped = (addHistory.body.data.data as { eventType?: string; actorName?: string }[]).find(
 			(e) => e.eventType === 'incident_added'
@@ -484,6 +515,11 @@ describe('incident ownership', () => {
 
 		expect(created.body.data.ownerId).toBe(creatorId);
 
+		const emit = captureOwnerCallbacks();
+		emit.mockImplementation(({ alert }) => {
+			const table = alert.id === 'transfer-r' ? 'alerts_resolved' : 'alerts';
+			expect(db.prepare(`SELECT owner_id FROM ${table} WHERE id = ?`).pluck().get(alert.id)).toBe(otherUserId);
+		});
 		const updated = await patch(`/api/v1/incidents/${id}/owner`, {
 			ownerId: String(otherUserId),
 		});
@@ -537,6 +573,21 @@ describe('incident ownership', () => {
 
 		expect(persisted.body.data.ownerId).toBe(otherUserId);
 		expect(persisted.body.data.createdBy).toBe(creatorId);
+		expect(emit.mock.calls.map(([callback]) => callback.alert.id).sort()).toEqual(['transfer-a', 'transfer-r']);
+		for (const [callback] of emit.mock.calls) {
+			expect(callback).toMatchObject({
+				event: 'owner_assigned',
+				alert: { ownerId: String(otherUserId) },
+				actor: { id: String(creatorId), name: 'Provider User' },
+				details: { ownerId: String(otherUserId), ownerName: 'Other User' },
+			});
+		}
+		expect(emit.mock.results.every(({ type }) => type === 'return')).toBe(true);
+
+		emit.mockClear();
+		await patch(`/api/v1/incidents/${id}/owner`, { ownerId: String(otherUserId) }).expect(200);
+		await patch(`/api/v1/incidents/${id}/owner`, { ownerId: null }).expect(200);
+		expect(emit).not.toHaveBeenCalled();
 	});
 
 	test('clearing incident ownership preserves member owners and membership', async () => {

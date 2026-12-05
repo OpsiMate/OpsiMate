@@ -294,7 +294,9 @@ export async function createApp(db: Database.Database, mode: AppMode): Promise<e
 			}
 		},
 
-		claimUnowned: (alertIds, actor) => alertBL.claimUnownedAlerts(alertIds, actor),
+		claimUnowned: (alertIds, ownerId, actor) => alertBL.claimUnownedAlerts(alertIds, ownerId, actor),
+		emitOwnerAssigned: (alertId, ownerId, ownerName, actor) =>
+			alertBL.emitCommittedOwnerAssignment(alertId, ownerId, ownerName, actor),
 	});
 	alertBL.setIncidentRepo(incidentRepo);
 	// Permanent deletion (delete-forever) must not leave dangling incident memberships.
