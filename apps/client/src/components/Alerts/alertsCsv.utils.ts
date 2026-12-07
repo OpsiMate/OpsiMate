@@ -1,0 +1,95 @@
+import type { Alert } from '@OpsiMate/shared';
+
+// CSV export of the alerts table. The serializer is pure so it can be tested
+// byte-for-byte; the click-the-link plumbing lives in the component, the same split the
+// alert-history export uses.
+
+export const ALERTS_CSV_COLUMNS = [
+	'id',
+	'status',
+	'severity',
+	'type',
+	'alertName',
+	'summary',
+	'owner',
+	'team',
+	'startsAt',
+	'updatedAt',
+	'silenced',
+	'tags',
+	'alertUrl',
+	'incidentId',
+] as const;
+
+export interface AlertsCsvOptions {
+	// Owner id -> display name. An id the map does not know is written as the id, so an
+	// export is never blank where the dashboard shows a name.
+	ownerNames?: Map<string, string>;
+}
+
+// Spreadsheets execute cells that begin with a formula trigger even when the field is
+// quoted, and alert text comes from external sources (alert names, summaries, tags), so
+// the standard neutralization is a leading apostrophe, which spreadsheets read as
+// "literal text". Applied to EVERY field: benign fields never start with a trigger, so
+// the guard is invisible where it is not needed.
+const FORMULA_TRIGGER = /^[=+\-@\t\r]/;
+const neutralizeFormula = (value: string): string => (FORMULA_TRIGGER.test(value) ? `'${value}` : value);
+
+// RFC 4180: quote every field, double any quotes inside, and normalize embedded line
+// breaks to CRLF so a multi-line summary stays one record for strict parsers.
+const csvField = (value: string): string =>
+	`"${neutralizeFormula(value)
+		.replace(/\r\n|\r|\n/g, '\r\n')
+		.replace(/"/g, '""')}"`;
+
+const formatTags = (tags: Record<string, string> | undefined): string =>
+	Object.entries(tags ?? {})
+		.map(([key, value]) => `${key}=${value}`)
+		.join('; ');
+
+// A silenced alert carries its expiry; "forever" is a silenced alert with no expiry, and
+// an unsilenced one leaves the cell empty. A plain yes/no would hide when the silence
+// lapses, which is the one thing an export is often used to check.
+const formatSilence = (alert: Alert): string => {
+	if (!alert.isSilenced) return '';
+	return alert.silencedUntil ?? 'forever';
+};
+
+export const alertsToCsv = (alerts: Alert[], options: AlertsCsvOptions = {}): string => {
+	const ownerLabel = (alert: Alert): string => {
+		if (!alert.ownerId) return '';
+		return options.ownerNames?.get(alert.ownerId) ?? alert.ownerId;
+	};
+
+	const rows = alerts.map((alert) =>
+		[
+			alert.id,
+			alert.status,
+			alert.severity,
+			alert.type,
+			alert.alertName ?? '',
+			alert.summary ?? '',
+			ownerLabel(alert),
+			alert.team ?? '',
+			alert.startsAt,
+			alert.updatedAt,
+			formatSilence(alert),
+			formatTags(alert.tags),
+			alert.alertUrl ?? '',
+			alert.incidentId == null ? '' : String(alert.incidentId),
+		]
+			.map(csvField)
+			.join(',')
+	);
+
+	return [ALERTS_CSV_COLUMNS.map(csvField).join(','), ...rows].join('\r\n');
+};
+
+// "alert-export-view-183-2026-12-07-17-04-05.csv" — the scope and the row count are in the
+// name because several exports land in the same download folder and the timestamp is the
+// only other thing telling them apart. Characters Windows forbids in a name (":") are
+// replaced, so the same name works everywhere.
+export const alertsCsvFilename = (count: number, scope: 'view' | 'selected', now: Date = new Date()): string => {
+	const stamp = now.toISOString().slice(0, 19).replace(/[T:]/g, '-');
+	return `alert-export-${scope}-${count}-${stamp}.csv`;
+};

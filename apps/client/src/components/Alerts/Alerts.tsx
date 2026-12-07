@@ -32,6 +32,7 @@ import {
 } from '@/hooks/queries/dashboards';
 import { CreateDashboardInput, Dashboard } from '@/hooks/queries/dashboards/dashboards.types';
 import { useToast } from '@/hooks/use-toast';
+import { useUsers } from '@/hooks/queries/users';
 import { AlertFacetsResponse } from '@/lib/api';
 import { ACTIVE_ALERTS_POLL_MS, GROUPED_ALERTS_POLL_MS } from '@/lib/pollIntervals';
 import { pluralize } from '@/lib/text';
@@ -45,6 +46,7 @@ import {
 	CheckCircle2,
 	ChevronDown,
 	Columns2,
+	Download,
 	Filter,
 	LayoutList,
 	Palette,
@@ -58,6 +60,7 @@ import { AlertDetailsPanel } from './AlertDetails';
 import { AlertsSelectionBar } from './AlertsSelectionBar';
 import { ConfirmAlertActionDialog, PendingAlertAction } from './ConfirmAlertActionDialog';
 import { AlertsTable } from './AlertsTable';
+import { alertsCsvFilename, alertsToCsv } from './alertsCsv.utils';
 import { AlertDragOverlay, dropId, IncidentDropTray, preferSpecificTargets } from './AlertDragAndDrop';
 import { useAlertDragAndDrop } from './hooks/useAlertDragAndDrop';
 import { DndContext, pointerWithin } from '@dnd-kit/core';
@@ -1075,6 +1078,38 @@ const Alerts = () => {
 		return filteredAlerts.every((a) => selectedIds.has(a.id));
 	}, [filteredAlerts, selectedAlerts]);
 
+	// Export what the table is showing, not the database: the selection when there is one
+	// (checkboxes exist only on the Active tab), otherwise the rows the current tab,
+	// filters, search and time range leave. Only LOADED rows go in the file — the button's
+	// tooltip says so, because "export the view" otherwise reads as "every matching alert,
+	// including the 3,000 not scrolled into existence yet".
+	const shownAlerts = useMemo(
+		() =>
+			activeTab === AlertTab.Resolved
+				? resolvedViewAlerts
+				: activeTab === AlertTab.All
+					? filteredAllAlerts
+					: filteredAlerts,
+		[activeTab, resolvedViewAlerts, filteredAllAlerts, filteredAlerts]
+	);
+	const { data: users = [] } = useUsers();
+	const handleExportCsv = () => {
+		const rows = selectedAlerts.length > 0 ? selectedAlerts : shownAlerts;
+		if (rows.length === 0) return;
+		const ownerNames = new Map(users.map((user) => [user.id, user.fullName || user.username]));
+		const filename = alertsCsvFilename(rows.length, selectedAlerts.length > 0 ? 'selected' : 'view');
+		const url = URL.createObjectURL(new Blob([alertsToCsv(rows, { ownerNames })], { type: 'text/csv' }));
+		const link = document.createElement('a');
+		link.href = url;
+		link.download = filename;
+		link.click();
+		URL.revokeObjectURL(url);
+		toast({
+			title: `Exported ${rows.length} ${pluralize(rows.length, 'alert')} to CSV`,
+			description: filename,
+		});
+	};
+
 	const confirmSilenceAllSelected = () =>
 		setPendingAction({
 			title: `Silence ${bulkCount} ${pluralize(bulkCount, 'alert')}?`,
@@ -1509,6 +1544,25 @@ const Alerts = () => {
 									>
 										<WrapText className="h-4 w-4" />
 										<span className="hidden lg:inline">Expand rows</span>
+									</Button>
+
+									{/* The export follows the tab the user is on; the tooltip names both the
+									    scope and its limit (loaded rows only) rather than letting a
+									    truncated file look like the whole match set. */}
+									<Button
+										variant="outline"
+										size="sm"
+										onClick={handleExportCsv}
+										disabled={selectedAlerts.length === 0 && shownAlerts.length === 0}
+										className="gap-1.5 shrink-0"
+										title={
+											selectedAlerts.length > 0
+												? `Export the ${selectedAlerts.length} selected ${pluralize(selectedAlerts.length, 'alert')} to CSV`
+												: `Export the ${shownAlerts.length} loaded ${pluralize(shownAlerts.length, 'alert')} in this view to CSV`
+										}
+									>
+										<Download className="h-4 w-4" />
+										<span className="hidden lg:inline">Export CSV</span>
 									</Button>
 
 									<TimeFilter
