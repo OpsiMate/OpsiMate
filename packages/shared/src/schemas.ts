@@ -750,14 +750,15 @@ export const UpdateRetentionConfigSchema = z
 export type RetentionPolicyUpdate = z.infer<typeof UpdateRetentionPolicySchema>;
 export type RetentionConfigUpdate = z.infer<typeof UpdateRetentionConfigSchema>;
 
-export const UpdateSilenceResetSettingsSchema = z
+export const UpdateDailyResetSettingsSchema = z
 	.object({
-		enabled: z.boolean().optional(),
-		// Hour of day, server-local time.
+		// Hour of day, server-local time, shared by every target.
 		hour: z.number().int().min(0).max(23).optional(),
+		silences: z.object({ enabled: z.boolean() }).optional(),
+		comments: z.object({ enabled: z.boolean() }).optional(),
 	})
-	.refine((v) => v.enabled !== undefined || v.hour !== undefined, {
-		message: 'Provide enabled and/or hour',
+	.refine((v) => v.hour !== undefined || v.silences !== undefined || v.comments !== undefined, {
+		message: 'Provide hour and/or a target to enable or disable',
 	});
 
 const LdapGroupListSchema = z.array(z.string().trim().min(1).max(1000)).max(200);

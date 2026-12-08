@@ -299,6 +299,8 @@ export enum AlertHistoryEventType {
 	UNRESOLVED = 'unresolved',
 	ACTION_RUN = 'action_run',
 	COMMENT_ADDED = 'comment_added',
+	// The daily reset deleted the alert's comments (one entry per alert, not per comment).
+	COMMENTS_CLEARED = 'comments_cleared',
 	// Synthesized (not persisted): the alert's most recent update from its source,
 	// derived from updated_at at read time. Guarantees a visible alert always has at
 	// least one history entry inside any time window that shows it.
@@ -835,22 +837,28 @@ export interface RetentionPolicy {
 	updatedAt: string;
 }
 
-// The one update shape shared by the API layer, hooks and BL for silence-reset settings;
-// UpdateSilenceResetSettingsSchema (schemas.ts) is its validating counterpart.
-export interface UpdateSilenceResetSettings {
-	enabled?: boolean;
-	// Hour of day (0-23, server-local time).
-	hour?: number;
+// Org-wide daily reset (opt-in per target): at `hour` (server-local time) each enabled
+// target is reset once a day — every silence clears whatever its remaining window, and/or
+// every alert comment made up to that hour is deleted. Off by default.
+export interface DailyResetTarget {
+	enabled: boolean;
+	// ISO timestamp of the daily occurrence most recently applied to this target (null if never).
+	lastClearedAt: string | null;
 }
 
-// Org-wide daily silence reset: at `hour` (server-local time) every silenced alert flips
-// back to alerting, regardless of the duration originally chosen. Off by default.
-export interface SilenceResetSettings {
-	enabled: boolean;
-	// Hour of day (0-23, server-local time) at which all silences clear.
+export interface DailyResetSettings {
+	// Hour of day (0-23, server-local time) shared by every target.
 	hour: number;
-	// ISO timestamp of the reset occurrence most recently applied (null if never).
-	lastClearedAt: string | null;
+	silences: DailyResetTarget;
+	comments: DailyResetTarget;
+}
+
+// The one update shape shared by the API layer, hooks and BL for the daily reset;
+// UpdateDailyResetSettingsSchema (schemas.ts) is its validating counterpart.
+export interface UpdateDailyResetSettings {
+	hour?: number;
+	silences?: { enabled: boolean };
+	comments?: { enabled: boolean };
 }
 
 // ---------- AI (BYOK) configuration ----------

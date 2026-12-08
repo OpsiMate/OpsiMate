@@ -3,8 +3,8 @@ import {
 	AlertType,
 	normalizeAlertSeverity,
 	Alert as SharedAlert,
-	SilenceResetSettings,
-	UpdateSilenceResetSettings,
+	DailyResetSettings,
+	UpdateDailyResetSettings,
 } from '@OpsiMate/shared';
 import Database from 'better-sqlite3';
 import { runAsync } from './db';
@@ -277,11 +277,15 @@ export class AlertRepository {
 					created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 				);
 	
+				-- The org-wide daily reset. Named for its first target (silences); the comments
+				-- target was added later with its own enabled flag and marker, sharing the hour.
 				CREATE TABLE IF NOT EXISTS silence_reset_config (
 					id INTEGER PRIMARY KEY CHECK (id = 1),
 					enabled INTEGER NOT NULL DEFAULT 0,
 					hour INTEGER NOT NULL DEFAULT 0,
 					last_cleared_at TEXT,
+					comments_enabled INTEGER NOT NULL DEFAULT 0,
+					comments_last_cleared_at TEXT,
 					updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 				);
 
@@ -366,6 +370,19 @@ export class AlertRepository {
 			const hasSilencedAt = columns.some((col: TableInfoRow) => col.name === 'silenced_at');
 			if (!hasSilencedAt) {
 				this.db.prepare(`ALTER TABLE alerts ADD COLUMN silenced_at TEXT`).run();
+			}
+
+			// Daily reset: the comments target arrived after the table (CREATE IF NOT EXISTS never
+			// upgrades an existing one). Both targets share the hour; each has its own flag and
+			// "last applied" marker.
+			const resetColumns = this.db.prepare(`PRAGMA table_info(silence_reset_config)`).all() as TableInfoRow[];
+			if (!resetColumns.some((col) => col.name === 'comments_enabled')) {
+				this.db
+					.prepare(`ALTER TABLE silence_reset_config ADD COLUMN comments_enabled INTEGER NOT NULL DEFAULT 0`)
+					.run();
+			}
+			if (!resetColumns.some((col) => col.name === 'comments_last_cleared_at')) {
+				this.db.prepare(`ALTER TABLE silence_reset_config ADD COLUMN comments_last_cleared_at TEXT`).run();
 			}
 
 			// Every active-list rebuild first sweeps expired timed silences
@@ -519,47 +536,68 @@ export class AlertRepository {
 		});
 	}
 
-	async getSilenceResetSettings(): Promise<SilenceResetSettings> {
+	async getDailyResetSettings(): Promise<DailyResetSettings> {
 		return runAsync(() => {
 			const row = this.db
-				.prepare(`SELECT enabled, hour, last_cleared_at FROM silence_reset_config WHERE id = 1`)
-				.get() as { enabled: number; hour: number; last_cleared_at: string | null } | undefined;
+				.prepare(
+					`SELECT enabled, hour, last_cleared_at, comments_enabled, comments_last_cleared_at
+					 FROM silence_reset_config WHERE id = 1`
+				)
+				.get() as
+				| {
+						enabled: number;
+						hour: number;
+						last_cleared_at: string | null;
+						comments_enabled: number;
+						comments_last_cleared_at: string | null;
+				  }
+				| undefined;
 			return {
-				enabled: row ? !!row.enabled : false,
 				hour: row?.hour ?? 0,
-				lastClearedAt: row?.last_cleared_at ?? null,
+				silences: { enabled: row ? !!row.enabled : false, lastClearedAt: row?.last_cleared_at ?? null },
+				comments: {
+					enabled: row ? !!row.comments_enabled : false,
+					lastClearedAt: row?.comments_last_cleared_at ?? null,
+				},
 			};
 		});
 	}
 
-	async updateSilenceResetSettings(updates: UpdateSilenceResetSettings): Promise<SilenceResetSettings> {
+	async updateDailyResetSettings(updates: UpdateDailyResetSettings): Promise<DailyResetSettings> {
+		const flag = (target?: { enabled: boolean }) => (target === undefined ? null : target.enabled ? 1 : 0);
 		await runAsync(() => {
 			this.db
 				.prepare(
-					`INSERT INTO silence_reset_config (id, enabled, hour)
-					 VALUES (1, COALESCE(?, 0), COALESCE(?, 0))
+					`INSERT INTO silence_reset_config (id, enabled, hour, comments_enabled)
+					 VALUES (1, COALESCE(?, 0), COALESCE(?, 0), COALESCE(?, 0))
 					 ON CONFLICT (id) DO UPDATE SET
 						enabled = COALESCE(?, enabled),
 						hour = COALESCE(?, hour),
+						comments_enabled = COALESCE(?, comments_enabled),
 						updated_at = CURRENT_TIMESTAMP`
 				)
 				.run(
-					updates.enabled === undefined ? null : updates.enabled ? 1 : 0,
+					flag(updates.silences),
 					updates.hour ?? null,
-					updates.enabled === undefined ? null : updates.enabled ? 1 : 0,
-					updates.hour ?? null
+					flag(updates.comments),
+					flag(updates.silences),
+					updates.hour ?? null,
+					flag(updates.comments)
 				);
 		});
-		return this.getSilenceResetSettings();
+		return this.getDailyResetSettings();
 	}
 
-	async markSilenceResetCleared(occurrenceIso: string): Promise<void> {
+	// Records which daily occurrence was applied to a target, so the sweep runs once per day
+	// per target even when listings keep arriving.
+	async markDailyResetCleared(target: 'silences' | 'comments', occurrenceIso: string): Promise<void> {
+		const column = target === 'silences' ? 'last_cleared_at' : 'comments_last_cleared_at';
 		return runAsync(() => {
 			this.db
 				.prepare(
-					`INSERT INTO silence_reset_config (id, enabled, hour, last_cleared_at)
+					`INSERT INTO silence_reset_config (id, enabled, hour, ${column})
 					 VALUES (1, 0, 0, ?)
-					 ON CONFLICT (id) DO UPDATE SET last_cleared_at = ?`
+					 ON CONFLICT (id) DO UPDATE SET ${column} = ?`
 				)
 				.run(occurrenceIso, occurrenceIso);
 		});

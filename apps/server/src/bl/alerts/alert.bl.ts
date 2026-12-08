@@ -21,8 +21,8 @@ import {
 	isAutoFixed,
 	Logger,
 	normalizeAlertSeverity,
-	SilenceResetSettings,
-	UpdateSilenceResetSettings,
+	DailyResetSettings,
+	UpdateDailyResetSettings,
 	AlertAnalytics,
 } from '@OpsiMate/shared';
 import { AlertCommentsRepository } from '../../dal/alertCommentsRepository.ts';
@@ -32,6 +32,7 @@ import {
 	alertsResolvedTotal,
 	alertsSilencedTotal,
 	alertsUnsilencedTotal,
+	alertCommentsClearedTotal,
 	bulkActionsTotal,
 	bulkAlertsAffectedTotal,
 	snapshotComputeDuration,
@@ -963,17 +964,18 @@ export class AlertBL {
 				this.recordHistoryEvent(id, AlertHistoryEventType.UNSILENCED, 'Silence expired', null)
 			)
 		);
-		await this.runDailySilenceReset();
+		await this.runDailyReset();
 	}
 
-	// Org-wide daily reset (opt-in): once the configured hour passes, every silence clears —
-	// whatever its remaining window — so the whole board alerts again. Piggybacks on the same
-	// lazy sweep as timed expiry, so it needs no scheduler; the marker records which daily
-	// occurrence was already applied, letting silences created after the hour survive until
-	// the next day's occurrence.
-	private async runDailySilenceReset(): Promise<void> {
-		const settings = await this.alertRepo.getSilenceResetSettings();
-		if (!settings.enabled) return;
+	// Org-wide daily reset (opt-in per target): once the configured hour passes, each enabled
+	// target is reset — every silence clears whatever its remaining window, and/or every
+	// comment made up to that hour is deleted — so the whole board starts the day clean.
+	// Piggybacks on the same lazy sweep as timed expiry, so it needs no scheduler; a marker
+	// per target records which daily occurrence was already applied, letting silences and
+	// comments created after the hour survive until the next day's occurrence.
+	private async runDailyReset(): Promise<void> {
+		const settings = await this.alertRepo.getDailyResetSettings();
+		if (!settings.silences.enabled && !settings.comments.enabled) return;
 
 		// Latest occurrence of the configured hour that is not in the future (server-local).
 		const occurrence = new Date();
@@ -981,21 +983,25 @@ export class AlertBL {
 		if (occurrence.getTime() > Date.now()) {
 			occurrence.setDate(occurrence.getDate() - 1);
 		}
+		const due = (target: { enabled: boolean; lastClearedAt: string | null }) =>
+			target.enabled &&
+			!(target.lastClearedAt && new Date(target.lastClearedAt).getTime() >= occurrence.getTime());
 
-		if (settings.lastClearedAt && new Date(settings.lastClearedAt).getTime() >= occurrence.getTime()) {
-			return;
-		}
+		if (due(settings.silences)) await this.resetSilences(occurrence);
+		if (due(settings.comments)) await this.resetComments(occurrence);
+	}
 
-		// Mark first: if history writes fail the reset is not retried in a loop, and the sweep
-		// itself is transactional either way. The occurrence is also the clearing cutoff, so a
-		// late sweep (nothing listed alerts for a while) leaves silences created after the
-		// hour alone — they belong to the next day's reset.
-		await this.alertRepo.markSilenceResetCleared(occurrence.toISOString());
+	// Mark first: if history writes fail the reset is not retried in a loop, and the sweep
+	// itself is transactional either way. The occurrence is also the clearing cutoff, so a
+	// late sweep (nothing listed alerts for a while) leaves silences created after the
+	// hour alone — they belong to the next day's reset.
+	private async resetSilences(occurrence: Date): Promise<void> {
+		await this.alertRepo.markDailyResetCleared('silences', occurrence.toISOString());
 		const clearedIds = await this.alertRepo.clearSilencesEstablishedBy(occurrence.toISOString());
 		if (clearedIds.length > 0) this.invalidateActive();
 		if (clearedIds.length > 0) alertsUnsilencedTotal.inc(clearedIds.length);
 		if (clearedIds.length > 0) {
-			logger.info(`Daily silence reset cleared ${clearedIds.length} silence(s)`);
+			logger.info(`Daily reset cleared ${clearedIds.length} silence(s)`);
 		}
 		await Promise.all(
 			clearedIds.map((id) =>
@@ -1004,12 +1010,37 @@ export class AlertBL {
 		);
 	}
 
-	async getSilenceResetSettings(): Promise<SilenceResetSettings> {
-		return this.alertRepo.getSilenceResetSettings();
+	// Same shape for comments: every comment made on or before the occurrence goes, on
+	// active and resolved alerts alike. The comments themselves are not recoverable, so
+	// each affected alert gets one COMMENTS_CLEARED entry in its timeline (the original
+	// COMMENT_ADDED entries stay — the timeline still shows that a discussion happened).
+	// lastComment rides both alert lists, hence both drop.
+	private async resetComments(occurrence: Date): Promise<void> {
+		await this.alertRepo.markDailyResetCleared('comments', occurrence.toISOString());
+		const { alertIds, deleted } = await this.alertCommentsRepo.deleteCommentsCreatedBy(occurrence.toISOString());
+		if (deleted === 0) return;
+		this.invalidateActive();
+		this.invalidateResolved();
+		alertCommentsClearedTotal.inc(deleted);
+		logger.info(`Daily reset deleted ${deleted} comment(s) on ${alertIds.length} alert(s)`);
+		await Promise.all(
+			alertIds.map((id) =>
+				this.recordHistoryEvent(
+					id,
+					AlertHistoryEventType.COMMENTS_CLEARED,
+					'Comments cleared by daily reset',
+					null
+				)
+			)
+		);
 	}
 
-	async updateSilenceResetSettings(updates: UpdateSilenceResetSettings): Promise<SilenceResetSettings> {
-		const settings = await this.alertRepo.updateSilenceResetSettings(updates);
+	async getDailyResetSettings(): Promise<DailyResetSettings> {
+		return this.alertRepo.getDailyResetSettings();
+	}
+
+	async updateDailyResetSettings(updates: UpdateDailyResetSettings): Promise<DailyResetSettings> {
+		const settings = await this.alertRepo.updateDailyResetSettings(updates);
 		// The next compute may run the daily reset under the new settings (e.g. a reset
 		// hour that has already passed today) — don't leave that behind a fresh snapshot.
 		this.invalidateActive();

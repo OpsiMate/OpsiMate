@@ -205,6 +205,27 @@ export class AlertCommentsRepository {
 		});
 	}
 
+	// Daily reset sweep: delete every comment made on or before the cutoff (whichever alert
+	// it belongs to, active or resolved). Comments written after the cutoff survive until the
+	// next day's occurrence — even when the sweep runs late. created_at is SQLite's
+	// CURRENT_TIMESTAMP form, so both sides go through datetime(). Returns the ids of the
+	// alerts that lost comments (one history entry each), with the number of rows deleted.
+	async deleteCommentsCreatedBy(cutoffIso: string): Promise<{ alertIds: string[]; deleted: number }> {
+		return runAsync(() => {
+			const sweep = this.db.transaction(() => {
+				const rows = this.db
+					.prepare(`SELECT DISTINCT alert_id FROM alert_comments WHERE datetime(created_at) <= datetime(?)`)
+					.all(cutoffIso) as { alert_id: string }[];
+				if (rows.length === 0) return { alertIds: [], deleted: 0 };
+				const result = this.db
+					.prepare(`DELETE FROM alert_comments WHERE datetime(created_at) <= datetime(?)`)
+					.run(cutoffIso);
+				return { alertIds: rows.map((r) => r.alert_id), deleted: result.changes };
+			});
+			return sweep();
+		});
+	}
+
 	async deleteCommentsByAlertId(alertId: string): Promise<void> {
 		return runAsync(() => {
 			this.db.prepare('DELETE FROM alert_comments WHERE alert_id = ?').run(alertId);

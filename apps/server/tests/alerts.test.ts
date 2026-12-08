@@ -9,6 +9,7 @@ import {
 } from '@OpsiMate/shared';
 import Database from 'better-sqlite3';
 import { AlertRow, ResolvedAlertRow } from '../src/dal/models';
+import { AlertRepository } from '../src/dal/alertRepository';
 import { setupDB, setupExpressApp, setupUserWithToken } from './setup';
 
 const logger = new Logger('test-alerts');
@@ -2219,45 +2220,60 @@ describe('Alerts API', () => {
 	});
 });
 
-describe('Silence reset settings API', () => {
+describe('Daily reset settings API', () => {
 	// Each test starts from a clean config (the table survives seedAlerts, which only
-	// clears the alerts tables).
+	// clears the alerts tables), and leaves one behind: an enabled comments target would
+	// otherwise delete the comments the next describe block creates.
 	beforeEach(() => {
 		db.exec('DELETE FROM silence_reset_config');
 	});
-
-	test('GET returns disabled defaults', async () => {
-		const response = await app.get('/api/v1/alerts/silence-reset').set('Authorization', `Bearer ${jwtToken}`);
-
-		expect(response.status).toBe(200);
-		expect(response.body.data).toEqual({ enabled: false, hour: 0, lastClearedAt: null });
+	afterEach(() => {
+		db.exec('DELETE FROM silence_reset_config');
+		// seedAlerts (the file-wide beforeEach) does not touch comments; the survivor of the
+		// comments sweep below must not leak into the last-comment listing tests.
+		db.exec('DELETE FROM alert_comments');
 	});
 
-	test('PUT updates enabled and hour', async () => {
-		const response = await app
-			.put('/api/v1/alerts/silence-reset')
-			.set('Authorization', `Bearer ${jwtToken}`)
-			.send({ enabled: true, hour: 17 });
+	const put = (body: object) =>
+		app.put('/api/v1/alerts/daily-reset').set('Authorization', `Bearer ${jwtToken}`).send(body);
+
+	test('GET returns disabled defaults for both targets', async () => {
+		const response = await app.get('/api/v1/alerts/daily-reset').set('Authorization', `Bearer ${jwtToken}`);
 
 		expect(response.status).toBe(200);
-		expect(response.body.data.enabled).toBe(true);
-		expect(response.body.data.hour).toBe(17);
-
-		// Partial update keeps the other field.
-		const partial = await app
-			.put('/api/v1/alerts/silence-reset')
-			.set('Authorization', `Bearer ${jwtToken}`)
-			.send({ hour: 9 });
-		expect(partial.body.data).toMatchObject({ enabled: true, hour: 9 });
+		expect(response.body.data).toEqual({
+			hour: 0,
+			silences: { enabled: false, lastClearedAt: null },
+			comments: { enabled: false, lastClearedAt: null },
+		});
 	});
 
-	test('PUT rejects an invalid hour', async () => {
-		const response = await app
-			.put('/api/v1/alerts/silence-reset')
-			.set('Authorization', `Bearer ${jwtToken}`)
-			.send({ hour: 24 });
+	test('PUT updates the hour and each target independently', async () => {
+		const response = await put({ hour: 17, silences: { enabled: true } });
+		expect(response.status).toBe(200);
+		expect(response.body.data).toMatchObject({
+			hour: 17,
+			silences: { enabled: true },
+			comments: { enabled: false },
+		});
 
-		expect(response.status).toBe(400);
+		// Partial updates keep the other fields.
+		const comments = await put({ comments: { enabled: true } });
+		expect(comments.body.data).toMatchObject({
+			hour: 17,
+			silences: { enabled: true },
+			comments: { enabled: true },
+		});
+		const hour = await put({ hour: 9 });
+		expect(hour.body.data).toMatchObject({ hour: 9, silences: { enabled: true }, comments: { enabled: true } });
+		const off = await put({ silences: { enabled: false } });
+		expect(off.body.data).toMatchObject({ hour: 9, silences: { enabled: false }, comments: { enabled: true } });
+	});
+
+	test('PUT rejects an invalid hour, an empty body and a malformed target', async () => {
+		expect((await put({ hour: 24 })).status).toBe(400);
+		expect((await put({})).status).toBe(400);
+		expect((await put({ comments: { enabled: 'yes' } })).status).toBe(400);
 	});
 
 	test('endpoints reject non-admin users', async () => {
@@ -2270,23 +2286,20 @@ describe('Silence reset settings API', () => {
 			.send({ email: 'sr-viewer@example.com', password: 'testpassword' });
 		const viewerToken = login.body.token as string;
 
-		const get = await app.get('/api/v1/alerts/silence-reset').set('Authorization', `Bearer ${viewerToken}`);
+		const get = await app.get('/api/v1/alerts/daily-reset').set('Authorization', `Bearer ${viewerToken}`);
 		expect(get.status).toBe(403);
-		const put = await app
-			.put('/api/v1/alerts/silence-reset')
+		const denied = await app
+			.put('/api/v1/alerts/daily-reset')
 			.set('Authorization', `Bearer ${viewerToken}`)
-			.send({ enabled: true });
-		expect(put.status).toBe(403);
+			.send({ silences: { enabled: true } });
+		expect(denied.status).toBe(403);
 	});
 
 	test('listing after the configured hour clears silences from before it, once', async () => {
 		// Current hour: the day's occurrence is already in the past (or exactly now), so the
 		// first listing applies the reset deterministically.
 		const currentHour = new Date().getHours();
-		await app
-			.put('/api/v1/alerts/silence-reset')
-			.set('Authorization', `Bearer ${jwtToken}`)
-			.send({ enabled: true, hour: currentHour });
+		await put({ hour: currentHour, silences: { enabled: true } });
 
 		// Silence alert-1 and backdate silenced_at to before the occurrence — the timeline
 		// CodeRabbit flagged: silence established before the hour, sweep arriving later.
@@ -2326,6 +2339,102 @@ describe('Silence reset settings API', () => {
 			.set('Authorization', `Bearer ${jwtToken}`);
 		const descriptions = (history.body.data.data as { description: string }[]).map((h) => h.description);
 		expect(descriptions).toContain('Silence cleared by daily reset');
+		// The silences target alone ran: the comments marker is untouched.
+		const settings = await app.get('/api/v1/alerts/daily-reset').set('Authorization', `Bearer ${jwtToken}`);
+		expect(settings.body.data.silences.lastClearedAt).not.toBeNull();
+		expect(settings.body.data.comments.lastClearedAt).toBeNull();
+	});
+
+	test('listing after the configured hour deletes comments from before it, once, and leaves silences alone', async () => {
+		const currentHour = new Date().getHours();
+		await put({ hour: currentHour, comments: { enabled: true } });
+		const occurrence = new Date();
+		occurrence.setHours(currentHour, 0, 0, 0);
+
+		const comment = (alertId: string, text: string) =>
+			app
+				.post(`/api/v1/alerts/${alertId}/comments`)
+				.set('Authorization', `Bearer ${jwtToken}`)
+				.send({ comment: text });
+		// Two old comments on alert-1 (backdated to yesterday) and one on the seeded silenced
+		// alert-3; one comment on alert-2 written NOW, i.e. after the occurrence — it survives.
+		const old1 = await comment(testAlerts[0].id, 'old one');
+		const old2 = await comment(testAlerts[0].id, 'old two');
+		const old3 = await comment(testAlerts[2].id, 'old three');
+		const yesterday = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString().slice(0, 19).replace('T', ' ');
+		for (const res of [old1, old2, old3]) {
+			db.prepare(`UPDATE alert_comments SET created_at = ? WHERE id = ?`).run(
+				yesterday,
+				res.body.data.comment.id
+			);
+		}
+		const fresh = await comment(testAlerts[1].id, 'fresh');
+		// Written after the occurrence by construction; make that explicit for the sweep.
+		db.prepare(`UPDATE alert_comments SET created_at = ? WHERE id = ?`).run(
+			new Date(occurrence.getTime() + 60_000).toISOString().slice(0, 19).replace('T', ' '),
+			fresh.body.data.comment.id
+		);
+
+		const listing = await app.get('/api/v1/alerts').set('Authorization', `Bearer ${jwtToken}`);
+		expect(listing.status).toBe(200);
+		const byId = Object.fromEntries(
+			(listing.body.data.alerts as { id: string; lastComment: string | null; isSilenced: boolean }[]).map((a) => [
+				a.id,
+				a,
+			])
+		);
+		// The old comments are gone, the fresh one is the only comment left.
+		expect(byId[testAlerts[0].id].lastComment).toBeNull();
+		expect(byId[testAlerts[1].id].lastComment).toBe('fresh');
+		expect(db.prepare(`SELECT COUNT(*) AS n FROM alert_comments`).get()).toEqual({ n: 1 });
+		// Silences are not this target's business: alert-3 stays silenced.
+		expect(byId[testAlerts[2].id].isSilenced).toBe(true);
+
+		// Once per occurrence: the surviving comment is still there after another listing.
+		await app.get('/api/v1/alerts').set('Authorization', `Bearer ${jwtToken}`);
+		expect(db.prepare(`SELECT COUNT(*) AS n FROM alert_comments`).get()).toEqual({ n: 1 });
+
+		// One timeline entry per affected alert, the COMMENT_ADDED entries kept.
+		const history = await app
+			.get(`/api/v1/alerts/${testAlerts[0].id}/history`)
+			.set('Authorization', `Bearer ${jwtToken}`);
+		const entries = history.body.data.data as { eventType?: string; description?: string }[];
+		expect(entries.filter((h) => h.eventType === 'comments_cleared')).toHaveLength(1);
+		expect(entries.filter((h) => h.eventType === 'comment_added')).toHaveLength(2);
+		expect(entries.map((h) => h.description)).toContain('Comments cleared by daily reset');
+		const untouched = await app
+			.get(`/api/v1/alerts/${testAlerts[1].id}/history`)
+			.set('Authorization', `Bearer ${jwtToken}`);
+		expect(
+			(untouched.body.data.data as { eventType?: string }[]).filter((h) => h.eventType === 'comments_cleared')
+		).toHaveLength(0);
+
+		const settings = await app.get('/api/v1/alerts/daily-reset').set('Authorization', `Bearer ${jwtToken}`);
+		expect(settings.body.data.comments.lastClearedAt).not.toBeNull();
+		expect(settings.body.data.silences.lastClearedAt).toBeNull();
+	});
+
+	test('an install from before the comments target gets the new columns and keeps its settings', async () => {
+		// The old table shape, with a live configuration in it.
+		db.exec(`
+			DROP TABLE silence_reset_config;
+			CREATE TABLE silence_reset_config (
+				id INTEGER PRIMARY KEY CHECK (id = 1),
+				enabled INTEGER NOT NULL DEFAULT 0,
+				hour INTEGER NOT NULL DEFAULT 0,
+				last_cleared_at TEXT,
+				updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+			);
+			INSERT INTO silence_reset_config (id, enabled, hour, last_cleared_at) VALUES (1, 1, 6, '2026-12-01T06:00:00.000Z');
+		`);
+		await new AlertRepository(db).initAlertsTable();
+
+		const response = await app.get('/api/v1/alerts/daily-reset').set('Authorization', `Bearer ${jwtToken}`);
+		expect(response.body.data).toEqual({
+			hour: 6,
+			silences: { enabled: true, lastClearedAt: '2026-12-01T06:00:00.000Z' },
+			comments: { enabled: false, lastClearedAt: null },
+		});
 	});
 });
 
