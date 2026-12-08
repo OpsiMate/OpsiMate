@@ -157,6 +157,30 @@ afterAll(async () => {
 	db.close();
 });
 
+test('an incident handover dispatches every member above the callback queue limit', async () => {
+	await createCallback(baseCallback('/handover', ['owner_assigned'])).expect(201);
+	const alertIds = Array.from({ length: 501 }, (_, index) => 'handover-' + index);
+	db.transaction(() => {
+		for (const id of alertIds) insertAlert(id, id);
+	})();
+
+	const created = await app
+		.post('/api/v1/incidents')
+		.set('x-api-token', 'opsimate')
+		.send({ name: 'Long handover', alertIds })
+		.expect(201);
+	await auth(app.patch('/api/v1/incidents/' + created.body.data.id + '/owner'))
+		.send({ ownerId: '1' })
+		.expect(200);
+
+	await waitFor(() => received.length >= 3, 'handover callback batches');
+	const payloads = received.map(payloadOf);
+	expect(payloads.map(({ alerts }) => alerts.length)).toEqual([200, 200, 101]);
+	const alerts = payloads.flatMap((payload) => payload.alerts);
+	expect(alerts.map(({ id }) => id).sort()).toEqual(alertIds.sort());
+	expect(alerts.every(({ ownerId }) => ownerId === '1')).toBe(true);
+});
+
 describe('Callbacks API: configuration', () => {
 	test('a new callback is OFF by default and gets a generated secret', async () => {
 		const res = await createCallback({ name: 'Pager', url: 'https://pager.test/hook', events: ['silenced'] });

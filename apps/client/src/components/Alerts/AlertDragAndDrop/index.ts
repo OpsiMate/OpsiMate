@@ -1,6 +1,6 @@
 export { AlertDragOverlay } from './AlertDragOverlay';
 export { IncidentDropTray } from './IncidentDropTray';
-export { IncidentOwnerDropPane } from './IncidentOwnerDropPane';
+export { IncidentOwnerDropTray } from './IncidentOwnerDropTray';
 export { UngroupedDropZone } from './UngroupedDropZone';
 export { AlertPointerSensor, canStartAlertDrag } from './AlertPointerSensor';
 export {
@@ -8,6 +8,7 @@ export {
 	dropId,
 	incidentDragId,
 	incidentsDissolvedBy,
+	isIncidentOwnerDropTarget,
 	preferSpecificTargets,
 	resolveDrop,
 	resolveIncidentOwnerDrop,

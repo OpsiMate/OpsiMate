@@ -18,14 +18,17 @@ vi.mock('@/hooks/queries/users', () => ({
 vi.mock('@/components/Alerts/IncidentPanel/IncidentMergedHistory', () => ({ IncidentMergedHistory: () => null }));
 
 interface MockPersonPickerProps {
+	label?: string;
 	selectedUserId: string | null;
 	onSelect: (ownerId: string | null) => void;
 }
 
 vi.mock('@/components/PersonPicker', () => ({
-	PersonPicker: ({ selectedUserId, onSelect }: MockPersonPickerProps) => (
+	PersonPicker: ({ label, selectedUserId, onSelect }: MockPersonPickerProps) => (
 		<div>
-			<span>{selectedUserId ?? 'Unassigned'}</span>
+			<button type="button" aria-label={label}>
+				{selectedUserId ?? 'Unassigned'}
+			</button>
 			<button type="button" onClick={() => onSelect('2')}>
 				Pick Bob
 			</button>
@@ -67,6 +70,7 @@ describe('incident owner controls', () => {
 		const onToggle = vi.fn();
 		render(<IncidentRow incident={incident} shownCount={1} isExpanded={false} onToggle={onToggle} />);
 
+		expect(screen.getByRole('button', { name: 'Incident owner for Database failure' })).toBeInTheDocument();
 		fireEvent.click(screen.getByRole('button', { name: button }));
 		expect(mutate).toHaveBeenCalledWith({ id: 1, ownerId }, expect.anything());
 		expect(onToggle).not.toHaveBeenCalled();
@@ -102,6 +106,7 @@ describe('incident owner controls', () => {
 		);
 
 		expect(screen.getByText('Created by: Alice')).toBeInTheDocument();
+		expect(screen.getByRole('button', { name: 'Incident owner for Database failure' })).toBeInTheDocument();
 		fireEvent.click(screen.getByRole('button', { name: 'Pick Bob' }));
 		expect(mutate).toHaveBeenCalledWith({ id: 1, ownerId: '2' }, expect.anything());
 	});

@@ -42,6 +42,7 @@ export const dropId = {
 
 const INCIDENT_TARGET = /^(?:tray:)?incident:(\d+)(?::|$)/;
 const PERSON_TARGET = /^person:([1-9]\d*)$/;
+export const isIncidentOwnerDropTarget = (id: string) => id === dropId.personUnassigned || PERSON_TARGET.test(id);
 const isUngroupedArea = (id: string) => /^ungrouped-area(?::|$)/.test(id);
 const isRemoveTarget = (id: string) => id === dropId.trayRemove || /^ungrouped(?:-area)?(?::|$)/.test(id);
 
@@ -185,12 +186,7 @@ export const resolveIncidentOwnerDrop = (
 ): IncidentOwnerDropAction | null => {
 	const currentOwnerId = incident.ownerId?.toString() ?? null;
 	for (const overId of overIds) {
-		// A folder inside the Unassigned pane still takes precedence over the pane.
-		if (INCIDENT_TARGET.test(overId)) return null;
-		const ownerId =
-			overId === dropId.personUnassigned || overId === dropId.unassignedPane
-				? null
-				: PERSON_TARGET.exec(overId)?.[1];
+		const ownerId = overId === dropId.personUnassigned ? null : PERSON_TARGET.exec(overId)?.[1];
 		if (ownerId !== undefined) return ownerId === currentOwnerId ? null : { incidentId: incident.id, ownerId };
 	}
 	return null;

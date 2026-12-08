@@ -25,9 +25,10 @@ describe('resolveIncidentOwnerDrop', () => {
 		expect(resolveIncidentOwnerDrop([dropId.person('2')], folder)).toEqual({ incidentId: 7, ownerId: '2' });
 	});
 
-	test.each([dropId.personUnassigned, dropId.unassignedPane])('dropping on %s clears ownership', (id) => {
-		expect(resolveIncidentOwnerDrop([id], folder)).toEqual({ incidentId: 7, ownerId: null });
-		expect(resolveIncidentOwnerDrop([id], { ...folder, ownerId: null })).toBeNull();
+	test('only the Unassigned chip clears incident ownership', () => {
+		expect(resolveIncidentOwnerDrop([dropId.personUnassigned], folder)).toEqual({ incidentId: 7, ownerId: null });
+		expect(resolveIncidentOwnerDrop([dropId.personUnassigned], { ...folder, ownerId: null })).toBeNull();
+		expect(resolveIncidentOwnerDrop([dropId.unassignedPane], folder)).toBeNull();
 	});
 
 	test('dropping on the current owner does nothing', () => {

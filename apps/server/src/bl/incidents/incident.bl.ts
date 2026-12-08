@@ -45,6 +45,7 @@ export interface IncidentAlertsPort {
 	// Membership changes alter the incidentId stamped on alert snapshots.
 	invalidateSnapshots(ownershipChanged?: boolean): void;
 	claimUnowned(alertIds: string[], ownerId: number | null, actor: AlertCallbackActor): Promise<void>;
+	batchOwnerCallbacks(emit: () => Promise<void>): Promise<void>;
 	emitOwnerAssigned(alertId: string, ownerId: number, ownerName: string, actor: AlertCallbackActor): Promise<void>;
 }
 
@@ -248,27 +249,29 @@ export class IncidentBL {
 			return undefined;
 		}
 
-		if (ownerId !== null) {
-			const ownerName = result.ownerName ?? `user #${ownerId}`;
-			const callbackActor = toAlertCallbackActor(actor);
-			await Promise.all(
-				result.changedAlertIds.map(async (alertId) => {
-					try {
-						await this.alertHistoryRepo.recordEvent({
-							alertId,
-							eventType: AlertHistoryEventType.OWNER_ASSIGNED,
-							actorName: actor.name,
-							description: `Incident "${result.incidentName}" handed to ${ownerName}`,
-						});
-					} catch (error) {
-						logger.error(`Failed to record ownership history for alert ${alertId}`, error);
-					}
-					await this.alerts.emitOwnerAssigned(alertId, ownerId, ownerName, callbackActor);
-				})
-			);
-		}
-
 		this.alerts.invalidateSnapshots(true);
+
+		if (ownerId !== null && result.changedAlertIds.length > 0) {
+			const ownerName = result.ownerName ?? `User #${ownerId}`;
+			const callbackActor = toAlertCallbackActor(actor);
+			await this.alerts.batchOwnerCallbacks(async () => {
+				await Promise.all(
+					result.changedAlertIds.map(async (alertId) => {
+						try {
+							await this.alertHistoryRepo.recordEvent({
+								alertId,
+								eventType: AlertHistoryEventType.OWNER_ASSIGNED,
+								actorName: actor.name,
+								description: `Incident "${result.incidentName}" handed to ${ownerName}`,
+							});
+						} catch (error) {
+							logger.error(`Failed to record ownership history for alert ${alertId}`, error);
+						}
+						await this.alerts.emitOwnerAssigned(alertId, ownerId, ownerName, callbackActor);
+					})
+				);
+			});
+		}
 
 		return this.incidentRepo.getIncidentSummaryById(id);
 	}

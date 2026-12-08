@@ -15,6 +15,7 @@ import {
 	withMembers,
 	withoutMembers,
 } from './incidentCache';
+import { rewriteMemberOwners } from './incidentOwnerCache';
 
 // Every membership change alters BOTH the incidents list and the incidentId stamped on
 // alerts. Each mutation paints its change on the caches when it starts (onMutate), so the
@@ -81,7 +82,9 @@ interface IncidentOwnerFields extends Pick<IncidentSummary, 'ownerId' | 'ownerNa
 }
 
 interface IncidentOwnerQueue {
-	confirmed: IncidentOwnerFields | undefined;
+	confirmed?: IncidentSummary;
+	pending: IncidentOwnerFields[];
+	memberChanges: ReturnType<typeof rewriteMemberOwners>;
 	tail?: Promise<IncidentSummary>;
 }
 
@@ -184,46 +187,87 @@ export const useSetIncidentOwner = () => {
 		// A retry must enter the queue as a new selection, after any intervening choices.
 		retry: false,
 		mutationFn: ({ id, ownerId, beforeUpdate }: SetIncidentOwnerVariables): Promise<IncidentSummary> => {
-			void queryClient.cancelQueries({ queryKey: queryKeys.incidents });
 			let queues = incidentOwnerQueues.get(queryClient);
 			if (!queues) {
-				queues = new Map<number, IncidentOwnerQueue>();
+				queues = new Map();
 				incidentOwnerQueues.set(queryClient, queues);
 			}
 			const queue: IncidentOwnerQueue = queues.get(id) ?? {
-				confirmed: queryClient
-					.getQueryData<IncidentSummary[]>(queryKeys.incidents)
-					?.find((incident) => incident.id === id),
+				pending: [],
+				memberChanges: { active: new Map(), resolved: new Map() },
 			};
 			queues.set(id, queue);
-
-			// Send handovers in selection order across all controls for this incident. Only
-			// the last request can replace the optimistic owner, even if two pick the same user.
-			const request: Promise<IncidentSummary> = (queue.tail?.catch(() => undefined) ?? Promise.resolve()).then(
-				async () => {
-					try {
-						await beforeUpdate?.();
-						const updated = unwrap(
-							await incidentsApi.setIncidentOwner(id, ownerId),
-							'Failed to update incident owner'
-						);
-						queue.confirmed = updated;
-						return updated;
-					} finally {
-						if (queue.tail === request) {
-							if (queue.confirmed) writeIncidentOwner(queryClient, id, queue.confirmed);
-							queues.delete(id);
-							settle();
-						}
-					}
-				}
-			);
-			queue.tail = request;
 			const users = queryClient.getQueryData<UserInfo[]>(queryKeys.users);
-			writeIncidentOwner(queryClient, id, {
+			queue.pending.push({
 				ownerId: ownerId === null ? null : Number(ownerId),
 				ownerName: users?.find((user) => user.id === ownerId)?.fullName ?? null,
 			});
+
+			const cachedIncident = () =>
+				queryClient
+					.getQueryData<IncidentSummary[]>(queryKeys.incidents)
+					?.find((incident) => incident.id === id);
+			const paint = (updated?: IncidentSummary) => {
+				const previous = queue.confirmed;
+				queue.confirmed = updated ?? previous;
+				const displayed = queue.pending[queue.pending.length - 1] ?? queue.confirmed;
+				if (displayed) writeIncidentOwner(queryClient, id, displayed);
+				if (!previous || !queue.confirmed) return;
+
+				const confirmedTransfer = updated ? { from: previous.ownerId, to: updated.ownerId } : undefined;
+				let from = queue.confirmed.ownerId;
+				const pendingTransfers = queue.pending.map(({ ownerId: to }) => {
+					const transfer = { from, to };
+					from = to;
+					return transfer;
+				});
+				queue.memberChanges = rewriteMemberOwners(queryClient, {
+					incidentId: id,
+					memberIds: new Set(cachedIncident()?.alertIds ?? queue.confirmed.alertIds),
+					previous: queue.memberChanges,
+					confirmedTransfer,
+					pendingTransfers,
+				});
+			};
+
+			const cancelQueries = () =>
+				Promise.all(
+					[queryKeys.incidents, queryKeys.alerts, queryKeys.resolvedAlerts].map((queryKey) =>
+						queryClient.cancelQueries({ queryKey })
+					)
+				);
+			const first = !queue.tail;
+			const ready = cancelQueries().then(() => {
+				if (first) queue.confirmed = cachedIncident();
+				paint();
+			});
+
+			// Reserve a place before awaiting cancellation or an edit's details request.
+			// The server sees every selection in order while the UI shows the latest one.
+			const request = Promise.all([queue.tail?.catch(() => undefined), ready]).then(async () => {
+				let updated: IncidentSummary | undefined;
+				try {
+					if (beforeUpdate) {
+						await beforeUpdate();
+						// A details save can start refetches before this handover reaches the server.
+						await cancelQueries();
+						paint();
+					}
+					updated = unwrap(
+						await incidentsApi.setIncidentOwner(id, ownerId),
+						'Failed to update incident owner'
+					);
+					return updated;
+				} finally {
+					queue.pending.shift();
+					paint(updated);
+					if (queue.pending.length === 0) {
+						queues.delete(id);
+						settle();
+					}
+				}
+			});
+			queue.tail = request;
 			return request;
 		},
 	});

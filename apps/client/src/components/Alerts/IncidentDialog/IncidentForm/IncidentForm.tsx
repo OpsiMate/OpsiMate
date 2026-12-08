@@ -67,7 +67,9 @@ export const IncidentForm = ({
 	const currentOwnerId = editing?.ownerId == null ? null : String(editing.ownerId);
 	const ownerId = draftOwnerId === undefined ? currentOwnerId : draftOwnerId;
 	const ownerPlaceholder =
-		ownerId === null ? 'Unassigned' : ((ownerId === currentOwnerId ? editing?.ownerName : null) ?? 'Unknown user');
+		ownerId === null
+			? 'Unassigned'
+			: ((ownerId === currentOwnerId ? editing?.ownerName : null) ?? `User #${ownerId}`);
 
 	const mode: Mode = editing ? 'edit' : DESTINATION_MODE[destination];
 	const adding = mode === 'add';

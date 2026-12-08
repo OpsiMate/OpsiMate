@@ -243,7 +243,6 @@ describe('incident ownership', () => {
 		creatorId = (
 			db.prepare(`SELECT id FROM users WHERE email = 'provideruser@example.com'`).get() as { id: number }
 		).id;
-
 		otherUserId = Number(
 			db
 				.prepare(
@@ -251,58 +250,44 @@ describe('incident ownership', () => {
 				)
 				.run('other@example.com').lastInsertRowid
 		);
-
 		insertAlert('own-a', 'Unowned A', 'warning', '2026-08-12T10:00:00.000Z');
 		insertAlert('own-b', 'Owned B', 'warning', '2026-08-12T10:00:00.000Z');
 		insertAlert('own-c', 'Unowned C', 'warning', '2026-08-12T10:00:00.000Z');
-
 		db.prepare(`UPDATE alerts SET owner_id = ? WHERE id = 'own-b'`).run(otherUserId);
 	});
 
 	test('grouping makes the creator the owner of the incident and of its unowned members', async () => {
 		const res = await post('/api/v1/incidents', { alertIds: ['own-a', 'own-b', 'own-c'] });
-
 		expect(res.status).toBe(201);
-
 		incidentId = res.body.data.id;
-
 		expect(res.body.data.createdBy).toBe(creatorId);
 		expect(res.body.data.ownerId).toBe(creatorId);
 		expect(res.body.data.ownerName).toBe('Provider User');
 
 		const alerts = await alertsById();
-
 		expect(alerts.get('own-a')?.ownerId).toBe(String(creatorId));
 		expect(alerts.get('own-c')?.ownerId).toBe(String(creatorId));
-
 		// An alert someone already owns keeps its owner.
 		expect(alerts.get('own-b')?.ownerId).toBe(String(otherUserId));
 
 		const history = await get('/api/v1/alerts/own-a/history');
-
 		const types = (history.body.data.data as { eventType?: string }[]).map((e) => e.eventType);
-
 		expect(types).toContain('owner_assigned');
 	});
 
 	test('removing an alert owner takes the alert out of its incident', async () => {
 		const res = await patch('/api/v1/alerts/own-a/owner', { ownerId: null });
-
 		expect(res.status).toBe(200);
 
 		const alerts = await alertsById();
-
 		expect(alerts.get('own-a')?.incidentId ?? null).toBeNull();
 		expect(alerts.get('own-b')?.incidentId).toBe(incidentId);
 
 		const incident = await get(`/api/v1/incidents/${incidentId}`);
-
 		expect((incident.body.data.alertIds as string[]).sort()).toEqual(['own-b', 'own-c']);
 
 		const history = await get('/api/v1/alerts/own-a/history');
-
 		const types = (history.body.data.data as { eventType?: string }[]).map((e) => e.eventType);
-
 		expect(types).toContain('incident_removed');
 	});
 
@@ -312,11 +297,8 @@ describe('incident ownership', () => {
 			ownerId: null,
 			ids: ['own-b', 'own-c'],
 		});
-
 		expect(res.status).toBe(200);
-
 		const gone = await get(`/api/v1/incidents/${incidentId}`);
-
 		expect(gone.status).toBe(404);
 		expect((await alertsById()).get('own-b')?.incidentId ?? null).toBeNull();
 	});
@@ -326,7 +308,6 @@ describe('incident ownership', () => {
 		insertAlert('add-b', 'Add B', 'warning', '2026-08-13T10:00:00.000Z');
 		insertAlert('add-c', 'Add C', 'warning', '2026-08-13T10:00:00.000Z');
 		insertAlert('add-d', 'Add D', 'warning', '2026-08-13T10:00:00.000Z');
-
 		db.prepare(`UPDATE alerts SET owner_id = ? WHERE id = 'add-c'`).run(otherUserId);
 
 		const created = await post('/api/v1/incidents', {
@@ -343,7 +324,6 @@ describe('incident ownership', () => {
 			password: 'adder-pass-123',
 			role: 'editor',
 		});
-
 		expect(made.status).toBe(201);
 
 		const login = await app.post('/api/v1/users/login').send({
@@ -352,7 +332,6 @@ describe('incident ownership', () => {
 		});
 
 		expect(login.status).toBe(200);
-
 		const adderToken = login.body.token as string;
 		const emit = captureOwnerCallbacks();
 
@@ -360,11 +339,8 @@ describe('incident ownership', () => {
 			.post(`/api/v1/incidents/${id}/alerts`)
 			.set('Authorization', `Bearer ${adderToken}`)
 			.send({ alertIds: ['add-d'] });
-
 		expect(addedByAdder.status).toBe(200);
-
 		const afterAdder = await alertsById();
-
 		expect(afterAdder.get('add-d')?.incidentId).toBe(id);
 		expect(afterAdder.get('add-d')?.ownerId).toBe(String(creatorId));
 
@@ -396,7 +372,6 @@ describe('incident ownership', () => {
 		const grouped = (addHistory.body.data.data as { eventType?: string; actorName?: string }[]).find(
 			(e) => e.eventType === 'incident_added'
 		);
-
 		expect(grouped?.actorName).toBe('Adder');
 
 		// A resolved alert can join too.
@@ -407,20 +382,15 @@ describe('incident ownership', () => {
 		expect(res.status).toBe(200);
 		expect(res.body.data.alertCount).toBe(5);
 		expect(res.body.data.resolvedCount).toBe(1);
-
 		const alerts = await alertsById();
-
 		expect(alerts.get('add-c')?.incidentId).toBe(id);
 
 		// Already-owned alerts retain their owners.
 		expect(alerts.get('add-c')?.ownerId).toBe(String(otherUserId));
-
 		const resolved = await get('/api/v1/alerts/resolved');
-
 		const r = (resolved.body.data.alerts as { id: string; ownerId?: string | null }[]).find(
 			(a) => a.id === 'inc-r'
 		);
-
 		expect(r?.ownerId).toBe(String(creatorId));
 
 		// Re-adding a member records no second "added" event.
@@ -429,11 +399,9 @@ describe('incident ownership', () => {
 		});
 
 		const history = await get('/api/v1/alerts/add-a/history');
-
 		const added = (history.body.data.data as { eventType?: string }[]).filter(
 			(e) => e.eventType === 'incident_added'
 		);
-
 		expect(added).toHaveLength(1);
 
 		const missing = await post(`/api/v1/incidents/${id}/alerts`, {
@@ -458,11 +426,8 @@ describe('incident ownership', () => {
 		});
 
 		const id = created.body.data.id as number;
-
 		await patch('/api/v1/alerts/sil-a/silence', {}).expect(200);
-
 		const res = await get(`/api/v1/incidents/${id}`);
-
 		expect(res.body.data.alertCount).toBe(2);
 		expect(res.body.data.firingCount).toBe(1);
 		expect(res.body.data.silencedCount).toBe(1);
@@ -481,7 +446,6 @@ describe('incident ownership', () => {
 		}).expect(200);
 
 		const incident = await get(`/api/v1/incidents/${id}`);
-
 		expect((incident.body.data.alertIds as string[]).sort()).toEqual(['own-a', 'own-b']);
 	});
 
@@ -515,6 +479,10 @@ describe('incident ownership', () => {
 
 		expect(created.body.data.ownerId).toBe(creatorId);
 
+		insertResolvedAlert('transfer-a', 'Previous episode', 'warning');
+		db.prepare('UPDATE alerts_resolved SET owner_id = ? WHERE id = ?').run(creatorId, 'transfer-a');
+		db.prepare('UPDATE incidents SET updated_at = ? WHERE id = ?').run('2001-01-01 00:00:00', id);
+
 		const emit = captureOwnerCallbacks();
 		emit.mockImplementation(({ alert }) => {
 			const table = alert.id === 'transfer-r' ? 'alerts_resolved' : 'alerts';
@@ -528,6 +496,7 @@ describe('incident ownership', () => {
 		expect(updated.body.data.createdBy).toBe(creatorId);
 		expect(updated.body.data.ownerId).toBe(otherUserId);
 		expect(updated.body.data.ownerName).toBe('Other User');
+		expect(updated.body.data.updatedAt > '2001-01-01T00:00:00.000Z').toBe(true);
 
 		// All alerts remain members of the same incident.
 		expect(updated.body.data.alertIds.sort()).toEqual(['transfer-a', 'transfer-b', 'transfer-r']);
@@ -547,6 +516,9 @@ describe('incident ownership', () => {
 		const resolvedOwner = db.prepare(`SELECT owner_id FROM alerts_resolved WHERE id = ?`).pluck().get('transfer-r');
 
 		expect(resolvedOwner).toBe(otherUserId);
+		expect(db.prepare('SELECT owner_id FROM alerts_resolved WHERE id = ?').pluck().get('transfer-a')).toBe(
+			creatorId
+		);
 
 		const history = await get('/api/v1/alerts/transfer-a/history');
 
@@ -624,14 +596,17 @@ describe('incident ownership', () => {
 		expect(afterHistory.body.data.data).toEqual(beforeHistory.body.data.data);
 	});
 
-	test('instance API token can assign an owner to an unowned incident', async () => {
+	test('first assignment by an API token claims only unowned members', async () => {
 		insertAlert('token-a', 'Token Alert', 'warning', '2026-08-17T10:00:00.000Z');
+		insertAlert('token-b', 'Already assigned alert', 'warning', '2026-08-17T10:00:00.000Z');
+		db.prepare('UPDATE alerts SET owner_id = ? WHERE id = ?').run(creatorId, 'token-b');
 
 		const created = await app
 			.post('/api/v1/incidents')
 			.set('x-api-token', 'opsimate')
 			.send({
-				alertIds: ['token-a'],
+				name: 'API-token incident',
+				alertIds: ['token-a', 'token-b'],
 			});
 
 		expect(created.status).toBe(201);
@@ -659,6 +634,16 @@ describe('incident ownership', () => {
 
 		expect(alerts.get('token-a')?.ownerId).toBe(String(otherUserId));
 		expect(alerts.get('token-a')?.incidentId).toBe(id);
+		expect(alerts.get('token-b')).toMatchObject({ incidentId: id, ownerId: String(creatorId) });
+
+		const history = await get('/api/v1/alerts/token-a/history').expect(200);
+		const handover = history.body.data.data.find(
+			({ eventType }: { eventType: string }) => eventType === 'owner_assigned'
+		);
+		expect(handover).toMatchObject({
+			description: 'Incident "API-token incident" handed to Other User',
+		});
+		expect(handover).not.toHaveProperty('actorName');
 	});
 
 	test('returns 404 for an unknown incident owner', async () => {

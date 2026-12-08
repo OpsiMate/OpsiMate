@@ -288,13 +288,15 @@ export async function createApp(db: Database.Database, mode: AppMode): Promise<e
 	const incidentBL = new IncidentBL(incidentRepo, alertHistoryRepo, {
 		invalidateSnapshots: (ownershipChanged) => {
 			if (ownershipChanged) {
-				alertBL.invalidateSnapshots();
+				alertBL.invalidateActive();
+				alertBL.invalidateResolved();
 			} else {
 				alertBL.invalidateMemberships();
 			}
 		},
 
 		claimUnowned: (alertIds, ownerId, actor) => alertBL.claimUnownedAlerts(alertIds, ownerId, actor),
+		batchOwnerCallbacks: (emit) => callbackDispatcher.batched(emit),
 		emitOwnerAssigned: (alertId, ownerId, ownerName, actor) =>
 			alertBL.emitCommittedOwnerAssignment(alertId, ownerId, ownerName, actor),
 	});

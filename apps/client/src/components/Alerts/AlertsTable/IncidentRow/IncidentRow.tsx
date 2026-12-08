@@ -171,7 +171,10 @@ export const IncidentRow = ({
 					users={users}
 					onSelect={handleOwnerChange}
 					disabled={setOwnerMutation.isPending || usersLoading || incident.id <= 0}
-					placeholder={incident.ownerName ?? 'Unassigned'}
+					label={`Incident owner for ${incident.name}`}
+					placeholder={
+						incident.ownerName ?? (incident.ownerId == null ? 'Unassigned' : `User #${incident.ownerId}`)
+					}
 				/>
 			</div>
 			<span className="ml-auto text-xs text-muted-foreground shrink-0">

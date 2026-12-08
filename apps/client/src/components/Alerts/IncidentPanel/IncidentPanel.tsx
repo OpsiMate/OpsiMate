@@ -125,7 +125,11 @@ export const IncidentPanel = ({
 							users={users}
 							onSelect={handleOwnerChange}
 							disabled={setOwnerMutation.isPending || usersLoading || incident.id <= 0}
-							placeholder={incident.ownerName ?? 'Unassigned'}
+							label={`Incident owner for ${incident.name}`}
+							placeholder={
+								incident.ownerName ??
+								(incident.ownerId == null ? 'Unassigned' : `User #${incident.ownerId}`)
+							}
 						/>
 					</div>
 					{incident.createdBy !== incident.ownerId && (

@@ -175,7 +175,7 @@ export class IncidentRepository {
 					name        TEXT NOT NULL,
 					description TEXT,
 					created_by  INTEGER,
-					owner_id INTEGER NULL,
+					owner_id    INTEGER NULL,
 					created_at  DATETIME DEFAULT CURRENT_TIMESTAMP,
 					updated_at  DATETIME DEFAULT CURRENT_TIMESTAMP
 				);
@@ -198,12 +198,12 @@ export class IncidentRepository {
 
 				if (!hasOwnerId) {
 					this.db.exec(`
-            ALTER TABLE incidents
-            ADD COLUMN owner_id INTEGER NULL;
+						ALTER TABLE incidents
+						ADD COLUMN owner_id INTEGER NULL;
 
-            UPDATE incidents
-            SET owner_id = created_by;
-        `);
+						UPDATE incidents
+						SET owner_id = created_by;
+					`);
 				}
 			})();
 		});
@@ -247,10 +247,10 @@ export class IncidentRepository {
 				const result = this.db
 					.prepare(
 						`
-        INSERT INTO incidents
-            (name, description, created_by, owner_id)
-        VALUES (?, ?, ?, ?)
-    `
+						INSERT INTO incidents
+							(name, description, created_by, owner_id)
+						VALUES (?, ?, ?, ?)
+						`
 					)
 					.run(data.name ?? 'pending', data.description, data.createdBy, data.createdBy);
 				const lastID = result.lastInsertRowid as number;
@@ -292,46 +292,47 @@ export class IncidentRepository {
 						this.db
 							.prepare(
 								`
-                    UPDATE incidents
-                    SET owner_id = ?,
-                        updated_at = CURRENT_TIMESTAMP
-                    WHERE id = ?
-                `
+									UPDATE incidents
+									SET owner_id = ?,
+										updated_at = CURRENT_TIMESTAMP
+									WHERE id = ?
+								`
 							)
 							.run(ownerId, incidentId);
 
-						// Clearing incident ownership preserves member owners.
+						// Clearing incident ownership preserves member owners. Assigning an owner to
+						// an unowned incident claims its unowned members, as grouping does.
 						if (ownerId !== null) {
 							const active = this.db
 								.prepare(
 									`
-                        UPDATE alerts
-                        SET owner_id = ?
-                        WHERE owner_id IS ?
-                        AND id IN (
-                            SELECT alert_id
-                            FROM incident_alerts
-                            WHERE incident_id = ?
-                        )
-                        RETURNING id
-                    `
+										UPDATE alerts
+										SET owner_id = ?
+										WHERE owner_id IS ?
+										AND id IN (
+											SELECT alert_id
+											FROM incident_alerts
+											WHERE incident_id = ?
+										)
+										RETURNING id
+									`
 								)
 								.all(ownerId, incident.owner_id, incidentId) as TransferredAlertRow[];
 
 							const resolved = this.db
 								.prepare(
 									`
-                        UPDATE alerts_resolved
-                        SET owner_id = ?
-                        WHERE owner_id IS ?
-                        AND id IN (
-                            SELECT alert_id
-                            FROM incident_alerts
-                            WHERE incident_id = ?
-                        )
-                        AND id NOT IN (SELECT id FROM alerts)
-                        RETURNING id
-                    `
+										UPDATE alerts_resolved
+										SET owner_id = ?
+										WHERE owner_id IS ?
+										AND id IN (
+											SELECT alert_id
+											FROM incident_alerts
+											WHERE incident_id = ?
+										)
+										AND id NOT IN (SELECT id FROM alerts)
+										RETURNING id
+									`
 								)
 								.all(ownerId, incident.owner_id, incidentId) as TransferredAlertRow[];
 
