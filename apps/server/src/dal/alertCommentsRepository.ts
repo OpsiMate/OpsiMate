@@ -205,21 +205,24 @@ export class AlertCommentsRepository {
 		});
 	}
 
-	// Daily reset sweep: delete every comment made on or before the cutoff (whichever alert
-	// it belongs to, active or resolved). Comments written after the cutoff survive until the
-	// next day's occurrence — even when the sweep runs late. created_at is SQLite's
-	// CURRENT_TIMESTAMP form, so both sides go through datetime(). Returns the ids of the
-	// alerts that lost comments (one history entry each), with the number of rows deleted.
-	async deleteCommentsCreatedBy(cutoffIso: string): Promise<{ alertIds: string[]; deleted: number }> {
+	// Daily reset sweep: delete every comment made before the cutoff (whichever alert it
+	// belongs to, active or resolved). Comments written at or after the cutoff survive until
+	// the next day's occurrence — even when the sweep runs late. Strict "<": created_at
+	// holds whole seconds, so a comment made at HH:00:00.5 is stored as HH:00:00 and must
+	// not count as "before" the HH:00:00 occurrence. created_at is always CURRENT_TIMESTAMP
+	// (UTC, "YYYY-MM-DD HH:MM:SS"), so the ISO cutoff is rewritten into that form and
+	// compared as text: idx_alert_comments_created_at serves the scan, where datetime()
+	// on the column would not. Returns the ids of the alerts that lost comments (one
+	// history entry each), with the number of rows deleted.
+	async deleteCommentsCreatedBefore(cutoffIso: string): Promise<{ alertIds: string[]; deleted: number }> {
+		const cutoff = new Date(cutoffIso).toISOString().slice(0, 19).replace('T', ' ');
 		return runAsync(() => {
 			const sweep = this.db.transaction(() => {
 				const rows = this.db
-					.prepare(`SELECT DISTINCT alert_id FROM alert_comments WHERE datetime(created_at) <= datetime(?)`)
-					.all(cutoffIso) as { alert_id: string }[];
+					.prepare(`SELECT DISTINCT alert_id FROM alert_comments WHERE created_at < ?`)
+					.all(cutoff) as { alert_id: string }[];
 				if (rows.length === 0) return { alertIds: [], deleted: 0 };
-				const result = this.db
-					.prepare(`DELETE FROM alert_comments WHERE datetime(created_at) <= datetime(?)`)
-					.run(cutoffIso);
+				const result = this.db.prepare(`DELETE FROM alert_comments WHERE created_at < ?`).run(cutoff);
 				return { alertIds: rows.map((r) => r.alert_id), deleted: result.changes };
 			});
 			return sweep();

@@ -721,7 +721,6 @@ export const retentionApi = {
 	runNow: () => apiRequest<RetentionRunResult>('/retention/run', 'POST'),
 };
 
-// Org-wide daily reset — silences and comments (admin-only endpoints).
 // AI (BYOK) configuration — Bedrock key/region/model, admin-only. The key is
 // write-only: the server returns hasApiKey, never the key.
 export const aiApi = {
@@ -741,6 +740,7 @@ export const ldapApi = {
 	test: (request: LdapTestRequest) => apiRequest<LdapTestResult>('/ldap/test', 'POST', request),
 };
 
+// Org-wide daily reset — silences and comments (admin-only endpoints).
 export const dailyResetApi = {
 	getSettings: () => apiRequest<DailyResetSettings>('/alerts/daily-reset'),
 	updateSettings: (updates: UpdateDailyResetSettings) =>

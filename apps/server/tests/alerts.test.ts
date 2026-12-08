@@ -2229,9 +2229,11 @@ describe('Daily reset settings API', () => {
 	});
 	afterEach(() => {
 		db.exec('DELETE FROM silence_reset_config');
-		// seedAlerts (the file-wide beforeEach) does not touch comments; the survivor of the
-		// comments sweep below must not leak into the last-comment listing tests.
+		// seedAlerts (the file-wide beforeEach) touches neither comments nor history events;
+		// the survivors of one test must not leak into the next one's counts, nor into the
+		// last-comment listing tests further down.
 		db.exec('DELETE FROM alert_comments');
+		db.exec('DELETE FROM alert_history_events');
 	});
 
 	const put = (body: object) =>
@@ -2345,11 +2347,40 @@ describe('Daily reset settings API', () => {
 		expect(settings.body.data.comments.lastClearedAt).toBeNull();
 	});
 
+	test('enabling comment deletion arms it for the next occurrence: nothing is deleted right away', async () => {
+		const currentHour = new Date().getHours();
+		const occurrence = new Date();
+		occurrence.setHours(currentHour, 0, 0, 0);
+		const old = await app
+			.post(`/api/v1/alerts/${testAlerts[0].id}/comments`)
+			.set('Authorization', `Bearer ${jwtToken}`)
+			.send({ comment: 'from last week' });
+		db.prepare(`UPDATE alert_comments SET created_at = ? WHERE id = ?`).run(
+			new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString().slice(0, 19).replace('T', ' '),
+			old.body.data.comment.id
+		);
+
+		// The hour has already passed today. Enabling must not wipe the history on the spot:
+		// the marker is set to today's occurrence, so the first sweep is tomorrow's.
+		const enabled = await put({ hour: currentHour, comments: { enabled: true } });
+		expect(enabled.body.data.comments.lastClearedAt).toBe(occurrence.toISOString());
+		const listing = await app.get('/api/v1/alerts').set('Authorization', `Bearer ${jwtToken}`);
+		expect(listing.status).toBe(200);
+		expect(db.prepare(`SELECT COUNT(*) AS n FROM alert_comments`).get()).toEqual({ n: 1 });
+		// Re-saving while already enabled (e.g. moving the hour) does not re-arm the marker.
+		const moved = await put({ hour: (currentHour + 23) % 24 });
+		expect(moved.body.data.comments.lastClearedAt).toBe(occurrence.toISOString());
+	});
+
 	test('listing after the configured hour deletes comments from before it, once, and leaves silences alone', async () => {
 		const currentHour = new Date().getHours();
 		await put({ hour: currentHour, comments: { enabled: true } });
 		const occurrence = new Date();
 		occurrence.setHours(currentHour, 0, 0, 0);
+		// Enabling armed the target for tomorrow; pretend a day went by.
+		db.prepare(`UPDATE silence_reset_config SET comments_last_cleared_at = ? WHERE id = 1`).run(
+			new Date(occurrence.getTime() - 24 * 60 * 60 * 1000).toISOString()
+		);
 
 		const comment = (alertId: string, text: string) =>
 			app
@@ -2369,9 +2400,10 @@ describe('Daily reset settings API', () => {
 			);
 		}
 		const fresh = await comment(testAlerts[1].id, 'fresh');
-		// Written after the occurrence by construction; make that explicit for the sweep.
+		// Written in the very second of the occurrence: created_at holds whole seconds, so
+		// this is the earliest stamp a comment made AFTER the hour can carry — it must survive.
 		db.prepare(`UPDATE alert_comments SET created_at = ? WHERE id = ?`).run(
-			new Date(occurrence.getTime() + 60_000).toISOString().slice(0, 19).replace('T', ' '),
+			occurrence.toISOString().slice(0, 19).replace('T', ' '),
 			fresh.body.data.comment.id
 		);
 

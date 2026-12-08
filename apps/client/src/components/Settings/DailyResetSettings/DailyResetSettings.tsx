@@ -90,9 +90,9 @@ const ConfirmCommentsDialog = ({ open, at, onOpenChange, onConfirm }: ConfirmCom
 			<AlertDialogHeader>
 				<AlertDialogTitle>Delete every alert comment daily?</AlertDialogTitle>
 				<AlertDialogDescription>
-					Every day at {at}, all comments on all alerts — active and resolved — will be deleted. Deleted
-					comments cannot be recovered. Comments written after the hour survive until the next day&apos;s
-					reset.
+					Starting with the next {at}, every day all comments on all alerts — active and resolved — are
+					deleted. Deleted comments cannot be recovered. Comments written after the hour survive until the
+					next day&apos;s reset.
 				</AlertDialogDescription>
 			</AlertDialogHeader>
 			<AlertDialogFooter>
