@@ -526,22 +526,6 @@ const Alerts = () => {
 		updateDashboardField('columnWidths', widths);
 	};
 
-	// "Fit columns" (toolbar): the same measurement the table's handles use, over the rows
-	// the Active tab shows under the current filters and search — the split view's two
-	// panes share one width map, so both are measured together.
-	const { data: fitUsers = [] } = useUsers();
-	const fitAllColumns = () => {
-		updateDashboardField('columnWidths', {
-			...dashboardState.columnWidths,
-			...fitColumnWidths({
-				alerts: filterAlerts(filteredAlerts, dashboardState.query),
-				columns: columnOrder.filter((column) => column !== ACTIONS_COLUMN && visibleColumns.includes(column)),
-				columnLabels: { ...COLUMN_LABELS, ...allColumnLabels },
-				users: fitUsers,
-			}),
-		});
-	};
-
 	// The view as it is on screen, in the shape the API stores — shared by Save (which
 	// writes it over the open dashboard) and Save as (which writes it to a new one).
 	const buildDashboardData = (): CreateDashboardInput => ({
@@ -829,6 +813,28 @@ const Alerts = () => {
 		() => [...allViewActiveAlerts, ...resolvedViewAlerts.map((a) => ({ ...a, isResolved: true }))],
 		[allViewActiveAlerts, resolvedViewAlerts]
 	);
+
+	// "Fit columns" (toolbar): the same measurement the table's handles use, over the rows
+	// the selected tab shows under the current filters and search — on Active that is both
+	// split panes together, since they share one width map.
+	const { data: fitUsers = [] } = useUsers();
+	const fitAllColumns = () => {
+		const shown =
+			activeTab === AlertTab.Resolved
+				? resolvedViewAlerts
+				: activeTab === AlertTab.All
+					? filteredAllAlerts
+					: filteredAlerts;
+		updateDashboardField('columnWidths', {
+			...dashboardState.columnWidths,
+			...fitColumnWidths({
+				alerts: filterAlerts(shown, dashboardState.query),
+				columns: columnOrder.filter((column) => column !== ACTIONS_COLUMN && visibleColumns.includes(column)),
+				columnLabels: { ...COLUMN_LABELS, ...allColumnLabels },
+				users: fitUsers,
+			}),
+		});
+	};
 
 	const {
 		handleSilenceAlert,
