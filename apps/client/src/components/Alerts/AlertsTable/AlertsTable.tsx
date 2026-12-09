@@ -26,6 +26,8 @@ import { AlertSortField, AlertsTableProps } from './AlertsTable.types';
 import { IncidentSummary } from '@OpsiMate/shared';
 import { filterAlerts, memberSelectionState } from './AlertsTable.utils';
 import { ColumnSettingsDropdown } from './ColumnSettingsDropdown';
+import { fitColumnWidths } from './fitColumnWidths';
+import { useUsers } from '@/hooks/queries/users';
 import { GroupByControls } from './GroupByControls';
 import {
 	useAlertGrouping,
@@ -98,6 +100,7 @@ export const AlertsTable = ({
 	onColumnOrderChange,
 	columnWidths = {},
 	onColumnWidthsChange,
+	fitSampleAlerts,
 	tagKeys = [],
 	searchTerm,
 	onSearchTermChange,
@@ -367,6 +370,29 @@ export const AlertsTable = ({
 	});
 	const manualWidths = useMemo(() => ({ ...columnWidths, ...liveWidths }), [columnWidths, liveWidths]);
 
+	// "Fit columns to content": the widest loaded value per column becomes that column's
+	// manual width (see fitColumnWidths). Owner names come from the users list, since rows
+	// carry owner ids only. fitAll leaves Summary flexible; fitting ONE column (double-click
+	// on its handle) applies to Summary too.
+	const { data: users = [] } = useUsers();
+	const fitColumns = useCallback(
+		(columns: string[], includeSummary: boolean) => {
+			if (!onColumnWidthsChange) return;
+			// The shared sample narrows to the current search like this table's own rows do.
+			const fitted = fitColumnWidths({
+				alerts: fitSampleAlerts ? filterAlerts(fitSampleAlerts, searchTerm) : sortedAlerts,
+				columns,
+				columnLabels: allColumnLabels,
+				users,
+				includeSummary,
+			});
+			onColumnWidthsChange({ ...columnWidths, ...fitted });
+		},
+		[onColumnWidthsChange, fitSampleAlerts, searchTerm, sortedAlerts, allColumnLabels, users, columnWidths]
+	);
+	const fitAllColumns = useCallback(() => fitColumns(orderedColumns, false), [fitColumns, orderedColumns]);
+	const fitOneColumn = useCallback((column: string) => fitColumns([column], true), [fitColumns]);
+
 	// Summary is the table's one flexible column. When it's hidden — or pinned to a
 	// manual width (live drags included), which takes it out of the flexible role — an
 	// empty filler column before ACTIONS absorbs the leftover width instead; otherwise
@@ -542,6 +568,11 @@ export const AlertsTable = ({
 																						? () => onColumnWidthsChange({})
 																						: undefined
 																				}
+																				onFitColumnWidths={
+																					onColumnWidthsChange
+																						? fitAllColumns
+																						: undefined
+																				}
 																			/>
 																		)}
 																	</div>
@@ -568,6 +599,9 @@ export const AlertsTable = ({
 																}
 																onResizeStart={startResize}
 																onResizeReset={resetColumn}
+																onResizeFit={
+																	onColumnWidthsChange ? fitOneColumn : undefined
+																}
 																onResizeNudge={nudgeColumn}
 																resizingColumn={resizingColumn}
 															/>
@@ -609,6 +643,9 @@ export const AlertsTable = ({
 																	isResizableColumn(column) ? startResize : undefined
 																}
 																onResizeReset={resetColumn}
+																onResizeFit={
+																	onColumnWidthsChange ? fitOneColumn : undefined
+																}
 																onResizeNudge={nudgeColumn}
 																resizingColumn={resizingColumn}
 															/>

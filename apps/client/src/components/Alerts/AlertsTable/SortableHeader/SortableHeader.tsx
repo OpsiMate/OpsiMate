@@ -25,11 +25,13 @@ export interface SortableHeaderProps {
 	// Inline width for content-aware columns; wins over any width class.
 	style?: React.CSSProperties;
 	// When set, the header's right edge grows a drag handle: drag resizes the column,
-	// double-click returns it to automatic sizing, and with focus on the handle the
-	// arrow keys resize step-wise (Backspace/Delete resets). Absent on columns that
-	// don't resize (icon columns, actions).
+	// double-click fits it to its widest loaded value (spreadsheet convention; falls back
+	// to reset when no fit handler is given), and with focus on the handle the arrow keys
+	// resize step-wise, Enter fits, Backspace/Delete resets to automatic sizing. Absent
+	// on columns that don't resize (icon columns, actions).
 	onResizeStart?: (column: string, event: React.MouseEvent) => void;
 	onResizeReset?: (column: string) => void;
+	onResizeFit?: (column: string) => void;
 	onResizeNudge?: (column: string, direction: -1 | 1, event: React.KeyboardEvent) => void;
 	// The column currently mid-drag (any column): keeps THIS handle's active styling on
 	// while the pointer inevitably leaves its 8px hit zone during the gesture.
@@ -47,6 +49,7 @@ export const SortableHeader = ({
 	style,
 	onResizeStart,
 	onResizeReset,
+	onResizeFit,
 	onResizeNudge,
 	resizingColumn,
 }: SortableHeaderProps) => {
@@ -104,9 +107,10 @@ export const SortableHeader = ({
 			{onResizeStart && (
 				/* Resize handle on the cell's right edge. Wider hit zone (8px) than the
 				   visible 2px bar; mousedown starts the drag (the hook stops propagation
-				   so releasing doesn't count as a sort click), double-click resets the
-				   column to automatic sizing. Keyboard: the handle is its own tab stop —
-				   arrows resize step-wise, Backspace/Delete resets. aria-valuenow only
+				   so releasing doesn't count as a sort click), double-click fits the
+				   column to its widest loaded value (reset when no fit handler is given).
+				   Keyboard: the handle is its own tab stop — arrows resize step-wise,
+				   Enter fits, Backspace/Delete resets. aria-valuenow only
 				   when a pixel width is actually applied (auto-sized columns have no
 				   number to report). The visible bar shows on hover, while focused, and
 				   stays pinned while this column is mid-drag — the pointer leaves the
@@ -116,13 +120,14 @@ export const SortableHeader = ({
 					tabIndex={0}
 					aria-orientation="vertical"
 					aria-label={`Resize ${label} column`}
+					title={onResizeFit ? `Drag to resize · double-click to fit ${label}` : undefined}
 					aria-valuemin={MIN_MANUAL_WIDTH_PX}
 					aria-valuemax={MAX_MANUAL_WIDTH_PX}
 					aria-valuenow={typeof style?.width === 'number' ? style.width : undefined}
 					onMouseDown={(e) => onResizeStart(column, e)}
 					onDoubleClick={(e) => {
 						e.stopPropagation();
-						onResizeReset?.(column);
+						(onResizeFit ?? onResizeReset)?.(column);
 					}}
 					onClick={(e) => e.stopPropagation()}
 					onKeyDown={(e) => {
@@ -130,6 +135,10 @@ export const SortableHeader = ({
 							e.preventDefault();
 							e.stopPropagation();
 							onResizeNudge?.(column, e.key === 'ArrowLeft' ? -1 : 1, e);
+						} else if (e.key === 'Enter' && onResizeFit) {
+							e.preventDefault();
+							e.stopPropagation();
+							onResizeFit(column);
 						} else if (e.key === 'Backspace' || e.key === 'Delete') {
 							e.preventDefault();
 							e.stopPropagation();
