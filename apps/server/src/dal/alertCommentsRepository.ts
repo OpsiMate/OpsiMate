@@ -210,10 +210,13 @@ export class AlertCommentsRepository {
 	// the next day's occurrence — even when the sweep runs late. Strict "<": created_at
 	// holds whole seconds, so a comment made at HH:00:00.5 is stored as HH:00:00 and must
 	// not count as "before" the HH:00:00 occurrence. created_at is always CURRENT_TIMESTAMP
-	// (UTC, "YYYY-MM-DD HH:MM:SS"), so the ISO cutoff is rewritten into that form and
-	// compared as text: idx_alert_comments_created_at serves the scan, where datetime()
-	// on the column would not. Returns the ids of the alerts that lost comments (one
-	// history entry each), with the number of rows deleted.
+	// (UTC, "YYYY-MM-DD HH:MM:SS"): createComment never sets it and the migration copies
+	// it as is. So the ISO cutoff is rewritten into that form and compared as text —
+	// idx_alert_comments_created_at serves the scan, where datetime() on the column would
+	// not. A row stamped in ISO form by something else would only ever be UNDER-deleted
+	// ('T' sorts after ' ', so a same-day ISO stamp reads as later than the cutoff), never
+	// deleted early. Returns the ids of the alerts that lost comments (one history entry
+	// each), with the number of rows deleted.
 	async deleteCommentsCreatedBefore(cutoffIso: string): Promise<{ alertIds: string[]; deleted: number }> {
 		const cutoff = new Date(cutoffIso).toISOString().slice(0, 19).replace('T', ' ');
 		return runAsync(() => {

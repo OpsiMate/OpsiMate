@@ -1022,9 +1022,11 @@ export class AlertBL {
 	// and resolved alerts alike. The comments themselves are not recoverable, so each
 	// affected alert gets one COMMENTS_CLEARED entry in its timeline (the original
 	// COMMENT_ADDED entries stay — the timeline still shows that a discussion happened).
-	// lastComment rides both alert lists, hence both drop. Marker first here too: should the
-	// delete fail, the comments survive until the next occurrence — the harmless failure
-	// mode — instead of every listing retrying (and failing) the sweep.
+	// lastComment rides both alert lists: the active and hot resolved lists drop, the
+	// resolved archive is only marked stale (a field changed on rows already there — the
+	// same rule as a single comment, see invalidateResolvedRow). Marker first here too:
+	// should the delete fail, the comments survive until the next occurrence — the
+	// harmless failure mode — instead of every listing retrying (and failing) the sweep.
 	private async resetComments(occurrence: Date): Promise<void> {
 		await this.alertRepo.markDailyResetCleared('comments', occurrence.toISOString());
 		const { alertIds, deleted } = await this.alertCommentsRepo.deleteCommentsCreatedBefore(
@@ -1032,7 +1034,7 @@ export class AlertBL {
 		);
 		if (deleted === 0) return;
 		this.invalidateActive();
-		this.invalidateResolved();
+		this.invalidateResolvedRow();
 		alertCommentsClearedTotal.inc(deleted);
 		logger.info(`Daily reset deleted ${deleted} comment(s) on ${alertIds.length} alert(s)`);
 		await Promise.all(

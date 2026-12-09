@@ -2371,21 +2371,17 @@ describe('Daily reset settings API', () => {
 		const resaved = await put({ silences: { enabled: false } });
 		expect(resaved.body.data.comments.lastClearedAt).toBe(occurrence.toISOString());
 		// Moving the hour to one that has already passed today arms that hour's occurrence —
-		// never an immediate sweep. (One hour back; at 00:xx that is yesterday 23:00, which
-		// is earlier than the current marker, so the marker stays: it only moves forward.)
+		// never an immediate sweep. One hour back is always earlier than the current marker
+		// (at 00:xx it is yesterday 23:00), so the marker stays: it only moves forward.
 		const earlierHour = (currentHour + 23) % 24;
-		const earlier = new Date(occurrence);
-		earlier.setHours(earlierHour, 0, 0, 0);
-		if (earlier.getTime() > Date.now()) earlier.setDate(earlier.getDate() - 1);
-		const expected = earlier.getTime() > occurrence.getTime() ? earlier : occurrence;
 		const moved = await put({ hour: earlierHour });
-		expect(moved.body.data.comments.lastClearedAt).toBe(expected.toISOString());
+		expect(moved.body.data.comments.lastClearedAt).toBe(occurrence.toISOString());
 		await app.get('/api/v1/alerts').set('Authorization', `Bearer ${jwtToken}`);
 		expect(db.prepare(`SELECT COUNT(*) AS n FROM alert_comments`).get()).toEqual({ n: 1 });
 		// A marker from before the new hour's occurrence advances to it: pretend the last run
 		// was a day ago, then move the hour — the move must arm today's occurrence of the new
 		// hour (or keep the old marker if that occurrence is older still), never sweep.
-		const stale = new Date(expected.getTime() - 24 * 60 * 60 * 1000).toISOString();
+		const stale = new Date(occurrence.getTime() - 24 * 60 * 60 * 1000).toISOString();
 		db.prepare(`UPDATE silence_reset_config SET comments_last_cleared_at = ? WHERE id = 1`).run(stale);
 		const laterHour = (currentHour + 1) % 24;
 		const later = new Date(occurrence);
