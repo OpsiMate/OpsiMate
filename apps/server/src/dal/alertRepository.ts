@@ -564,11 +564,16 @@ export class AlertRepository {
 		});
 	}
 
-	// `armCommentsAt(hour)` is the comments marker to write when this update turns comment
-	// deletion on (off -> on), given the hour in force after the update: the target is armed
-	// for the NEXT occurrence instead of sweeping on the very next listing. Read, upsert and
-	// arming run in one transaction, so a partial write cannot leave the target enabled
-	// but unarmed. Ordinary hour changes and re-saving an enabled target do not re-arm.
+	// `armCommentsAt(hour)` is the comments marker for the hour in force after the update:
+	// the latest occurrence of that hour. It is written when this update turns comment
+	// deletion on (off -> on), and when it moves the hour while deletion is on — in both
+	// cases the target is armed for the NEXT occurrence of the hour in force instead of
+	// sweeping on the very next listing (an hour moved to one that already passed today
+	// would otherwise delete everything older than it on the spot). The marker only ever
+	// moves forward: moving the hour later in the day keeps today's earlier run on record
+	// and lets the new hour's occurrence run today as asked. Read, upsert and arming run in
+	// one transaction, so a partial write cannot leave the target enabled but unarmed.
+	// Re-saving an enabled target without changing the hour does not touch the marker.
 	async updateDailyResetSettings(
 		updates: UpdateDailyResetSettings,
 		armCommentsAt?: (hour: number) => string
@@ -577,8 +582,11 @@ export class AlertRepository {
 		await runAsync(() =>
 			this.db.transaction(() => {
 				const before = this.db
-					.prepare(`SELECT hour, comments_enabled FROM silence_reset_config WHERE id = 1`)
-					.get() as { hour: number; comments_enabled: number } | undefined;
+					.prepare(
+						`SELECT hour, comments_enabled, comments_last_cleared_at FROM silence_reset_config WHERE id = 1`
+					)
+					.get() as
+					{ hour: number; comments_enabled: number; comments_last_cleared_at: string | null } | undefined;
 				this.db
 					.prepare(
 						`INSERT INTO silence_reset_config (id, enabled, hour, comments_enabled)
@@ -597,12 +605,16 @@ export class AlertRepository {
 						updates.hour ?? null,
 						flag(updates.comments)
 					);
+				const enabledAfter = updates.comments?.enabled ?? !!before?.comments_enabled;
 				const turnedOn = updates.comments?.enabled === true && !before?.comments_enabled;
-				if (turnedOn && armCommentsAt) {
-					const hour = updates.hour ?? before?.hour ?? 0;
+				const hourMoved = updates.hour !== undefined && updates.hour !== (before?.hour ?? 0);
+				if (armCommentsAt && enabledAfter && (turnedOn || hourMoved)) {
+					const armed = armCommentsAt(updates.hour ?? before?.hour ?? 0);
+					const current = before?.comments_last_cleared_at ?? null;
+					const marker = current && current > armed ? current : armed;
 					this.db
 						.prepare(`UPDATE silence_reset_config SET comments_last_cleared_at = ? WHERE id = 1`)
-						.run(armCommentsAt(hour));
+						.run(marker);
 				}
 			})()
 		);

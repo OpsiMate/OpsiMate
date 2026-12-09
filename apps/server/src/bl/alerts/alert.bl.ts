@@ -1052,12 +1052,13 @@ export class AlertBL {
 	}
 
 	async updateDailyResetSettings(updates: UpdateDailyResetSettings): Promise<DailyResetSettings> {
-		// Turning comment deletion on arms it for the NEXT occurrence (the repository writes
-		// the marker in the same transaction as the flag). Without this, an hour that has
-		// already passed today would make the very next listing delete every comment older
-		// than that hour — the whole history, with no way back — while the setting reads
-		// "every day at HH:00". Silences keep their immediate first run: a cleared silence
-		// is recoverable, and the clean-board-now effect is the point.
+		// Turning comment deletion on, or moving its hour, arms it for the NEXT occurrence of
+		// the hour in force (the repository writes the marker in the same transaction as the
+		// settings). Without this, an hour that has already passed today would make the very
+		// next listing delete every comment older than that hour — the whole history, with no
+		// way back — while the setting reads "every day at HH:00". Silences keep their
+		// immediate first run: a cleared silence is recoverable, and the clean-board-now
+		// effect is the point.
 		const settings = await this.alertRepo.updateDailyResetSettings(updates, (hour) =>
 			latestOccurrence(hour).toISOString()
 		);
