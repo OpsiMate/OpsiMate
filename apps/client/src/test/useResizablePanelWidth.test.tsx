@@ -153,3 +153,65 @@ describe('useResizablePanelWidth - reset', () => {
 		expect(localStorage.getItem(STORAGE_KEY)).toBe('340');
 	});
 });
+
+// The alerts filter sidebar is left-docked: its right edge is the drag handle,
+// so the width is measured from the panel's left edge instead of the window's
+// right edge, with its own bounds and storage key.
+const SIDEBAR_STORAGE_KEY = 'opsimate-alerts-filter-sidebar-width';
+const sidebarOptions = {
+	edge: 'left' as const,
+	defaultWidth: 192,
+	minWidth: 192,
+	maxWidth: 480,
+	storageKey: SIDEBAR_STORAGE_KEY,
+};
+
+describe('useResizablePanelWidth - left-docked panels', () => {
+	test('defaults to 192 when nothing is stored', () => {
+		const { result } = renderHook(() => useResizablePanelWidth(sidebarOptions));
+		expect(result.current.width).toBe(192);
+	});
+
+	test('accepts a stored width inside the bounds and rejects invalid ones', () => {
+		localStorage.setItem(SIDEBAR_STORAGE_KEY, '300');
+		expect(renderHook(() => useResizablePanelWidth(sidebarOptions)).result.current.width).toBe(300);
+
+		localStorage.setItem(SIDEBAR_STORAGE_KEY, '900');
+		expect(renderHook(() => useResizablePanelWidth(sidebarOptions)).result.current.width).toBe(192);
+	});
+
+	test('dragging measures from the left edge and clamps to [192, 480]', () => {
+		const { result } = renderHook(() => useResizablePanelWidth(sidebarOptions));
+		startDrag(result.current);
+		pointerMove(320);
+		expect(result.current.width).toBe(320);
+		pointerMove(50);
+		expect(result.current.width).toBe(192);
+		pointerMove(900);
+		expect(result.current.width).toBe(480);
+	});
+
+	test('persists the final width on pointerup and resets to 192', () => {
+		const { result } = renderHook(() => useResizablePanelWidth(sidebarOptions));
+		startDrag(result.current);
+		pointerMove(320);
+		pointerUp();
+		expect(localStorage.getItem(SIDEBAR_STORAGE_KEY)).toBe('320');
+		expect(result.current.width).toBe(320);
+
+		act(() => {
+			result.current.resetWidth();
+		});
+		expect(result.current.width).toBe(192);
+		expect(localStorage.getItem(SIDEBAR_STORAGE_KEY)).toBe('192');
+	});
+
+	test('right-docked storage is not overwritten by a left-docked drag', () => {
+		localStorage.setItem(STORAGE_KEY, '500');
+		const { result } = renderHook(() => useResizablePanelWidth(sidebarOptions));
+		startDrag(result.current);
+		pointerMove(320);
+		pointerUp();
+		expect(localStorage.getItem(STORAGE_KEY)).toBe('500');
+	});
+});

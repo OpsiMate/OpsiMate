@@ -1,34 +1,42 @@
-import { Button } from '@/components/ui/button';
+import { PanelResizeHandle } from '@/components/Alerts/AlertDetails/AlertDetailsPanel/PanelResizeHandle';
+import { useResizablePanelWidth } from '@/components/Alerts/AlertDetails/AlertDetailsPanel/useResizablePanelWidth';
 import { cn } from '@/lib/utils';
-import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { ReactNode } from 'react';
 
 interface FilterSidebarProps {
 	children: ReactNode;
-	collapsed: boolean;
-	onToggle: () => void;
 	className?: string;
 }
 
-export const FilterSidebar = ({ children, collapsed, onToggle, className }: FilterSidebarProps) => {
+const DEFAULT_WIDTH = 192;
+const MIN_WIDTH = 192;
+const MAX_WIDTH = 480;
+const STORAGE_KEY = 'opsimate-alerts-filter-sidebar-width';
+
+// Left-docked counterpart of the alert details panel: drag the right edge to resize,
+// double-click to reset, and remember the width across sessions.
+export const FilterSidebar = ({ children, className }: FilterSidebarProps) => {
+	const { width, panelRef, startResizing, resetWidth } = useResizablePanelWidth({
+		edge: 'left',
+		defaultWidth: DEFAULT_WIDTH,
+		minWidth: MIN_WIDTH,
+		maxWidth: MAX_WIDTH,
+		storageKey: STORAGE_KEY,
+	});
+
 	return (
 		<div
-			className={cn(
-				'border-r border-border transition-all duration-300 ease-in-out shrink-0 relative',
-				collapsed ? 'w-12' : 'w-48',
-				className
-			)}
+			ref={panelRef}
+			style={{ width }}
+			className={cn('border-r border-border shrink-0 relative', className)}
 		>
-			<div className={cn('h-full flex flex-col', !collapsed && 'pr-4')}>{children}</div>
-			<Button
-				onClick={onToggle}
-				variant="ghost"
-				size="icon"
-				className="z-10 absolute top-1/2 -right-4 -translate-y-1/2 border bg-background hover:bg-muted rounded-full h-8 w-8 flex items-center justify-center p-0! text-foreground"
-				title={collapsed ? 'Expand filters' : 'Collapse filters'}
-			>
-				{collapsed ? <ChevronRight className="h-4 w-4" /> : <ChevronLeft className="h-4 w-4" />}
-			</Button>
+			<div className="h-full flex flex-col pr-4">{children}</div>
+			<PanelResizeHandle
+				edge="right"
+				ariaLabel="Resize filter sidebar"
+				onPointerDown={startResizing}
+				onDoubleClick={resetWidth}
+			/>
 		</div>
 	);
 };
