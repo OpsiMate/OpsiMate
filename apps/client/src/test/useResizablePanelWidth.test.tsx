@@ -215,3 +215,59 @@ describe('useResizablePanelWidth - left-docked panels', () => {
 		expect(localStorage.getItem(STORAGE_KEY)).toBe('500');
 	});
 });
+
+const keyDown = (current: ReturnType<typeof useResizablePanelWidth>, key: string) => {
+	const preventDefault = vi.fn();
+	act(() => {
+		current.onKeyDown({ key, preventDefault } as unknown as React.KeyboardEvent);
+	});
+	return preventDefault;
+};
+
+describe('useResizablePanelWidth - keyboard', () => {
+	test('a right-docked panel grows on ArrowLeft and shrinks on ArrowRight, persisting immediately', () => {
+		const { result } = renderHook(() => useResizablePanelWidth());
+		expect(keyDown(result.current, 'ArrowLeft')).toHaveBeenCalledTimes(1);
+		expect(result.current.width).toBe(356);
+		expect(localStorage.getItem(STORAGE_KEY)).toBe('356');
+
+		keyDown(result.current, 'ArrowRight');
+		expect(result.current.width).toBe(340);
+		expect(localStorage.getItem(STORAGE_KEY)).toBe('340');
+	});
+
+	test('a left-docked panel grows on ArrowRight', () => {
+		const { result } = renderHook(() => useResizablePanelWidth(sidebarOptions));
+		keyDown(result.current, 'ArrowRight');
+		expect(result.current.width).toBe(208);
+		expect(localStorage.getItem(SIDEBAR_STORAGE_KEY)).toBe('208');
+		keyDown(result.current, 'ArrowLeft');
+		expect(result.current.width).toBe(192);
+	});
+
+	test('Home/End clamp to the bounds and Enter restores the default', () => {
+		const { result } = renderHook(() => useResizablePanelWidth(sidebarOptions));
+		keyDown(result.current, 'End');
+		expect(result.current.width).toBe(480);
+		keyDown(result.current, 'ArrowRight');
+		expect(result.current.width).toBe(480);
+		keyDown(result.current, 'Home');
+		expect(result.current.width).toBe(192);
+		keyDown(result.current, ' ');
+		expect(result.current.width).toBe(192);
+
+		keyDown(result.current, 'End');
+		keyDown(result.current, 'Enter');
+		expect(result.current.width).toBe(192);
+		expect(localStorage.getItem(SIDEBAR_STORAGE_KEY)).toBe('192');
+	});
+
+	test('exposes the bounds and ignores unrelated keys', () => {
+		const { result } = renderHook(() => useResizablePanelWidth(sidebarOptions));
+		expect(result.current.minWidth).toBe(192);
+		expect(result.current.maxWidth).toBe(480);
+		const preventDefault = keyDown(result.current, 'Tab');
+		expect(preventDefault).not.toHaveBeenCalled();
+		expect(result.current.width).toBe(192);
+	});
+});

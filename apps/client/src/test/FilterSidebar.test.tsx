@@ -32,6 +32,10 @@ describe('FilterSidebar', () => {
 		expect(screen.queryByRole('button', { name: /filters/i })).toBeNull();
 		const handle = screen.getByRole('separator', { name: 'Resize filter sidebar' });
 		expect(handle.getAttribute('aria-orientation')).toBe('vertical');
+		expect(handle.getAttribute('tabindex')).toBe('0');
+		expect(handle.getAttribute('aria-valuenow')).toBe('192');
+		expect(handle.getAttribute('aria-valuemin')).toBe('192');
+		expect(handle.getAttribute('aria-valuemax')).toBe('480');
 		expect(widthOf(container)).toBe('192px');
 	});
 
@@ -77,6 +81,26 @@ describe('FilterSidebar', () => {
 			</FilterSidebar>
 		);
 		fireEvent.doubleClick(screen.getByRole('separator', { name: 'Resize filter sidebar' }));
+		expect(widthOf(container)).toBe('192px');
+		expect(localStorage.getItem(STORAGE_KEY)).toBe('192');
+	});
+
+	test('the handle is keyboard operable: arrows resize, End clamps, Enter resets', () => {
+		const { container } = render(
+			<FilterSidebar>
+				<span>Filter fields</span>
+			</FilterSidebar>
+		);
+		const handle = screen.getByRole('separator', { name: 'Resize filter sidebar' });
+
+		fireEvent.keyDown(handle, { key: 'ArrowRight' });
+		expect(widthOf(container)).toBe('208px');
+		expect(handle.getAttribute('aria-valuenow')).toBe('208');
+		expect(localStorage.getItem(STORAGE_KEY)).toBe('208');
+
+		fireEvent.keyDown(handle, { key: 'End' });
+		expect(widthOf(container)).toBe('480px');
+		fireEvent.keyDown(handle, { key: 'Enter' });
 		expect(widthOf(container)).toBe('192px');
 		expect(localStorage.getItem(STORAGE_KEY)).toBe('192');
 	});

@@ -16,7 +16,8 @@ const STORAGE_KEY = 'opsimate-alerts-filter-sidebar-width';
 // Left-docked counterpart of the alert details panel: drag the right edge to resize,
 // double-click to reset, and remember the width across sessions.
 export const FilterSidebar = ({ children, className }: FilterSidebarProps) => {
-	const { width, panelRef, startResizing, resetWidth } = useResizablePanelWidth({
+	const { width, minWidth, maxWidth, panelRef, startResizing, resetWidth, onKeyDown } =
+		useResizablePanelWidth({
 		edge: 'left',
 		defaultWidth: DEFAULT_WIDTH,
 		minWidth: MIN_WIDTH,
@@ -36,6 +37,10 @@ export const FilterSidebar = ({ children, className }: FilterSidebarProps) => {
 				ariaLabel="Resize filter sidebar"
 				onPointerDown={startResizing}
 				onDoubleClick={resetWidth}
+				onKeyDown={onKeyDown}
+				valueNow={width}
+				valueMin={minWidth}
+				valueMax={maxWidth}
 			/>
 		</div>
 	);
