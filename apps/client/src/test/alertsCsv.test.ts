@@ -2,6 +2,7 @@ import { Alert, AlertSeverity, AlertStatus } from '@OpsiMate/shared';
 import { describe, expect, test } from 'vitest';
 import {
 	ALERTS_CSV_COLUMNS,
+	alertsByIdPreferringActive,
 	alertsCsvFilename,
 	alertsToCsv,
 	resolveSelected,
@@ -137,6 +138,21 @@ describe('alertsToCsv', () => {
 
 	test('an empty view yields the header alone rather than an empty file', () => {
 		expect(alertsToCsv([])).toBe([...ALERTS_CSV_COLUMNS].map((column) => `"${column}"`).join(','));
+	});
+});
+
+describe('alertsByIdPreferringActive', () => {
+	test('an id in both lists resolves to the active row, not the stale resolved copy', () => {
+		const active = alert({ id: 'a-1', status: AlertStatus.FIRING, summary: 'firing again' });
+		const staleResolved = alert({ id: 'a-1', status: AlertStatus.RESOLVED, summary: 'old copy' });
+		const byId = alertsByIdPreferringActive([active], [staleResolved]);
+		expect(byId.get('a-1')?.status).toBe(AlertStatus.FIRING);
+		expect(resolveSelected([staleResolved], byId)[0].summary).toBe('firing again');
+	});
+
+	test('a resolved-only row is still found, so resolving an alert does not drop it', () => {
+		const byId = alertsByIdPreferringActive([], [alert({ id: 'a-2', status: AlertStatus.RESOLVED })]);
+		expect(byId.get('a-2')?.status).toBe(AlertStatus.RESOLVED);
 	});
 });
 

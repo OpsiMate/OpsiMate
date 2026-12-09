@@ -60,7 +60,7 @@ import { AlertDetailsPanel } from './AlertDetails';
 import { AlertsSelectionBar } from './AlertsSelectionBar';
 import { ConfirmAlertActionDialog, PendingAlertAction } from './ConfirmAlertActionDialog';
 import { AlertsTable } from './AlertsTable';
-import { alertsCsvFilename, alertsToCsv, resolveSelected } from './alertsCsv.utils';
+import { alertsByIdPreferringActive, alertsCsvFilename, alertsToCsv, resolveSelected } from './alertsCsv.utils';
 import { AlertDragOverlay, dropId, IncidentDropTray, preferSpecificTargets } from './AlertDragAndDrop';
 import { useAlertDragAndDrop } from './hooks/useAlertDragAndDrop';
 import { DndContext, pointerWithin } from '@dnd-kit/core';
@@ -1101,11 +1101,16 @@ const Alerts = () => {
 		[activeTab, resolvedViewAlerts, filteredAllAlerts, filteredAlerts, dashboardState.query]
 	);
 	const { data: users = [] } = useUsers();
+	// Built for the export alone, so the shared loadedAlertsById map keeps its own order.
+	const exportAlertsById = useMemo(
+		() => alertsByIdPreferringActive(alerts, resolvedAlerts),
+		[alerts, resolvedAlerts]
+	);
 	const handleExportCsv = () => {
 		// The selection is resolved against the rows loaded now, so an alert edited since it
 		// was ticked is written with its current values (see resolveSelected for the id that is
 		// no longer loaded).
-		const selectedRows = selectedAlerts.length > 0 ? resolveSelected(selectedAlerts, loadedAlertsById) : [];
+		const selectedRows = selectedAlerts.length > 0 ? resolveSelected(selectedAlerts, exportAlertsById) : [];
 		const rows = selectedRows.length > 0 ? selectedRows : shownAlerts;
 		if (rows.length === 0) return;
 		const ownerNames = new Map(users.map((user) => [user.id, user.fullName || user.username]));

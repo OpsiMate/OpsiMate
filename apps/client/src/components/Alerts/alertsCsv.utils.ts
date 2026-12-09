@@ -67,6 +67,14 @@ const formatSilence = (alert: Alert): string => {
 export const resolveSelected = (selected: Alert[], loadedById: Map<string, Alert>): Alert[] =>
 	selected.map((alert) => loadedById.get(alert.id) ?? alert);
 
+// The same id can sit in both lists for a while after a re-fire: the active poll lands
+// first and the slower resolved poll still holds the old copy. An export should carry the
+// row the table is showing, so the active list is inserted last and wins the collision -
+// the same precedence the details panel applies. Not used for `alertsById` generally: the
+// places that read that map keep their own ordering.
+export const alertsByIdPreferringActive = (active: Alert[], resolved: Alert[]): Map<string, Alert> =>
+	new Map([...resolved, ...active].map((alert) => [alert.id, alert]));
+
 export const alertsToCsv = (alerts: Alert[], options: AlertsCsvOptions = {}): string => {
 	const ownerLabel = (alert: Alert): string => {
 		if (!alert.ownerId) return '';
