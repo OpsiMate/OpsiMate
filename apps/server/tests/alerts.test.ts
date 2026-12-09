@@ -2382,6 +2382,24 @@ describe('Daily reset settings API', () => {
 		expect(moved.body.data.comments.lastClearedAt).toBe(expected.toISOString());
 		await app.get('/api/v1/alerts').set('Authorization', `Bearer ${jwtToken}`);
 		expect(db.prepare(`SELECT COUNT(*) AS n FROM alert_comments`).get()).toEqual({ n: 1 });
+		// A marker from before the new hour's occurrence advances to it: pretend the last run
+		// was a day ago, then move the hour — the move must arm today's occurrence of the new
+		// hour (or keep the old marker if that occurrence is older still), never sweep.
+		const stale = new Date(expected.getTime() - 24 * 60 * 60 * 1000).toISOString();
+		db.prepare(`UPDATE silence_reset_config SET comments_last_cleared_at = ? WHERE id = 1`).run(stale);
+		const laterHour = (currentHour + 1) % 24;
+		const later = new Date(occurrence);
+		later.setHours(laterHour, 0, 0, 0);
+		if (later.getTime() > Date.now()) later.setDate(later.getDate() - 1);
+		const advanced = await put({ hour: laterHour });
+		expect(advanced.body.data.comments.lastClearedAt).toBe(
+			(later.getTime() > new Date(stale).getTime() ? later : new Date(stale)).toISOString()
+		);
+		expect(new Date(advanced.body.data.comments.lastClearedAt).getTime()).toBeGreaterThan(
+			new Date(stale).getTime()
+		);
+		await app.get('/api/v1/alerts').set('Authorization', `Bearer ${jwtToken}`);
+		expect(db.prepare(`SELECT COUNT(*) AS n FROM alert_comments`).get()).toEqual({ n: 1 });
 		// Moving the hour while deletion is OFF arms nothing.
 		await put({ comments: { enabled: false } });
 		db.prepare(`UPDATE silence_reset_config SET comments_last_cleared_at = NULL WHERE id = 1`).run();
