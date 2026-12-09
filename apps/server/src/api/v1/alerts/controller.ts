@@ -7,7 +7,7 @@ import {
 	CreateCommentSchema,
 	Logger,
 	UpdateCommentSchema,
-	UpdateSilenceResetSettingsSchema,
+	UpdateDailyResetSettingsSchema,
 	UpsertRootCauseSchema,
 	RateRootCauseSchema,
 } from '@OpsiMate/shared';
@@ -265,26 +265,26 @@ export class AlertController {
 		return res.type('application/json').send(`{"success":true,"data":{"alerts":${snapshot.json}}}`);
 	}
 
-	async getSilenceResetSettings(_req: AuthenticatedRequest, res: Response) {
+	async getDailyResetSettings(_req: AuthenticatedRequest, res: Response) {
 		try {
-			const settings = await this.alertBL.getSilenceResetSettings();
+			const settings = await this.alertBL.getDailyResetSettings();
 			return res.json({ success: true, data: settings });
 		} catch (error) {
-			logger.error('Error getting silence reset settings:', error);
+			logger.error('Error getting daily reset settings:', error);
 			return res.status(500).json({ success: false, error: 'Internal server error' });
 		}
 	}
 
-	async updateSilenceResetSettings(req: AuthenticatedRequest, res: Response) {
+	async updateDailyResetSettings(req: AuthenticatedRequest, res: Response) {
 		try {
-			const updates = UpdateSilenceResetSettingsSchema.parse(req.body ?? {});
-			const settings = await this.alertBL.updateSilenceResetSettings(updates);
+			const updates = UpdateDailyResetSettingsSchema.parse(req.body ?? {});
+			const settings = await this.alertBL.updateDailyResetSettings(updates);
 			return res.json({ success: true, data: settings });
 		} catch (error) {
 			if (isZodError(error)) {
 				return res.status(400).json({ success: false, error: 'Validation error', details: error.issues });
 			}
-			logger.error('Error updating silence reset settings:', error);
+			logger.error('Error updating daily reset settings:', error);
 			return res.status(500).json({ success: false, error: 'Internal server error' });
 		}
 	}

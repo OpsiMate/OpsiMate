@@ -209,9 +209,9 @@ describe('Prometheus metrics tests', () => {
 			vi.setSystemTime(new Date('2024-11-24T21:00:00'));
 
 			const res = await app
-				.put('/api/v1/alerts/silence-reset')
+				.put('/api/v1/alerts/daily-reset')
 				.set('Authorization', `Bearer ${jwtToken}`)
-				.send({ enabled: true, hour: new Date().getHours() });
+				.send({ silences: { enabled: true }, hour: new Date().getHours() });
 
 			expect(res.status).toBe(200);
 

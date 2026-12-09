@@ -18,7 +18,7 @@ import { createSecretOnServer, deleteSecretOnServer, getSecretsFromServer } from
 import { pluralize } from '@/lib/text';
 import { Logger, SecretMetadata, SecretType } from '@OpsiMate/shared';
 import {
-	BellOff,
+	CalendarClock,
 	Check,
 	DatabaseBackup,
 	Edit,
@@ -32,7 +32,7 @@ import {
 	X,
 } from 'lucide-react';
 import { RetentionSettings } from '../components/Settings/RetentionSettings';
-import { SilenceResetSettings } from '../components/Settings/SilenceResetSettings';
+import { DailyResetSettings } from '../components/Settings/DailyResetSettings';
 import { AiSettings } from '../components/Settings/AiSettings';
 import { CallbackSettings } from '../components/Settings/CallbackSettings';
 import { LdapSettings } from '../components/Settings/LdapSettings';
@@ -75,7 +75,9 @@ const SETTINGS_TAB_BY_HASH: Record<string, string> = {
 	Users: 'users',
 	Audit_Log: 'audit',
 	retention: 'retention',
-	silences: 'silences',
+	'daily-reset': 'daily-reset',
+	// Old links to the silence-only version of the tab.
+	silences: 'daily-reset',
 	ai: 'ai',
 	mcp: 'ai',
 	callbacks: 'callbacks',
@@ -286,7 +288,7 @@ const Settings: React.FC = () => {
 									users: 'Users',
 									audit: 'Audit_Log',
 									retention: 'retention',
-									silences: 'silences',
+									'daily-reset': 'daily-reset',
 									ai: 'ai',
 									callbacks: 'callbacks',
 									secrets: 'secrets',
@@ -312,9 +314,9 @@ const Settings: React.FC = () => {
 											<DatabaseBackup className="h-4 w-4" />
 											Data Retention
 										</TabsTrigger>
-										<TabsTrigger value="silences" className="justify-start gap-2">
-											<BellOff className="h-4 w-4" />
-											Alert Silences
+										<TabsTrigger value="daily-reset" className="justify-start gap-2">
+											<CalendarClock className="h-4 w-4" />
+											Daily Reset
 										</TabsTrigger>
 										<TabsTrigger value="ai" className="justify-start gap-2">
 											<Sparkle className="h-4 w-4" />
@@ -651,8 +653,8 @@ const Settings: React.FC = () => {
 										<RetentionSettings />
 									</TabsContent>
 
-									<TabsContent value="silences" className="space-y-6">
-										<SilenceResetSettings />
+									<TabsContent value="daily-reset" className="space-y-6">
+										<DailyResetSettings />
 									</TabsContent>
 
 									<TabsContent value="ai" className="space-y-4">
