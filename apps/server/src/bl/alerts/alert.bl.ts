@@ -22,6 +22,7 @@ import {
 	Logger,
 	normalizeAlertSeverity,
 	DailyResetSettings,
+	DailyResetTarget,
 	UpdateDailyResetSettings,
 	AlertAnalytics,
 } from '@OpsiMate/shared';
@@ -116,14 +117,15 @@ const resolvedSnapshotTtlMs = () =>
 const resolvedWindowDays = () => getAlertsConfig().resolvedWindowDays;
 
 // The daily reset's most recent occurrence: today at `hour` (server-local), or yesterday's
-// if today's is still ahead.
+// if today's is still ahead. Yesterday is built from the calendar date and the configured
+// hour, not by stepping today's occurrence back a day: on a DST day a missing hour (02:00
+// on the spring-forward day) normalizes to 03:00, and stepping that back would move
+// yesterday's boundary to 03:00 as well.
 const latestOccurrence = (hour: number): Date => {
-	const occurrence = new Date();
-	occurrence.setHours(hour, 0, 0, 0);
-	if (occurrence.getTime() > Date.now()) {
-		occurrence.setDate(occurrence.getDate() - 1);
-	}
-	return occurrence;
+	const now = new Date();
+	const today = new Date(now.getFullYear(), now.getMonth(), now.getDate(), hour, 0, 0, 0);
+	if (today.getTime() <= now.getTime()) return today;
+	return new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1, hour, 0, 0, 0);
 };
 const DAY_MS = 24 * 60 * 60 * 1000;
 // A manual resolve's RESOLVED event and the trigger's status row for the same resolve
@@ -989,7 +991,7 @@ export class AlertBL {
 		if (!settings.silences.enabled && !settings.comments.enabled) return;
 
 		const occurrence = latestOccurrence(settings.hour);
-		const due = (target: { enabled: boolean; lastClearedAt: string | null }) =>
+		const due = (target: DailyResetTarget) =>
 			target.enabled &&
 			!(target.lastClearedAt && new Date(target.lastClearedAt).getTime() >= occurrence.getTime());
 
@@ -1050,17 +1052,15 @@ export class AlertBL {
 	}
 
 	async updateDailyResetSettings(updates: UpdateDailyResetSettings): Promise<DailyResetSettings> {
-		const before = await this.alertRepo.getDailyResetSettings();
-		let settings = await this.alertRepo.updateDailyResetSettings(updates);
-		// Turning comment deletion on arms it for the NEXT occurrence. Without this, an hour
-		// that has already passed today would make the very next listing delete every
-		// comment older than that hour — the whole history, with no way back — while the
-		// setting reads "every day at HH:00". Silences keep their immediate first run: a
-		// cleared silence is recoverable, and the clean-board-now effect is the point.
-		if (settings.comments.enabled && !before.comments.enabled) {
-			await this.alertRepo.markDailyResetCleared('comments', latestOccurrence(settings.hour).toISOString());
-			settings = await this.alertRepo.getDailyResetSettings();
-		}
+		// Turning comment deletion on arms it for the NEXT occurrence (the repository writes
+		// the marker in the same transaction as the flag). Without this, an hour that has
+		// already passed today would make the very next listing delete every comment older
+		// than that hour — the whole history, with no way back — while the setting reads
+		// "every day at HH:00". Silences keep their immediate first run: a cleared silence
+		// is recoverable, and the clean-board-now effect is the point.
+		const settings = await this.alertRepo.updateDailyResetSettings(updates, (hour) =>
+			latestOccurrence(hour).toISOString()
+		);
 		// The next compute may run the daily reset under the new settings (e.g. a reset
 		// hour that has already passed today) — don't leave that behind a fresh snapshot.
 		this.invalidateActive();

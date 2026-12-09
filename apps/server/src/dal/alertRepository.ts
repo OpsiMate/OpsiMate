@@ -4,6 +4,7 @@ import {
 	normalizeAlertSeverity,
 	Alert as SharedAlert,
 	DailyResetSettings,
+	DailyResetTargetUpdate,
 	UpdateDailyResetSettings,
 } from '@OpsiMate/shared';
 import Database from 'better-sqlite3';
@@ -563,28 +564,48 @@ export class AlertRepository {
 		});
 	}
 
-	async updateDailyResetSettings(updates: UpdateDailyResetSettings): Promise<DailyResetSettings> {
-		const flag = (target?: { enabled: boolean }) => (target === undefined ? null : target.enabled ? 1 : 0);
-		await runAsync(() => {
-			this.db
-				.prepare(
-					`INSERT INTO silence_reset_config (id, enabled, hour, comments_enabled)
-					 VALUES (1, COALESCE(?, 0), COALESCE(?, 0), COALESCE(?, 0))
-					 ON CONFLICT (id) DO UPDATE SET
-						enabled = COALESCE(?, enabled),
-						hour = COALESCE(?, hour),
-						comments_enabled = COALESCE(?, comments_enabled),
-						updated_at = CURRENT_TIMESTAMP`
-				)
-				.run(
-					flag(updates.silences),
-					updates.hour ?? null,
-					flag(updates.comments),
-					flag(updates.silences),
-					updates.hour ?? null,
-					flag(updates.comments)
-				);
-		});
+	// `armCommentsAt(hour)` is the comments marker to write when this update turns comment
+	// deletion on (off -> on), given the hour in force after the update: the target is armed
+	// for the NEXT occurrence instead of sweeping on the very next listing. Read, upsert and
+	// arming run in one transaction, so a partial write cannot leave the target enabled
+	// but unarmed. Ordinary hour changes and re-saving an enabled target do not re-arm.
+	async updateDailyResetSettings(
+		updates: UpdateDailyResetSettings,
+		armCommentsAt?: (hour: number) => string
+	): Promise<DailyResetSettings> {
+		const flag = (target?: DailyResetTargetUpdate) => (target === undefined ? null : target.enabled ? 1 : 0);
+		await runAsync(() =>
+			this.db.transaction(() => {
+				const before = this.db
+					.prepare(`SELECT hour, comments_enabled FROM silence_reset_config WHERE id = 1`)
+					.get() as { hour: number; comments_enabled: number } | undefined;
+				this.db
+					.prepare(
+						`INSERT INTO silence_reset_config (id, enabled, hour, comments_enabled)
+						 VALUES (1, COALESCE(?, 0), COALESCE(?, 0), COALESCE(?, 0))
+						 ON CONFLICT (id) DO UPDATE SET
+							enabled = COALESCE(?, enabled),
+							hour = COALESCE(?, hour),
+							comments_enabled = COALESCE(?, comments_enabled),
+							updated_at = CURRENT_TIMESTAMP`
+					)
+					.run(
+						flag(updates.silences),
+						updates.hour ?? null,
+						flag(updates.comments),
+						flag(updates.silences),
+						updates.hour ?? null,
+						flag(updates.comments)
+					);
+				const turnedOn = updates.comments?.enabled === true && !before?.comments_enabled;
+				if (turnedOn && armCommentsAt) {
+					const hour = updates.hour ?? before?.hour ?? 0;
+					this.db
+						.prepare(`UPDATE silence_reset_config SET comments_last_cleared_at = ? WHERE id = 1`)
+						.run(armCommentsAt(hour));
+				}
+			})()
+		);
 		return this.getDailyResetSettings();
 	}
 

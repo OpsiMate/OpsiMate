@@ -855,10 +855,14 @@ export interface DailyResetSettings {
 
 // The one update shape shared by the API layer, hooks and BL for the daily reset;
 // UpdateDailyResetSettingsSchema (schemas.ts) is its validating counterpart.
+export interface DailyResetTargetUpdate {
+	enabled: boolean;
+}
+
 export interface UpdateDailyResetSettings {
 	hour?: number;
-	silences?: { enabled: boolean };
-	comments?: { enabled: boolean };
+	silences?: DailyResetTargetUpdate;
+	comments?: DailyResetTargetUpdate;
 }
 
 // ---------- AI (BYOK) configuration ----------

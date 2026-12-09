@@ -2422,17 +2422,21 @@ describe('Daily reset settings API', () => {
 		// Silences are not this target's business: alert-3 stays silenced.
 		expect(byId[testAlerts[2].id].isSilenced).toBe(true);
 
-		// Once per occurrence: the surviving comment is still there after another listing.
+		// Once per occurrence: a comment backdated to before the cutoff AFTER the sweep ran
+		// survives the next listing — the marker, not the comment's age, decides.
+		const late = await comment(testAlerts[0].id, 'backdated after the sweep');
+		db.prepare(`UPDATE alert_comments SET created_at = ? WHERE id = ?`).run(yesterday, late.body.data.comment.id);
 		await app.get('/api/v1/alerts').set('Authorization', `Bearer ${jwtToken}`);
-		expect(db.prepare(`SELECT COUNT(*) AS n FROM alert_comments`).get()).toEqual({ n: 1 });
+		expect(db.prepare(`SELECT COUNT(*) AS n FROM alert_comments`).get()).toEqual({ n: 2 });
 
-		// One timeline entry per affected alert, the COMMENT_ADDED entries kept.
+		// One timeline entry per affected alert, the COMMENT_ADDED entries kept (two deleted
+		// comments plus the late one above).
 		const history = await app
 			.get(`/api/v1/alerts/${testAlerts[0].id}/history`)
 			.set('Authorization', `Bearer ${jwtToken}`);
 		const entries = history.body.data.data as { eventType?: string; description?: string }[];
 		expect(entries.filter((h) => h.eventType === 'comments_cleared')).toHaveLength(1);
-		expect(entries.filter((h) => h.eventType === 'comment_added')).toHaveLength(2);
+		expect(entries.filter((h) => h.eventType === 'comment_added')).toHaveLength(3);
 		expect(entries.map((h) => h.description)).toContain('Comments cleared by daily reset');
 		const untouched = await app
 			.get(`/api/v1/alerts/${testAlerts[1].id}/history`)
