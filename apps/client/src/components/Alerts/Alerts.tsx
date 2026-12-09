@@ -60,13 +60,14 @@ import { AlertDetailsPanel } from './AlertDetails';
 import { AlertsSelectionBar } from './AlertsSelectionBar';
 import { ConfirmAlertActionDialog, PendingAlertAction } from './ConfirmAlertActionDialog';
 import { AlertsTable } from './AlertsTable';
-import { alertsCsvFilename, alertsToCsv } from './alertsCsv.utils';
+import { alertsCsvFilename, alertsToCsv, resolveSelected } from './alertsCsv.utils';
 import { AlertDragOverlay, dropId, IncidentDropTray, preferSpecificTargets } from './AlertDragAndDrop';
 import { useAlertDragAndDrop } from './hooks/useAlertDragAndDrop';
 import { DndContext, pointerWithin } from '@dnd-kit/core';
 import { AssignmentPane } from './AssignmentPane';
 import { VerticalSplit } from './VerticalSplit';
 import { ACTIONS_COLUMN, COLUMN_LABELS } from './AlertsTable/AlertsTable.constants';
+import { filterAlerts } from './AlertsTable/AlertsTable.utils';
 import { aiFilterTimeRange } from './utils/aiFilter.utils';
 import { areSilencedAlertsShown, toggleSilencedAlerts } from './utils/silenced.utils';
 import { AlertTab, GroupStatus } from './AlertsTable/AlertsTable.types';
@@ -1083,21 +1084,32 @@ const Alerts = () => {
 	// filters, search and time range leave. Only LOADED rows go in the file — the button's
 	// tooltip says so, because "export the view" otherwise reads as "every matching alert,
 	// including the 3,000 not scrolled into existence yet".
+	// The search term is applied here too, because the table applies it to the rows it
+	// renders: between a keystroke and the server's answer the retained rows still match the
+	// previous term, and exporting those would put rows in the file (and a count in the
+	// toast) that the view no longer shows. Same helper the table uses, same term.
 	const shownAlerts = useMemo(
 		() =>
-			activeTab === AlertTab.Resolved
-				? resolvedViewAlerts
-				: activeTab === AlertTab.All
-					? filteredAllAlerts
-					: filteredAlerts,
-		[activeTab, resolvedViewAlerts, filteredAllAlerts, filteredAlerts]
+			filterAlerts(
+				activeTab === AlertTab.Resolved
+					? resolvedViewAlerts
+					: activeTab === AlertTab.All
+						? filteredAllAlerts
+						: filteredAlerts,
+				dashboardState.query
+			),
+		[activeTab, resolvedViewAlerts, filteredAllAlerts, filteredAlerts, dashboardState.query]
 	);
 	const { data: users = [] } = useUsers();
 	const handleExportCsv = () => {
-		const rows = selectedAlerts.length > 0 ? selectedAlerts : shownAlerts;
+		// The selection is resolved against the rows loaded now, so an alert edited since it
+		// was ticked is written with its current values (see resolveSelected for the id that is
+		// no longer loaded).
+		const selectedRows = selectedAlerts.length > 0 ? resolveSelected(selectedAlerts, loadedAlertsById) : [];
+		const rows = selectedRows.length > 0 ? selectedRows : shownAlerts;
 		if (rows.length === 0) return;
 		const ownerNames = new Map(users.map((user) => [user.id, user.fullName || user.username]));
-		const filename = alertsCsvFilename(rows.length, selectedAlerts.length > 0 ? 'selected' : 'view');
+		const filename = alertsCsvFilename(rows.length, selectedRows.length > 0 ? 'selected' : 'view');
 		const url = URL.createObjectURL(new Blob([alertsToCsv(rows, { ownerNames })], { type: 'text/csv' }));
 		const link = document.createElement('a');
 		link.href = url;

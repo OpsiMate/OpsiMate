@@ -35,12 +35,16 @@ export interface AlertsCsvOptions {
 const FORMULA_TRIGGER = /^[=+\-@\t\r]/;
 const neutralizeFormula = (value: string): string => (FORMULA_TRIGGER.test(value) ? `'${value}` : value);
 
+// Line breaks are normalized BEFORE the guard runs, so the guard sees the same leading
+// characters the cell will carry. A summary that starts with LF is not a trigger on its
+// own, but after normalization the cell begins with CR - which is - and an importer that
+// strips leading control characters would then evaluate a following `=`. Normalizing
+// first makes exactly that value get the apostrophe.
+const normalizeLineBreaks = (value: string): string => value.replace(/\r\n|\r|\n/g, '\r\n');
+
 // RFC 4180: quote every field, double any quotes inside, and normalize embedded line
 // breaks to CRLF so a multi-line summary stays one record for strict parsers.
-const csvField = (value: string): string =>
-	`"${neutralizeFormula(value)
-		.replace(/\r\n|\r|\n/g, '\r\n')
-		.replace(/"/g, '""')}"`;
+const csvField = (value: string): string => `"${neutralizeFormula(normalizeLineBreaks(value)).replace(/"/g, '""')}"`;
 
 const formatTags = (tags: Record<string, string> | undefined): string =>
 	Object.entries(tags ?? {})
@@ -54,6 +58,14 @@ const formatSilence = (alert: Alert): string => {
 	if (!alert.isSilenced) return '';
 	return alert.silencedUntil ?? 'forever';
 };
+
+// A selection holds the objects it was ticked from, and a refetch replaces those objects:
+// an owner or a summary edited since then would otherwise be written as it was when it was
+// ticked. Each selected id is mapped onto the row loaded now; an id that is no longer
+// loaded keeps its stored object, because the user ticked that row and dropping it from
+// the file silently would be worse than carrying a slightly old copy.
+export const resolveSelected = (selected: Alert[], loadedById: Map<string, Alert>): Alert[] =>
+	selected.map((alert) => loadedById.get(alert.id) ?? alert);
 
 export const alertsToCsv = (alerts: Alert[], options: AlertsCsvOptions = {}): string => {
 	const ownerLabel = (alert: Alert): string => {
