@@ -1717,19 +1717,35 @@ export class AlertBL {
 	// endregion
 
 	// region owner
-	// Assign `actor` to each listed alert that has no owner yet, in whichever table it
-	// lives; owned alerts are left alone. Grouping into an incident uses this to make
-	// the creator responsible for the members nobody had picked up. A tokenless actor
-	// (API token) has no user to assign, so nothing happens.
-	async claimUnownedAlerts(alertIds: string[], actor: { id: number | null; name: string | null }): Promise<void> {
-		if (actor.id === null) return;
-		const ownerId = String(actor.id);
+	// The incident owner receives unowned alerts while the requester gets credit for the assignment.
+	async claimUnownedAlerts(alertIds: string[], ownerId: number | null, actor: AlertCallbackActor): Promise<void> {
+		if (ownerId === null) return;
 		for (const alertId of alertIds) {
 			const active = await this.alertRepo.getAlert(alertId);
 			const alert = active ?? (await this.resolvedAlertRepo.getResolvedAlert(alertId));
 			if (!alert || alert.ownerId) continue;
-			await this.setAlertOwner(alertId, ownerId, active === null, actor.name, ownerId);
+			await this.setAlertOwner(alertId, String(ownerId), active === null, actor.name, actor.id);
 		}
+	}
+
+	async emitCommittedOwnerAssignment(
+		alertId: string,
+		ownerId: number,
+		ownerName: string,
+		actor: AlertCallbackActor
+	): Promise<void> {
+		const assignedOwnerId = String(ownerId);
+		await this.emitCallback(
+			'owner_assigned',
+			async () => {
+				const alert =
+					(await this.alertRepo.getAlert(alertId)) ??
+					(await this.resolvedAlertRepo.getResolvedAlert(alertId));
+				return alert && { ...alert, ownerId: assignedOwnerId };
+			},
+			actor,
+			{ ownerId: assignedOwnerId, ownerName }
+		);
 	}
 
 	async setAlertOwner(

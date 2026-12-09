@@ -1,19 +1,97 @@
 import { Alert, IncidentSummary } from '@OpsiMate/shared';
+import { act, renderHook } from '@testing-library/react';
+import type { Active } from '@dnd-kit/core';
 import { describe, expect, test, vi } from 'vitest';
 import {
 	canStartAlertDrag,
 	dropId,
 	incidentsDissolvedBy,
 	resolveDrop,
+	resolveIncidentOwnerDrop,
 	preferSpecificTargets,
 	followPointer,
 } from '@/components/Alerts/AlertDragAndDrop';
-import { performDrop } from '@/components/Alerts/hooks/useAlertDragAndDrop';
+import { performDrop, useAlertDragAndDrop } from '@/components/Alerts/hooks/useAlertDragAndDrop';
 
 const alert = (id: string, incidentId: number | null = null): Alert => ({ id, incidentId }) as Alert;
 const incident = (id: number, alertIds: string[]): IncidentSummary =>
 	({ id, name: `I${id}`, alertIds }) as IncidentSummary;
 const byId = (...alerts: Alert[]) => new Map(alerts.map((a) => [a.id, a]));
+
+describe('resolveIncidentOwnerDrop', () => {
+	const folder = { ...incident(7, ['a', 'b']), ownerId: 1 };
+
+	test('dropping an incident on a person transfers ownership', () => {
+		expect(resolveIncidentOwnerDrop([dropId.person('2')], folder)).toEqual({ incidentId: 7, ownerId: '2' });
+	});
+
+	test('only the Unassigned chip clears incident ownership', () => {
+		expect(resolveIncidentOwnerDrop([dropId.personUnassigned], folder)).toEqual({ incidentId: 7, ownerId: null });
+		expect(resolveIncidentOwnerDrop([dropId.personUnassigned], { ...folder, ownerId: null })).toBeNull();
+		expect(resolveIncidentOwnerDrop([dropId.unassignedPane], folder)).toBeNull();
+	});
+
+	test('dropping on the current owner does nothing', () => {
+		expect(resolveIncidentOwnerDrop([dropId.person('1')], folder)).toBeNull();
+	});
+
+	test('dropping on another incident does nothing, even inside Unassigned', () => {
+		expect(resolveIncidentOwnerDrop([dropId.incident(8), dropId.unassignedPane], folder)).toBeNull();
+	});
+
+	test('dropping outside an ownership target does nothing', () => {
+		expect(resolveIncidentOwnerDrop([dropId.trayNew], folder)).toBeNull();
+		expect(resolveIncidentOwnerDrop([], folder)).toBeNull();
+	});
+});
+
+test.each([
+	{ currentOwnerId: 2, target: dropId.personUnassigned, shouldClear: true },
+	{ currentOwnerId: 2, target: dropId.person('2'), shouldClear: false },
+	{ currentOwnerId: undefined, target: dropId.person('2'), shouldClear: false },
+])(
+	'incident drop uses the latest incident for $target (owner $currentOwnerId)',
+	async ({ currentOwnerId, target, shouldClear }) => {
+		const dragged = { ...incident(7, ['a']), ownerId: null };
+		const changeIncidentOwner = vi.fn(async () => {});
+		const { result, rerender } = renderHook(
+			(incidents: IncidentSummary[]) =>
+				useAlertDragAndDrop({
+					selectedAlerts: [],
+					onSelectAlerts: vi.fn(),
+					alertsById: new Map(),
+					incidents,
+					changeIncidentOwner,
+					addAlertsToIncident: vi.fn(),
+					removeAlertsFromIncidents: vi.fn(),
+					openCreateDialogFor: vi.fn(),
+					assignAlertsToMe: vi.fn(),
+					unassignAlerts: vi.fn(),
+					confirmUnassign: vi.fn(),
+				}),
+			{ initialProps: [dragged] }
+		);
+		const active: Active = {
+			id: 'dragged',
+			data: { current: { incident: dragged } },
+			rect: { current: { initial: null, translated: null } },
+		};
+		const activatorEvent = new Event('pointerdown');
+		act(() => result.current.onDragStart({ active, activatorEvent }));
+		rerender(currentOwnerId === undefined ? [] : [{ ...dragged, ownerId: currentOwnerId }]);
+		await act(() =>
+			result.current.onDragEnd({
+				active,
+				activatorEvent,
+				collisions: [{ id: target }],
+				delta: { x: 0, y: 0 },
+				over: null,
+			})
+		);
+		if (shouldClear) expect(changeIncidentOwner).toHaveBeenCalledWith(7, null);
+		else expect(changeIncidentOwner).not.toHaveBeenCalled();
+	}
+);
 
 describe('resolveDrop', () => {
 	const a = alert('a');

@@ -23,6 +23,7 @@ export const PersonPicker = ({
 	disabled = false,
 	className,
 	placeholder = 'Unassigned',
+	label,
 }: PersonPickerProps) => {
 	const [open, setOpen] = useState(false);
 
@@ -52,6 +53,7 @@ export const PersonPicker = ({
 		<Popover open={open} onOpenChange={setOpen}>
 			<PopoverTrigger asChild>
 				<Button
+					type="button"
 					variant="ghost"
 					size="sm"
 					disabled={disabled}
@@ -61,6 +63,7 @@ export const PersonPicker = ({
 					)}
 					onClick={(e) => e.stopPropagation()}
 					title={selectedUser?.fullName || placeholder}
+					aria-label={label ? `${label}: ${selectedUser?.fullName || placeholder}` : undefined}
 				>
 					{selectedUser ? (
 						<>

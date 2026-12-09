@@ -286,8 +286,19 @@ export async function createApp(db: Database.Database, mode: AppMode): Promise<e
 			(await alertRepo.getAlert(alertId)) ?? (await resolvedAlertRepo.getResolvedAlert(alertId)) ?? null,
 	});
 	const incidentBL = new IncidentBL(incidentRepo, alertHistoryRepo, {
-		invalidateSnapshots: () => alertBL.invalidateMemberships(),
-		claimUnowned: (alertIds, actor) => alertBL.claimUnownedAlerts(alertIds, actor),
+		invalidateSnapshots: (ownershipChanged) => {
+			if (ownershipChanged) {
+				alertBL.invalidateActive();
+				alertBL.invalidateResolved();
+			} else {
+				alertBL.invalidateMemberships();
+			}
+		},
+
+		claimUnowned: (alertIds, ownerId, actor) => alertBL.claimUnownedAlerts(alertIds, ownerId, actor),
+		batchOwnerCallbacks: (emit) => callbackDispatcher.batched(emit),
+		emitOwnerAssigned: (alertId, ownerId, ownerName, actor) =>
+			alertBL.emitCommittedOwnerAssignment(alertId, ownerId, ownerName, actor),
 	});
 	alertBL.setIncidentRepo(incidentRepo);
 	// Permanent deletion (delete-forever) must not leave dangling incident memberships.

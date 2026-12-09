@@ -1,7 +1,8 @@
 import { incidentsApi } from '@/lib/api';
 import { Alert, IncidentSummary, UpdateIncidentPayload } from '@OpsiMate/shared';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { QueryClient, useMutation, useQueryClient } from '@tanstack/react-query';
 import { queryKeys } from '../queryKeys';
+import type { UserInfo } from '../users';
 import {
 	applyIncidentChange,
 	currentUserOwnerId,
@@ -14,6 +15,7 @@ import {
 	withMembers,
 	withoutMembers,
 } from './incidentCache';
+import { rewriteMemberOwners } from './incidentOwnerCache';
 
 // Every membership change alters BOTH the incidents list and the incidentId stamped on
 // alerts. Each mutation paints its change on the caches when it starts (onMutate), so the
@@ -68,6 +70,44 @@ interface CreateIncidentContext extends IncidentMutationContext {
 interface RemoveIncidentContext {
 	previous: IncidentSummary | undefined;
 }
+
+interface SetIncidentOwnerVariables {
+	id: number;
+	ownerId: string | null;
+	beforeUpdate?: () => Promise<void>;
+}
+
+interface IncidentOwnerFields extends Pick<IncidentSummary, 'ownerId' | 'ownerName'> {
+	updatedAt?: string;
+}
+
+interface IncidentOwnerQueue {
+	confirmed?: IncidentSummary;
+	pending: IncidentOwnerFields[];
+	memberChanges: ReturnType<typeof rewriteMemberOwners>;
+	tail?: Promise<IncidentSummary>;
+}
+
+const incidentOwnerQueues = new WeakMap<QueryClient, Map<number, IncidentOwnerQueue>>();
+
+const writeIncidentOwner = (
+	queryClient: QueryClient,
+	id: number,
+	{ ownerId, ownerName, updatedAt }: IncidentOwnerFields
+) => {
+	queryClient.setQueryData<IncidentSummary[]>(queryKeys.incidents, (old) =>
+		old?.map((incident) =>
+			incident.id === id
+				? {
+						...incident,
+						ownerId,
+						ownerName,
+						updatedAt: updatedAt && updatedAt > incident.updatedAt ? updatedAt : incident.updatedAt,
+					}
+				: incident
+		)
+	);
+};
 
 const unwrap = <T>(response: ApiEnvelope<T>, fallback: string): T => {
 	if (!response.success) throw new Error(response.error || fallback);
@@ -139,6 +179,100 @@ export const useUpdateIncident = () => {
 	});
 };
 
+export const useSetIncidentOwner = () => {
+	const queryClient = useQueryClient();
+	const settle = useSettleIncidentData();
+
+	return useMutation({
+		// A retry must enter the queue as a new selection, after any intervening choices.
+		retry: false,
+		mutationFn: ({ id, ownerId, beforeUpdate }: SetIncidentOwnerVariables): Promise<IncidentSummary> => {
+			let queues = incidentOwnerQueues.get(queryClient);
+			if (!queues) {
+				queues = new Map();
+				incidentOwnerQueues.set(queryClient, queues);
+			}
+			const queue: IncidentOwnerQueue = queues.get(id) ?? {
+				pending: [],
+				memberChanges: { active: new Map(), resolved: new Map() },
+			};
+			queues.set(id, queue);
+			const users = queryClient.getQueryData<UserInfo[]>(queryKeys.users);
+			queue.pending.push({
+				ownerId: ownerId === null ? null : Number(ownerId),
+				ownerName: users?.find((user) => user.id === ownerId)?.fullName ?? null,
+			});
+
+			const cachedIncident = () =>
+				queryClient
+					.getQueryData<IncidentSummary[]>(queryKeys.incidents)
+					?.find((incident) => incident.id === id);
+			const paint = (updated?: IncidentSummary) => {
+				const previous = queue.confirmed;
+				queue.confirmed = updated ?? previous;
+				const displayed = queue.pending[queue.pending.length - 1] ?? queue.confirmed;
+				if (displayed) writeIncidentOwner(queryClient, id, displayed);
+				if (!previous || !queue.confirmed) return;
+
+				const confirmedTransfer = updated ? { from: previous.ownerId, to: updated.ownerId } : undefined;
+				let from = queue.confirmed.ownerId;
+				const pendingTransfers = queue.pending.map(({ ownerId: to }) => {
+					const transfer = { from, to };
+					from = to;
+					return transfer;
+				});
+				queue.memberChanges = rewriteMemberOwners(queryClient, {
+					incidentId: id,
+					memberIds: new Set(cachedIncident()?.alertIds ?? queue.confirmed.alertIds),
+					previous: queue.memberChanges,
+					confirmedTransfer,
+					pendingTransfers,
+				});
+			};
+
+			const cancelQueries = () =>
+				Promise.all(
+					[queryKeys.incidents, queryKeys.alerts, queryKeys.resolvedAlerts].map((queryKey) =>
+						queryClient.cancelQueries({ queryKey })
+					)
+				);
+			const first = !queue.tail;
+			const ready = cancelQueries().then(() => {
+				if (first) queue.confirmed = cachedIncident();
+				paint();
+			});
+
+			// Reserve a place before awaiting cancellation or an edit's details request.
+			// The server sees every selection in order while the UI shows the latest one.
+			const request = Promise.all([queue.tail?.catch(() => undefined), ready]).then(async () => {
+				let updated: IncidentSummary | undefined;
+				try {
+					if (beforeUpdate) {
+						await beforeUpdate();
+						// A details save can start refetches before this handover reaches the server.
+						await cancelQueries();
+						paint();
+					}
+					updated = unwrap(
+						await incidentsApi.setIncidentOwner(id, ownerId),
+						'Failed to update incident owner'
+					);
+					return updated;
+				} finally {
+					queue.pending.shift();
+					paint(updated);
+					if (queue.pending.length === 0) {
+						queues.delete(id);
+						settle();
+					}
+				}
+			});
+			queue.tail = request;
+			return request;
+		},
+	});
+};
+
 export const useAddIncidentAlerts = () => {
 	const queryClient = useQueryClient();
 	const settle = useSettleIncidentData();
@@ -156,10 +290,11 @@ export const useAddIncidentAlerts = () => {
 			// dissolve a sole-member incident the moment it is "added" to itself.
 			const joining = alerts.filter((alert) => alert.incidentId !== id);
 			// Unowned newcomers go to the incident's owner (the adder when it has none).
-			const createdBy = queryClient
+			const ownerId = queryClient
 				.getQueryData<IncidentSummary[]>(queryKeys.incidents)
-				?.find((incident) => incident.id === id)?.createdBy;
-			const owner = createdBy != null ? String(createdBy) : currentUserOwnerId();
+				?.find((incident) => incident.id === id)?.ownerId;
+
+			const owner = ownerId != null ? String(ownerId) : currentUserOwnerId();
 			// The claim covers every alert in the request, existing members included (an
 			// API-token incident can hold unowned ones); only the newcomers change the counts.
 			return {

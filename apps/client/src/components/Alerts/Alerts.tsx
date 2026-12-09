@@ -24,6 +24,7 @@ import {
 } from '@/hooks/queries/alerts';
 import { IncidentDialog } from './IncidentDialog';
 import { IncidentPanel } from './IncidentPanel';
+import { useUsers } from '@/hooks/queries/users';
 import {
 	useCreateDashboard,
 	useDeleteDashboard,
@@ -58,7 +59,14 @@ import { AlertDetailsPanel } from './AlertDetails';
 import { AlertsSelectionBar } from './AlertsSelectionBar';
 import { ConfirmAlertActionDialog, PendingAlertAction } from './ConfirmAlertActionDialog';
 import { AlertsTable } from './AlertsTable';
-import { AlertDragOverlay, dropId, IncidentDropTray, preferSpecificTargets } from './AlertDragAndDrop';
+import {
+	AlertDragOverlay,
+	dropId,
+	IncidentDropTray,
+	IncidentOwnerDropTray,
+	isIncidentOwnerDropTarget,
+	preferSpecificTargets,
+} from './AlertDragAndDrop';
 import { useAlertDragAndDrop } from './hooks/useAlertDragAndDrop';
 import { DndContext, pointerWithin } from '@dnd-kit/core';
 import { AssignmentPane } from './AssignmentPane';
@@ -835,15 +843,18 @@ const Alerts = () => {
 		incidents,
 		incidentsReady,
 		addAlertsToIncident,
+		changeIncidentOwner,
 		removeAlertsFromIncidents,
 		openCreateDialogFor,
 	} = useIncidentActions({ selectedAlerts, onSelectAlerts: handleSelectAlerts, alertsById: loadedAlertsById });
+	const { data: incidentUsers = [], isLoading: incidentUsersLoading } = useUsers();
 	const alertDrag = useAlertDragAndDrop({
 		selectedAlerts,
 		onSelectAlerts: handleSelectAlerts,
 		alertsById: loadedAlertsById,
 		incidents,
 		addAlertsToIncident,
+		changeIncidentOwner,
 		removeAlertsFromIncidents,
 		openCreateDialogFor,
 		// Defined further down (they need runBulkAction); only called when a drop lands.
@@ -1323,28 +1334,35 @@ const Alerts = () => {
 		<DashboardLayout>
 			<DndContext
 				sensors={alertDrag.sensors}
-				collisionDetection={(args) => preferSpecificTargets(pointerWithin(args))}
+				collisionDetection={(args) => {
+					const collisions = pointerWithin(args);
+					return args.active.data.current?.incident
+						? collisions.filter(({ id }) => isIncidentOwnerDropTarget(String(id)))
+						: preferSpecificTargets(collisions);
+				}}
 				onDragStart={alertDrag.onDragStart}
 				onDragEnd={alertDrag.onDragEnd}
 				onDragCancel={alertDrag.onDragCancel}
 			>
 				<div className="flex h-full">
 					<FilterSidebar collapsed={filterPanelCollapsed} onToggle={toggleFilterPanelCollapsed}>
-						<AlertsFilterPanel
-							alerts={currentAlertData}
-							serverFacets={
-								activeTab === AlertTab.Active
-									? activeFacets.data
-									: activeTab === AlertTab.Resolved
-										? resolvedFacets.data
-										: mergeFacetsResponses(suspendedActiveFacets.data, resolvedFacets.data)
-							}
-							filters={dashboardState.filters}
-							onFilterChange={handleFilterChange}
-							collapsed={filterPanelCollapsed}
-							tagKeys={tagKeys}
-							hideStatusFilter={activeTab !== AlertTab.Active}
-						/>
+						<div className="flex min-h-0 flex-1 flex-col">
+							<AlertsFilterPanel
+								alerts={currentAlertData}
+								serverFacets={
+									activeTab === AlertTab.Active
+										? activeFacets.data
+										: activeTab === AlertTab.Resolved
+											? resolvedFacets.data
+											: mergeFacetsResponses(suspendedActiveFacets.data, resolvedFacets.data)
+								}
+								filters={dashboardState.filters}
+								onFilterChange={handleFilterChange}
+								collapsed={filterPanelCollapsed}
+								tagKeys={tagKeys}
+								hideStatusFilter={activeTab !== AlertTab.Active}
+							/>
+						</div>
 					</FilterSidebar>
 
 					<div className="flex-1 flex min-h-0 overflow-hidden">
@@ -1824,6 +1842,8 @@ const Alerts = () => {
 					}}
 					onSubmit={handleIncidentDialogSubmit}
 					isSubmitting={incidentSubmitting}
+					users={incidentUsers}
+					usersLoading={incidentUsersLoading}
 				/>
 
 				<DashboardSettingsDrawer
@@ -1847,7 +1867,8 @@ const Alerts = () => {
 					onSubmit={handleSaveDashboardAs}
 				/>
 				{alertDrag.dragging && <IncidentDropTray dragging={alertDrag.dragging} incidents={incidents} />}
-				<AlertDragOverlay dragging={alertDrag.dragging} />
+				{alertDrag.draggingIncident && <IncidentOwnerDropTray users={incidentUsers} />}
+				<AlertDragOverlay dragging={alertDrag.dragging} draggingIncident={alertDrag.draggingIncident} />
 			</DndContext>
 		</DashboardLayout>
 	);

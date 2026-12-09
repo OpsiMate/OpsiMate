@@ -1,7 +1,11 @@
 import { IncidentRollups } from '@/components/Alerts/IncidentRollups';
 import { SeverityBadge } from '@/components/Alerts/SeverityBadge';
 import { StatusBadge } from '@/components/Alerts/StatusBadge';
+import { PersonPicker } from '@/components/PersonPicker';
 import { Button } from '@/components/ui/button';
+import { useSetIncidentOwner } from '@/hooks/queries/incidents';
+import { useUsers } from '@/hooks/queries/users';
+import { useToast } from '@/hooks/use-toast';
 import { formatLongDateTime } from '@/lib/datetime';
 import { pluralize } from '@/lib/text';
 import { Alert, IncidentSummary } from '@OpsiMate/shared';
@@ -40,6 +44,27 @@ export const IncidentPanel = ({
 	// Same hook (and saved width) as the alert details panel: the two are exclusive and
 	// swap in place, so they must not jump in width when one replaces the other.
 	const { width, panelRef, startResizing, resetWidth } = useResizablePanelWidth();
+	const { data: users = [], isLoading: usersLoading } = useUsers();
+	const setOwnerMutation = useSetIncidentOwner();
+	const { toast } = useToast();
+	const selectedOwnerId = incident.ownerId == null ? null : String(incident.ownerId);
+	const creatorName = users.find((user) => user.id === String(incident.createdBy))?.fullName;
+
+	const handleOwnerChange = (ownerId: string | null) => {
+		if (ownerId === selectedOwnerId) return;
+		setOwnerMutation.mutate(
+			{ id: incident.id, ownerId },
+			{
+				onError: (error) => {
+					toast({
+						title: 'Failed to update incident owner',
+						description: error.message,
+						variant: 'destructive',
+					});
+				},
+			}
+		);
+	};
 
 	return (
 		<div
@@ -93,7 +118,26 @@ export const IncidentPanel = ({
 				</div>
 
 				<div className="text-xs text-muted-foreground space-y-0.5">
-					{incident.ownerName && <div>Owner: {incident.ownerName}</div>}
+					<div className="flex items-center gap-2">
+						<span>Owner:</span>
+						<PersonPicker
+							selectedUserId={selectedOwnerId}
+							users={users}
+							onSelect={handleOwnerChange}
+							disabled={setOwnerMutation.isPending || usersLoading || incident.id <= 0}
+							label={`Incident owner for ${incident.name}`}
+							placeholder={
+								incident.ownerName ??
+								(incident.ownerId == null ? 'Unassigned' : `User #${incident.ownerId}`)
+							}
+						/>
+					</div>
+					{incident.createdBy !== incident.ownerId && (
+						<div>
+							Created by:{' '}
+							{incident.createdBy == null ? 'API token' : (creatorName ?? `User #${incident.createdBy}`)}
+						</div>
+					)}
 					{incident.earliestStartsAt && <div>Started: {formatLongDateTime(incident.earliestStartsAt)}</div>}
 					{incident.latestUpdatedAt && <div>Last update: {formatLongDateTime(incident.latestUpdatedAt)}</div>}
 				</div>
