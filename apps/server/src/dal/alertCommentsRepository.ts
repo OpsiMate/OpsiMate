@@ -205,6 +205,33 @@ export class AlertCommentsRepository {
 		});
 	}
 
+	// Daily reset sweep: delete every comment made before the cutoff (whichever alert it
+	// belongs to, active or resolved). Comments written at or after the cutoff survive until
+	// the next day's occurrence — even when the sweep runs late. Strict "<": created_at
+	// holds whole seconds, so a comment made at HH:00:00.5 is stored as HH:00:00 and must
+	// not count as "before" the HH:00:00 occurrence. created_at is always CURRENT_TIMESTAMP
+	// (UTC, "YYYY-MM-DD HH:MM:SS"): createComment never sets it and the migration copies
+	// it as is. So the ISO cutoff is rewritten into that form and compared as text —
+	// idx_alert_comments_created_at serves the scan, where datetime() on the column would
+	// not. A row stamped in ISO form by something else would only ever be UNDER-deleted
+	// ('T' sorts after ' ', so a same-day ISO stamp reads as later than the cutoff), never
+	// deleted early. Returns the ids of the alerts that lost comments (one history entry
+	// each), with the number of rows deleted.
+	async deleteCommentsCreatedBefore(cutoffIso: string): Promise<{ alertIds: string[]; deleted: number }> {
+		const cutoff = new Date(cutoffIso).toISOString().slice(0, 19).replace('T', ' ');
+		return runAsync(() => {
+			const sweep = this.db.transaction(() => {
+				const rows = this.db
+					.prepare(`SELECT DISTINCT alert_id FROM alert_comments WHERE created_at < ?`)
+					.all(cutoff) as { alert_id: string }[];
+				if (rows.length === 0) return { alertIds: [], deleted: 0 };
+				const result = this.db.prepare(`DELETE FROM alert_comments WHERE created_at < ?`).run(cutoff);
+				return { alertIds: rows.map((r) => r.alert_id), deleted: result.changes };
+			});
+			return sweep();
+		});
+	}
+
 	async deleteCommentsByAlertId(alertId: string): Promise<void> {
 		return runAsync(() => {
 			this.db.prepare('DELETE FROM alert_comments WHERE alert_id = ?').run(alertId);

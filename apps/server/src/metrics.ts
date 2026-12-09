@@ -71,6 +71,12 @@ export const alertsUnsilencedTotal = new Counter({
 	registers: [metricsRegistry],
 });
 
+export const alertCommentsClearedTotal = new Counter({
+	name: 'opsimate_alert_comments_cleared_total',
+	help: 'Alert comments deleted by the daily reset',
+	registers: [metricsRegistry],
+});
+
 export const actionsRunTotal = new Counter({
 	name: 'opsimate_actions_run_total',
 	help: 'Actions executed against alerts, by action type and outcome (success, error, or sent for HTTP actions that do not wait for a response)',

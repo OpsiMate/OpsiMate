@@ -17,9 +17,9 @@ export default function createAlertRouter(controller: AlertController) {
 	// (must be before /:alertId to avoid route conflicts)
 	router.post('/bulk', controller.bulkAlertAction.bind(controller));
 
-	// Daily silence reset settings (admin; must be before /:alertId to avoid route conflicts)
-	router.get('/silence-reset', requireAdmin, controller.getSilenceResetSettings.bind(controller));
-	router.put('/silence-reset', requireAdmin, controller.updateSilenceResetSettings.bind(controller));
+	// Org-wide daily reset (silences, comments) — admin only; before /:alertId to avoid route conflicts.
+	router.get('/daily-reset', requireAdmin, controller.getDailyResetSettings.bind(controller));
+	router.put('/daily-reset', requireAdmin, controller.updateDailyResetSettings.bind(controller));
 
 	// Resolved alerts (must be before /:alertId to avoid route conflicts)
 	router.get('/resolved', controller.getResolvedAlerts.bind(controller));

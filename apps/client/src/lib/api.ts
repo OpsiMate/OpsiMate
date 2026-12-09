@@ -32,8 +32,8 @@ import {
 	RetentionResource,
 	RetentionRunResult,
 	RetentionSettings,
-	SilenceResetSettings,
-	UpdateSilenceResetSettings,
+	DailyResetSettings,
+	UpdateDailyResetSettings,
 	Alert as SharedAlert,
 	OncallTeam,
 	Tag,
@@ -723,7 +723,6 @@ export const retentionApi = {
 	runNow: () => apiRequest<RetentionRunResult>('/retention/run', 'POST'),
 };
 
-// Org-wide daily silence reset (admin-only endpoints).
 // AI (BYOK) configuration — Bedrock key/region/model, admin-only. The key is
 // write-only: the server returns hasApiKey, never the key.
 export const aiApi = {
@@ -743,10 +742,11 @@ export const ldapApi = {
 	test: (request: LdapTestRequest) => apiRequest<LdapTestResult>('/ldap/test', 'POST', request),
 };
 
-export const silenceResetApi = {
-	getSettings: () => apiRequest<SilenceResetSettings>('/alerts/silence-reset'),
-	updateSettings: (updates: UpdateSilenceResetSettings) =>
-		apiRequest<SilenceResetSettings>('/alerts/silence-reset', 'PUT', updates),
+// Org-wide daily reset — silences and comments (admin-only endpoints).
+export const dailyResetApi = {
+	getSettings: () => apiRequest<DailyResetSettings>('/alerts/daily-reset'),
+	updateSettings: (updates: UpdateDailyResetSettings) =>
+		apiRequest<DailyResetSettings>('/alerts/daily-reset', 'PUT', updates),
 };
 
 /**
