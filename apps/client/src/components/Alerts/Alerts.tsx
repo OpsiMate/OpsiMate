@@ -1158,6 +1158,8 @@ const Alerts = () => {
 	const renderActiveAlertsTable = (list: Alert[]) => (
 		<AlertsTable
 			alerts={list}
+			// Both split panes share one width map; fit measures every active row either way.
+			fitSampleAlerts={filteredAlerts}
 			onEndReached={loadMoreActive}
 			groupSummaryByKey={groupSummaryByKey}
 			sortField={alertSort.field}

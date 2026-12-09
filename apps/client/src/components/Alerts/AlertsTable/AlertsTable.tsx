@@ -1,11 +1,13 @@
+import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { cn } from '@/lib/utils';
 import { useDroppable } from '@dnd-kit/core';
 import { dropId, UngroupedDropZone } from '../AlertDragAndDrop';
 import { extractTagKeyFromColumnId, isTagKeyColumn } from '@/types';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { Activity, Plug, TriangleAlert, Wrench } from 'lucide-react';
+import { Activity, FoldHorizontal, Plug, TriangleAlert, Wrench } from 'lucide-react';
 import { Fragment, ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { AlertsEmptyState } from './AlertsEmptyState';
 import {
@@ -26,6 +28,8 @@ import { AlertSortField, AlertsTableProps } from './AlertsTable.types';
 import { IncidentSummary } from '@OpsiMate/shared';
 import { filterAlerts, memberSelectionState } from './AlertsTable.utils';
 import { ColumnSettingsDropdown } from './ColumnSettingsDropdown';
+import { fitColumnWidths } from './fitColumnWidths';
+import { useUsers } from '@/hooks/queries/users';
 import { GroupByControls } from './GroupByControls';
 import {
 	useAlertGrouping,
@@ -98,6 +102,7 @@ export const AlertsTable = ({
 	onColumnOrderChange,
 	columnWidths = {},
 	onColumnWidthsChange,
+	fitSampleAlerts,
 	tagKeys = [],
 	searchTerm,
 	onSearchTermChange,
@@ -367,6 +372,28 @@ export const AlertsTable = ({
 	});
 	const manualWidths = useMemo(() => ({ ...columnWidths, ...liveWidths }), [columnWidths, liveWidths]);
 
+	// "Fit columns to content": the widest loaded value per column becomes that column's
+	// manual width (see fitColumnWidths). Owner names come from the users list, since rows
+	// carry owner ids only. fitAll leaves Summary flexible; fitting ONE column (double-click
+	// on its handle) applies to Summary too.
+	const { data: users = [] } = useUsers();
+	const fitColumns = useCallback(
+		(columns: string[], includeSummary: boolean) => {
+			if (!onColumnWidthsChange) return;
+			const fitted = fitColumnWidths({
+				alerts: fitSampleAlerts ?? sortedAlerts,
+				columns,
+				columnLabels: allColumnLabels,
+				users,
+				includeSummary,
+			});
+			onColumnWidthsChange({ ...columnWidths, ...fitted });
+		},
+		[onColumnWidthsChange, fitSampleAlerts, sortedAlerts, allColumnLabels, users, columnWidths]
+	);
+	const fitAllColumns = useCallback(() => fitColumns(orderedColumns, false), [fitColumns, orderedColumns]);
+	const fitOneColumn = useCallback((column: string) => fitColumns([column], true), [fitColumns]);
+
 	// Summary is the table's one flexible column. When it's hidden — or pinned to a
 	// manual width (live drags included), which takes it out of the flexible role — an
 	// empty filler column before ACTIONS absorbs the leftover width instead; otherwise
@@ -542,7 +569,30 @@ export const AlertsTable = ({
 																						? () => onColumnWidthsChange({})
 																						: undefined
 																				}
+																				onFitColumnWidths={
+																					onColumnWidthsChange
+																						? fitAllColumns
+																						: undefined
+																				}
 																			/>
+																		)}
+																		{onColumnWidthsChange && (
+																			<Tooltip>
+																				<TooltipTrigger asChild>
+																					<Button
+																						variant="ghost"
+																						size="icon"
+																						className="h-7 w-7 rounded-md hover:bg-muted hover:text-foreground"
+																						aria-label="Fit columns to content"
+																						onClick={fitAllColumns}
+																					>
+																						<FoldHorizontal className="h-4 w-4" />
+																					</Button>
+																				</TooltipTrigger>
+																				<TooltipContent>
+																					Fit columns to content
+																				</TooltipContent>
+																			</Tooltip>
 																		)}
 																	</div>
 																</TableHead>
@@ -568,6 +618,9 @@ export const AlertsTable = ({
 																}
 																onResizeStart={startResize}
 																onResizeReset={resetColumn}
+																onResizeFit={
+																	onColumnWidthsChange ? fitOneColumn : undefined
+																}
 																onResizeNudge={nudgeColumn}
 																resizingColumn={resizingColumn}
 															/>
@@ -609,6 +662,9 @@ export const AlertsTable = ({
 																	isResizableColumn(column) ? startResize : undefined
 																}
 																onResizeReset={resetColumn}
+																onResizeFit={
+																	onColumnWidthsChange ? fitOneColumn : undefined
+																}
 																onResizeNudge={nudgeColumn}
 																resizingColumn={resizingColumn}
 															/>
