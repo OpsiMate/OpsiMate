@@ -1,4 +1,5 @@
 import { Alert } from '@OpsiMate/shared';
+import { stripHtml } from '@/components/shared';
 import { extractTagKeyFromColumnId, isTagKeyColumn } from '@/types';
 import { formatDate } from './AlertsTable.utils';
 import { isResizableColumn } from './AlertsTable.constants';
@@ -41,8 +42,10 @@ export interface FitColumnWidthsOptions {
 const MAX_TEXT_PX = 480;
 // The Owner cell is a PersonPicker button: 20px avatar, 6px gap, 8px padding each side.
 const OWNER_CHROME_PX = 20 + 6 + 16;
+// Text cells (alertName, summary, lastComment) render text-sm; dates, the owner picker
+// and the header labels render text-xs.
 const ROW_FONT_SIZE = 14;
-const OWNER_FONT_SIZE = 12;
+const SMALL_FONT_SIZE = 12;
 const UNASSIGNED = 'Unassigned';
 
 const fontFor = (sizePx: number): string => {
@@ -72,22 +75,28 @@ const columnFit = (
 	column: string,
 	users: { id: string; fullName: string }[],
 	rowFont: string,
-	ownerFont: string
+	smallFont: string
 ): ColumnFit | null => {
 	if (column === 'alertName') {
 		return { values: (a) => a.alertName ?? '', chrome: CELL_PADDING_PX, cap: MAX_ALERT_NAME_PX, font: rowFont };
 	}
 	if (column === 'summary') {
-		return { values: (a) => a.summary ?? '', chrome: CELL_PADDING_PX, cap: MAX_TEXT_PX, font: rowFont };
+		// The cell renders the summary with its markup stripped (AlertSummaryColumn).
+		return {
+			values: (a) => (a.summary ? stripHtml(a.summary) : ''),
+			chrome: CELL_PADDING_PX,
+			cap: MAX_TEXT_PX,
+			font: rowFont,
+		};
 	}
 	if (column === 'lastComment') {
 		return { values: (a) => a.lastComment ?? '-', chrome: CELL_PADDING_PX, cap: MAX_TEXT_PX, font: rowFont };
 	}
 	if (column === 'startsAt') {
-		return { values: (a) => formatDate(a.startsAt), chrome: CELL_PADDING_PX, cap: MAX_TEXT_PX, font: rowFont };
+		return { values: (a) => formatDate(a.startsAt), chrome: CELL_PADDING_PX, cap: MAX_TEXT_PX, font: smallFont };
 	}
 	if (column === 'updatedAt') {
-		return { values: (a) => formatDate(a.updatedAt), chrome: CELL_PADDING_PX, cap: MAX_TEXT_PX, font: rowFont };
+		return { values: (a) => formatDate(a.updatedAt), chrome: CELL_PADDING_PX, cap: MAX_TEXT_PX, font: smallFont };
 	}
 	if (column === 'owner') {
 		const names = new Map(users.map((u) => [u.id, u.fullName]));
@@ -95,10 +104,13 @@ const columnFit = (
 			values: (a) => (a.ownerId && names.get(a.ownerId)) || UNASSIGNED,
 			chrome: CELL_PADDING_PX + OWNER_CHROME_PX,
 			cap: MAX_TEXT_PX,
-			font: ownerFont,
+			font: smallFont,
 		};
 	}
 	if (isTagKeyColumn(column)) {
+		// Badges render text-xs, but the badge chrome constant was calibrated against the
+		// automatic sizing's 14px measurement; measuring the same way keeps Fit and the
+		// automatic width in agreement (and errs wide, never truncating).
 		const tagKey = extractTagKeyFromColumnId(column);
 		return {
 			values: (a) => (tagKey && a.tags?.[tagKey]) || '',
@@ -119,14 +131,15 @@ export const fitColumnWidths = ({
 	measure = measureText,
 }: FitColumnWidthsOptions): Record<string, number> => {
 	const rowFont = fontFor(ROW_FONT_SIZE);
-	const ownerFont = fontFor(OWNER_FONT_SIZE);
+	const smallFont = fontFor(SMALL_FONT_SIZE);
 	const widths: Record<string, number> = {};
 	for (const column of columns) {
 		if (!isResizableColumn(column)) continue;
 		if (column === 'summary' && !includeSummary) continue;
-		const fit = columnFit(column, users, rowFont, ownerFont);
+		const fit = columnFit(column, users, rowFont, smallFont);
 		if (!fit) continue;
-		const header = measure(columnLabels[column] ?? column, rowFont) + HEADER_CHROME_PX;
+		// Header labels render text-xs next to the sort icon.
+		const header = measure(columnLabels[column] ?? column, smallFont) + HEADER_CHROME_PX;
 		const content = widest(alerts.map(fit.values), fit.font, measure) + fit.chrome;
 		const wanted = Math.min(Math.max(header, content), fit.cap);
 		widths[column] = Math.round(Math.min(Math.max(wanted, MIN_MANUAL_WIDTH_PX), MAX_MANUAL_WIDTH_PX));

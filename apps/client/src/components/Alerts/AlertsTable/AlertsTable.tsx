@@ -1,13 +1,11 @@
-import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { cn } from '@/lib/utils';
 import { useDroppable } from '@dnd-kit/core';
 import { dropId, UngroupedDropZone } from '../AlertDragAndDrop';
 import { extractTagKeyFromColumnId, isTagKeyColumn } from '@/types';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { Activity, FoldHorizontal, Plug, TriangleAlert, Wrench } from 'lucide-react';
+import { Activity, Plug, TriangleAlert, Wrench } from 'lucide-react';
 import { Fragment, ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { AlertsEmptyState } from './AlertsEmptyState';
 import {
@@ -380,8 +378,9 @@ export const AlertsTable = ({
 	const fitColumns = useCallback(
 		(columns: string[], includeSummary: boolean) => {
 			if (!onColumnWidthsChange) return;
+			// The shared sample narrows to the current search like this table's own rows do.
 			const fitted = fitColumnWidths({
-				alerts: fitSampleAlerts ?? sortedAlerts,
+				alerts: fitSampleAlerts ? filterAlerts(fitSampleAlerts, searchTerm) : sortedAlerts,
 				columns,
 				columnLabels: allColumnLabels,
 				users,
@@ -389,7 +388,7 @@ export const AlertsTable = ({
 			});
 			onColumnWidthsChange({ ...columnWidths, ...fitted });
 		},
-		[onColumnWidthsChange, fitSampleAlerts, sortedAlerts, allColumnLabels, users, columnWidths]
+		[onColumnWidthsChange, fitSampleAlerts, searchTerm, sortedAlerts, allColumnLabels, users, columnWidths]
 	);
 	const fitAllColumns = useCallback(() => fitColumns(orderedColumns, false), [fitColumns, orderedColumns]);
 	const fitOneColumn = useCallback((column: string) => fitColumns([column], true), [fitColumns]);
@@ -575,24 +574,6 @@ export const AlertsTable = ({
 																						: undefined
 																				}
 																			/>
-																		)}
-																		{onColumnWidthsChange && (
-																			<Tooltip>
-																				<TooltipTrigger asChild>
-																					<Button
-																						variant="ghost"
-																						size="icon"
-																						className="h-7 w-7 rounded-md hover:bg-muted hover:text-foreground"
-																						aria-label="Fit columns to content"
-																						onClick={fitAllColumns}
-																					>
-																						<FoldHorizontal className="h-4 w-4" />
-																					</Button>
-																				</TooltipTrigger>
-																				<TooltipContent>
-																					Fit columns to content
-																				</TooltipContent>
-																			</Tooltip>
 																		)}
 																	</div>
 																</TableHead>

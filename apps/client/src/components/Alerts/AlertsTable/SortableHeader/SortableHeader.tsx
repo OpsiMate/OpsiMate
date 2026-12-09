@@ -107,9 +107,10 @@ export const SortableHeader = ({
 			{onResizeStart && (
 				/* Resize handle on the cell's right edge. Wider hit zone (8px) than the
 				   visible 2px bar; mousedown starts the drag (the hook stops propagation
-				   so releasing doesn't count as a sort click), double-click resets the
-				   column to automatic sizing. Keyboard: the handle is its own tab stop —
-				   arrows resize step-wise, Backspace/Delete resets. aria-valuenow only
+				   so releasing doesn't count as a sort click), double-click fits the
+				   column to its widest loaded value (reset when no fit handler is given).
+				   Keyboard: the handle is its own tab stop — arrows resize step-wise,
+				   Enter fits, Backspace/Delete resets. aria-valuenow only
 				   when a pixel width is actually applied (auto-sized columns have no
 				   number to report). The visible bar shows on hover, while focused, and
 				   stays pinned while this column is mid-drag — the pointer leaves the

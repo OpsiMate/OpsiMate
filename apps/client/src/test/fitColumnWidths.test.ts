@@ -111,6 +111,41 @@ describe('fitColumnWidths', () => {
 		}
 	});
 
+	test('dates, owner and the header are measured in the 12px font the cells render; text cells in 14px', () => {
+		const seen: Record<string, Set<string>> = {};
+		const spy = (text: string, font: string) => {
+			(seen[text] ??= new Set()).add(font.split(' ')[1]);
+			return text.length * 8;
+		};
+		fitColumnWidths({
+			alerts: [alert({ alertName: 'Name text', ownerId: '7', startsAt: '2024-03-09T15:04:05.000Z' })],
+			columns: ['alertName', 'owner', 'startsAt'],
+			columnLabels: { alertName: 'Alert Name', owner: 'Owner', startsAt: 'Started At' },
+			users: [{ id: '7', fullName: 'Owner Person' }],
+			measure: spy,
+		});
+		expect(seen['Name text']).toEqual(new Set(['14px']));
+		expect(seen['Owner Person']).toEqual(new Set(['12px']));
+		expect(seen['Alert Name']).toEqual(new Set(['12px']));
+		const dateFonts = new Set(
+			Object.entries(seen)
+				.filter(([t]) => /\d/.test(t) && t !== 'Name text')
+				.flatMap(([, f]) => [...f])
+		);
+		expect(dateFonts).toEqual(new Set(['12px']));
+	});
+
+	test('a summary is measured as the cell renders it, with its markup stripped', () => {
+		const widths = fitColumnWidths({
+			alerts: [alert({ summary: '<p><strong>short</strong></p>' })],
+			columns: ['summary'],
+			columnLabels: labels,
+			includeSummary: true,
+			measure,
+		});
+		expect(widths.summary).toBe('Summary'.length * 8 + HEADER);
+	});
+
 	test('no rows: every fitted column falls back to its header width', () => {
 		const widths = fitColumnWidths({ alerts: [], columns: ['alertName', 'owner'], columnLabels: labels, measure });
 		expect(widths).toEqual({ alertName: 'Alert Name'.length * 8 + HEADER, owner: 'Owner'.length * 8 + HEADER });
