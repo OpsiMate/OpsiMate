@@ -44,6 +44,16 @@ export const MCP_TOOLS: readonly McpToolInfo[] = [
 		summary: 'One alert with its comments, history timeline and root-cause analysis.',
 	},
 	{
+		name: 'list_incidents',
+		title: 'List incidents',
+		summary: 'Incidents (alerts grouped under one name and owner), filterable by owner and firing/resolved state.',
+	},
+	{
+		name: 'get_incident',
+		title: 'Get an incident',
+		summary: 'One incident with its description and its member alerts.',
+	},
+	{
 		name: 'list_alert_filter_values',
 		title: 'Filter fields and values',
 		summary: 'Every filterable field and the values alerts carry right now — the vocabulary for search_alerts.',

@@ -13,6 +13,7 @@ import {
 	applyAlertListQuery,
 	computeAlertFacets,
 	Dashboard,
+	IncidentSummary,
 } from '@OpsiMate/shared';
 import express, { Express, NextFunction, Request, Response } from 'express';
 import http from 'node:http';
@@ -71,10 +72,21 @@ const alert = (
 });
 
 export const activeAlerts: Alert[] = [
-	alert('recent-crit', 'DB down', AlertSeverity.CRITICAL, 1, { ownerId: '1', lastComment: 'looking into it' }),
+	alert('recent-crit', 'DB down', AlertSeverity.CRITICAL, 1, {
+		ownerId: '1',
+		lastComment: 'looking into it',
+		incidentId: 1,
+	}),
 	alert('old-crit', 'Old outage', AlertSeverity.CRITICAL, 48),
-	alert('recent-warn', 'Disk 80%', AlertSeverity.WARNING, 1, { tags: { env: 'prod', team: 'platform' } }),
-	alert('silenced-info', 'Flaky test', AlertSeverity.INFO, 2, { isSilenced: true, tags: { env: 'staging' } }),
+	alert('recent-warn', 'Disk 80%', AlertSeverity.WARNING, 1, {
+		tags: { env: 'prod', team: 'platform' },
+		incidentId: 1,
+	}),
+	alert('silenced-info', 'Flaky test', AlertSeverity.INFO, 2, {
+		isSilenced: true,
+		tags: { env: 'staging' },
+		incidentId: 3,
+	}),
 	...[1, 2, 3, 4, 5].map((i) =>
 		alert(`page-${i}`, `Paged ${i}`, AlertSeverity.INFO, i + 2, { tags: { env: 'prod', team: 'search' } })
 	),
@@ -85,7 +97,65 @@ export const resolvedAlerts: Alert[] = [
 		status: AlertStatus.RESOLVED,
 		isResolved: true,
 		ownerId: '2',
+		incidentId: 2,
 	}),
+];
+
+// One firing incident with two active members, one fully resolved, and one whose only
+// member is silenced and whose owner is null (grouped through the instance token), so
+// the owner and state filters each have something to separate.
+export const incidents: IncidentSummary[] = [
+	{
+		id: 1,
+		name: 'Payments outage',
+		description: 'Checkout is failing since the deploy.',
+		createdBy: 1,
+		createdAt: ago(1),
+		updatedAt: ago(0.5),
+		ownerName: 'Dana Levi',
+		alertCount: 2,
+		firingCount: 2,
+		silencedCount: 0,
+		resolvedCount: 0,
+		worstSeverity: AlertSeverity.CRITICAL,
+		earliestStartsAt: ago(1),
+		latestUpdatedAt: ago(0.9),
+		alertIds: ['recent-warn', 'recent-crit'],
+	},
+	{
+		id: 2,
+		name: 'API 5xx spike',
+		description: null,
+		createdBy: 2,
+		createdAt: ago(3),
+		updatedAt: ago(2.9),
+		ownerName: 'Noa Peretz',
+		alertCount: 1,
+		firingCount: 0,
+		silencedCount: 0,
+		resolvedCount: 1,
+		worstSeverity: AlertSeverity.CRITICAL,
+		earliestStartsAt: ago(3),
+		latestUpdatedAt: ago(2.9),
+		alertIds: ['resolved-crit'],
+	},
+	{
+		id: 3,
+		name: 'Flaky tests',
+		description: null,
+		createdBy: null,
+		createdAt: ago(2),
+		updatedAt: ago(1.9),
+		ownerName: null,
+		alertCount: 1,
+		firingCount: 0,
+		silencedCount: 1,
+		resolvedCount: 0,
+		worstSeverity: AlertSeverity.INFO,
+		earliestStartsAt: ago(2),
+		latestUpdatedAt: ago(1.9),
+		alertIds: ['silenced-info'],
+	},
 ];
 
 export const dashboards: Dashboard[] = [
@@ -260,6 +330,12 @@ export const startFakeOpsiMate = async (): Promise<FakeOpsiMate> => {
 		data(res, histories[req.params.id] ?? { alertId: req.params.id, data: [] })
 	);
 	app.get('/api/v1/alerts/:id/root-cause', (req, res) => data(res, { rootCause: rootCauses[req.params.id] ?? null }));
+	app.get('/api/v1/incidents', (_req, res) => data(res, incidents));
+	app.get('/api/v1/incidents/:id', (req, res) => {
+		const found = incidents.find((incident) => String(incident.id) === req.params.id);
+		if (!found) return res.status(404).json({ success: false, error: 'Incident not found' });
+		return data(res, found);
+	});
 
 	const server = http.createServer(app);
 	await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));

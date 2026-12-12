@@ -5,7 +5,15 @@ import { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 import { readConfig } from '../src/config';
 import { createHttpApp } from '../src/http/app';
-import { McpAlertCounts, McpAlertPage, McpAlertSummary, McpDashboardSummary } from '../src/mcp/schemas';
+import {
+	McpAlertCounts,
+	McpAlertPage,
+	McpAlertSummary,
+	McpDashboardSummary,
+	McpIncidentDetail,
+	McpIncidentRef,
+	McpIncidentSummary,
+} from '../src/mcp/schemas';
 import { ago, API_TOKEN, FakeOpsiMate, startFakeOpsiMate, VIEWER_JWT } from './fakeOpsiMate';
 
 // The MCP server end to end: the official client over Streamable HTTP, the MCP server on
@@ -27,6 +35,7 @@ interface AlertListsResult {
 interface AlertResult {
 	alert: McpAlertSummary;
 	resolved: boolean;
+	incident?: McpIncidentRef;
 	comments?: { author: string; comment: string }[];
 	history?: { eventType?: string }[];
 	rootCause?: { content: string } | null;
@@ -118,7 +127,7 @@ describe('reaching the server', () => {
 		expect(opsimate.seen.length).toBe(before);
 	});
 
-	test('tools/list is the seven read-only tools, each with an output schema', async () => {
+	test('tools/list is the nine read-only tools, each with an output schema', async () => {
 		const { tools } = await client.listTools();
 		expect(tools.map((tool) => tool.name).sort()).toEqual(TOOL_NAMES);
 		for (const info of MCP_TOOLS) {
@@ -244,6 +253,12 @@ describe('alerts', () => {
 		expect(result.comments).toEqual([expect.objectContaining({ author: 'Dana Levi', comment: 'looking into it' })]);
 		expect(result.history?.map((h) => h.eventType)).toContain('comment_added');
 		expect(result.rootCause).toMatchObject({ content: 'Disk full on db-1' });
+		// Grouped into an incident: the block names it and its owner, not a bare id.
+		expect(result.incident).toEqual({ id: '1', name: 'Payments outage', owner: 'Dana Levi' });
+		expect(result.alert).not.toHaveProperty('incidentId');
+
+		const ungrouped = await call<AlertResult>('get_alert', { id: 'old-crit', includeComments: false });
+		expect(ungrouped.incident).toBeUndefined();
 
 		const resolved = await call<AlertResult>('get_alert', { id: 'resolved-crit', includeHistory: false });
 		expect(resolved.resolved).toBe(true);
@@ -281,6 +296,81 @@ describe('alerts', () => {
 		expect(
 			await callError('get_alert_analytics', { dashboardId: '1', filters: { severity: ['Critical'] } })
 		).toContain('not both');
+	});
+});
+
+describe('incidents', () => {
+	interface IncidentListResult {
+		incidents: McpIncidentSummary[];
+		total: number;
+	}
+
+	test('list_incidents returns summaries with display owner and severity', async () => {
+		const result = await call<IncidentListResult>('list_incidents', {});
+		expect(result.total).toBe(3);
+		expect(result.incidents[0]).toMatchObject({
+			id: '1',
+			name: 'Payments outage',
+			owner: 'Dana Levi',
+			worstSeverity: 'Critical',
+			alertCount: 2,
+			firingCount: 2,
+			silencedCount: 0,
+			resolvedCount: 0,
+		});
+		expect(result.incidents[0].earliestStartsAt).toBeTruthy();
+		expect(result.incidents[0].latestUpdatedAt).toBeTruthy();
+		// Grouped through the instance token: no user behind it, so "Unassigned".
+		expect(result.incidents[2]).toMatchObject({ id: '3', owner: 'Unassigned', worstSeverity: 'Info' });
+	});
+
+	test('list_incidents filters by owner and state', async () => {
+		const byOwner = await call<IncidentListResult>('list_incidents', { owner: 'dana levi' });
+		expect(byOwner.incidents.map((incident) => incident.id)).toEqual(['1']);
+		const unassigned = await call<IncidentListResult>('list_incidents', { owner: 'Unassigned' });
+		expect(unassigned.incidents.map((incident) => incident.id)).toEqual(['3']);
+		// A known owner with no incidents in the state is an empty list, not an error.
+		const none = await call<IncidentListResult>('list_incidents', { owner: 'Dana Levi', state: 'resolved' });
+		expect(none).toEqual({ incidents: [], total: 0 });
+
+		const firing = await call<IncidentListResult>('list_incidents', { state: 'firing' });
+		// The silenced-only incident is still firing at the source, so it counts.
+		expect(firing.incidents.map((incident) => incident.id)).toEqual(['1', '3']);
+		const resolved = await call<IncidentListResult>('list_incidents', { state: 'resolved' });
+		expect(resolved.incidents.map((incident) => incident.id)).toEqual(['2']);
+
+		const error = await callError('list_incidents', { owner: 'Nobody Here' });
+		expect(error).toContain('"Nobody Here"');
+		expect(error).toContain('"Dana Levi"');
+		expect(error).toContain('"Unassigned"');
+	});
+
+	test('get_incident returns the description and member alerts in search shape', async () => {
+		const { incident } = await call<{ incident: McpIncidentDetail }>('get_incident', { id: '1' });
+		expect(incident).toMatchObject({
+			id: '1',
+			name: 'Payments outage',
+			owner: 'Dana Levi',
+			description: 'Checkout is failing since the deploy.',
+			alertCount: 2,
+		});
+		expect(incident.members.map((member) => member.id).sort()).toEqual(['recent-crit', 'recent-warn']);
+		expect(incident.members.find((member) => member.id === 'recent-crit')).toMatchObject({
+			alertName: 'DB down',
+			status: 'Firing',
+			severity: 'Critical',
+			owner: 'Dana Levi',
+		});
+
+		const resolved = await call<{ incident: McpIncidentDetail }>('get_incident', { id: '2' });
+		expect(resolved.incident.description).toBeNull();
+		expect(resolved.incident.members[0]).toMatchObject({ id: 'resolved-crit', status: 'Resolved' });
+	});
+
+	test('get_incident: a 404 and a malformed id are tool errors naming the id', async () => {
+		expect(await callError('get_incident', { id: '999' })).toContain('999');
+		expect(await callError('get_incident', { id: 'payments' })).toContain('payments');
+		expect(await callError('get_incident', { id: '0' })).toContain('positive numbers');
 	});
 });
 

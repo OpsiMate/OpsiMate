@@ -9,6 +9,7 @@ import {
 	AlertOwnerInfo,
 	AlertRootCause,
 	Dashboard,
+	IncidentSummary,
 } from '@OpsiMate/shared';
 import { CallerCredentials } from './auth';
 
@@ -134,6 +135,16 @@ export class OpsiMateClient {
 			`/api/v1/alerts/${encodeURIComponent(alertId)}/root-cause`
 		);
 		return body?.rootCause ?? null;
+	}
+
+	async listIncidents(): Promise<IncidentSummary[]> {
+		return this.get<IncidentSummary[]>('/api/v1/incidents');
+	}
+
+	// null when no incident has this id. The summary carries member alert ids, not the
+	// members themselves; the tool reads those through getAlert.
+	async getIncident(id: string): Promise<IncidentSummary | null> {
+		return this.getOrNull<IncidentSummary>(`/api/v1/incidents/${encodeURIComponent(id)}`);
 	}
 
 	async getAnalytics(query: AnalyticsQuery): Promise<AlertAnalytics> {

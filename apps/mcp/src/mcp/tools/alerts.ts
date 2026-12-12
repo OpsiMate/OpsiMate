@@ -3,7 +3,7 @@ import { knownFilterValues, STATIC_FIELD_VALUES, validateFilters } from '@OpsiMa
 import { z } from 'zod';
 import { AlertListName, listsFor, loadFacets, queryList, toPage } from '../alertLists';
 import { McpDeps } from '../deps';
-import { toAlertSummary, toCommentSummary } from '../project';
+import { toAlertSummary, toCommentSummary, toIncidentRef } from '../project';
 import { READ_ONLY_ANNOTATIONS, toolError, toolResult } from '../results';
 import {
 	alertCommentSchema,
@@ -14,6 +14,7 @@ import {
 	filterFieldSchema,
 	filtersInputSchema,
 	includeInputSchema,
+	incidentRefSchema,
 	limitInputSchema,
 	McpAlertPage,
 	McpFilterField,
@@ -103,9 +104,10 @@ export const registerAlertTools = (server: McpServer, deps: McpDeps): void => {
 			title: 'Get an alert',
 			description:
 				'One alert by id with everything known about it: the alert itself (from the active list, or the ' +
-				'resolved archive when it has resolved), its comments with author names, its history timeline ' +
-				'(status changes and user actions, newest first, at most 100 entries) and the root-cause analysis ' +
-				'if one was pushed for it.',
+				'resolved archive when it has resolved), the incident it belongs to when it is grouped into one ' +
+				'(id, name and owner; get_incident reads the whole incident), its comments with author names, its ' +
+				'history timeline (status changes and user actions, newest first, at most 100 entries) and the ' +
+				'root-cause analysis if one was pushed for it.',
 			inputSchema: z.object({
 				id: z.string().describe('The alert id (as search_alerts and get_dashboard_alerts report it).'),
 				includeComments: z.boolean().default(true),
@@ -115,6 +117,9 @@ export const registerAlertTools = (server: McpServer, deps: McpDeps): void => {
 			outputSchema: z.object({
 				alert: alertSummarySchema,
 				resolved: z.boolean().describe('True when the alert came from the resolved archive.'),
+				incident: incidentRefSchema
+					.optional()
+					.describe('The incident this alert belongs to; absent when it is not grouped.'),
 				comments: z.array(alertCommentSchema).optional(),
 				history: z.array(alertHistoryEntrySchema).optional(),
 				rootCause: rootCauseSchema.nullable().optional().describe('null when no analysis was pushed.'),
@@ -127,14 +132,19 @@ export const registerAlertTools = (server: McpServer, deps: McpDeps): void => {
 				return toolError(`No alert with id "${id}" in the active list or the resolved archive.`);
 			}
 			const owners = await deps.client.getOwners();
-			const [comments, history, rootCause] = await Promise.all([
+			const [comments, history, rootCause, incident] = await Promise.all([
 				includeComments ? deps.client.getComments(id) : undefined,
 				includeHistory ? deps.client.getHistory(id) : undefined,
 				includeRootCause ? deps.client.getRootCause(id) : undefined,
+				// The alert carries only the incident id; the block names it and its owner.
+				// A 404 here means the incident dissolved after the alert was read, so the
+				// block is simply absent rather than an error.
+				found.alert.incidentId != null ? deps.client.getIncident(String(found.alert.incidentId)) : undefined,
 			]);
 			return toolResult({
 				alert: toAlertSummary(found.alert, owners),
 				resolved: found.resolved,
+				incident: incident ? toIncidentRef(incident) : undefined,
 				comments: comments?.map((comment) => toCommentSummary(comment, owners)),
 				history: history?.data.slice(0, HISTORY_MAX_ENTRIES),
 				rootCause,

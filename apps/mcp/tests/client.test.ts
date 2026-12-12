@@ -101,6 +101,23 @@ describe('OpsiMateClient', () => {
 		expect(await c.getRootCause('a')).toBeNull();
 	});
 
+	test('incidents list and lookup hit /api/v1/incidents; a missing incident is null', async () => {
+		const { calls, fetchImpl } = stubFetch((url) => {
+			if (url.pathname === '/api/v1/incidents') return ok([{ id: 1, name: 'Payments outage' }]);
+			if (url.pathname === '/api/v1/incidents/1') return ok({ id: 1, name: 'Payments outage', alertIds: ['a'] });
+			return new Response(JSON.stringify({ success: false, error: 'Incident not found' }), { status: 404 });
+		});
+		const c = client(fetchImpl);
+		expect(await c.listIncidents()).toEqual([{ id: 1, name: 'Payments outage' }]);
+		expect(await c.getIncident('1')).toMatchObject({ id: 1, alertIds: ['a'] });
+		expect(await c.getIncident('999')).toBeNull();
+		expect(calls.map((call) => call.url.pathname)).toEqual([
+			'/api/v1/incidents',
+			'/api/v1/incidents/1',
+			'/api/v1/incidents/999',
+		]);
+	});
+
 	test('404 is null for a lookup; 401 and 403 say the credentials were refused; other errors carry the status', async () => {
 		const { fetchImpl } = stubFetch((url) => {
 			if (url.pathname.endsWith('/alerts/missing')) {

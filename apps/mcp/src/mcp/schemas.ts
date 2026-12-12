@@ -110,6 +110,36 @@ export const alertPageSchema = z.object({
 });
 export type McpAlertPage = z.infer<typeof alertPageSchema>;
 
+// The short incident block get_alert carries: enough to name the incident and its
+// owner, and to follow up with get_incident.
+export const incidentRefSchema = z.object({
+	id: z.string(),
+	name: z.string(),
+	owner: z.string().describe('Full name of the incident owner, or "Unassigned".'),
+});
+export type McpIncidentRef = z.infer<typeof incidentRefSchema>;
+
+export const incidentSummarySchema = z.object({
+	id: z.string(),
+	name: z.string(),
+	owner: z.string().describe('Full name of the incident owner, or "Unassigned".'),
+	// Display value, like an alert summary's severity; null when no member is left.
+	worstSeverity: z.string().nullable().describe('Critical, Warning or Info; null for an empty incident.'),
+	alertCount: z.number().describe('Member alerts, active and resolved.'),
+	firingCount: z.number().describe('Active members that are not silenced.'),
+	silencedCount: z.number().describe('Active members that are silenced.'),
+	resolvedCount: z.number().describe('Members in the resolved archive.'),
+	earliestStartsAt: z.string().nullable().describe('Earliest member startsAt, ISO 8601.'),
+	latestUpdatedAt: z.string().nullable().describe('Latest member updatedAt, ISO 8601.'),
+});
+export type McpIncidentSummary = z.infer<typeof incidentSummarySchema>;
+
+export const incidentDetailSchema = incidentSummarySchema.extend({
+	description: z.string().nullable(),
+	members: z.array(alertSummarySchema).describe('Member alerts, newest first, as search_alerts reports them.'),
+});
+export type McpIncidentDetail = z.infer<typeof incidentDetailSchema>;
+
 export const resolvedWindowSchema = z.object({
 	from: z.string().nullable(),
 	to: z.string().nullable(),

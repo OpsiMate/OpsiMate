@@ -6,8 +6,10 @@ import {
 	getAlertFilterFieldValue,
 	getOwnerDisplayName,
 	HIDDEN_TAG_KEYS,
+	IncidentSummary,
+	SEVERITY_LABELS,
 } from '@OpsiMate/shared';
-import { McpAlertComment, McpAlertSummary, McpDashboardSummary } from './schemas';
+import { McpAlertComment, McpAlertSummary, McpDashboardSummary, McpIncidentRef, McpIncidentSummary } from './schemas';
 
 // Projections of the API shapes for an assistant: the fields that describe the thing,
 // without the ones that only drive the UI (column layout, read markers, raw owner ids).
@@ -74,6 +76,28 @@ export const toDashboardSummary = (dashboard: Dashboard): McpDashboardSummary =>
 			}
 		: null,
 	createdAt: dashboard.createdAt ?? null,
+});
+
+// The incident owner is the creator's name, resolved server-side; null means the
+// incident was grouped through the instance token, which the alert filters call
+// "Unassigned". Severity is the display value, as on an alert summary.
+export const toIncidentSummary = (incident: IncidentSummary): McpIncidentSummary => ({
+	id: String(incident.id),
+	name: incident.name,
+	owner: incident.ownerName ?? 'Unassigned',
+	worstSeverity: incident.worstSeverity ? SEVERITY_LABELS[incident.worstSeverity] : null,
+	alertCount: incident.alertCount,
+	firingCount: incident.firingCount,
+	silencedCount: incident.silencedCount,
+	resolvedCount: incident.resolvedCount,
+	earliestStartsAt: incident.earliestStartsAt,
+	latestUpdatedAt: incident.latestUpdatedAt,
+});
+
+export const toIncidentRef = (incident: IncidentSummary): McpIncidentRef => ({
+	id: String(incident.id),
+	name: incident.name,
+	owner: incident.ownerName ?? 'Unassigned',
 });
 
 export const toCommentSummary = (comment: AlertComment, owners: AlertOwnerInfo[]): McpAlertComment => ({
