@@ -1,4 +1,10 @@
-import { USERNAME_HTML_PATTERN, USERNAME_MAX_LENGTH, USERNAME_MIN_LENGTH, USERNAME_RULES } from '@OpsiMate/shared';
+import {
+	Logger,
+	USERNAME_HTML_PATTERN,
+	USERNAME_MAX_LENGTH,
+	USERNAME_MIN_LENGTH,
+	USERNAME_RULES,
+} from '@OpsiMate/shared';
 import React, { useCallback, useState } from 'react';
 import { useFormErrors } from '../hooks/useFormErrors';
 import { apiRequest } from '../lib/api';
@@ -8,6 +14,8 @@ import { Button } from './ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from './ui/dialog';
 import { Input } from './ui/input';
 import { Label } from './ui/label';
+
+const logger = new Logger('EditUserModal');
 
 interface EditUserModalProps {
 	user: User | null;
@@ -52,6 +60,7 @@ export const EditUserModal: React.FC<EditUserModalProps> = ({ user, isOpen, onCl
 				handleApiResponse(response);
 			}
 		} catch (error) {
+			logger.error('Failed to update user', error);
 			handleApiResponse({
 				success: false,
 				error: 'Failed to update user',

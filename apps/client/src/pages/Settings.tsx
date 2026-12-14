@@ -149,6 +149,7 @@ const Settings: React.FC = () => {
 				handleApiResponse(response);
 			}
 		} catch (error) {
+			logger.error('Failed to fetch users', error);
 			handleApiResponse({
 				success: false,
 				error: 'Failed to fetch users',
@@ -177,6 +178,7 @@ const Settings: React.FC = () => {
 				handleApiResponse(response);
 			}
 		} catch (error) {
+			logger.error('Failed to update user role', error);
 			handleApiResponse({
 				success: false,
 				error: 'Failed to update user role',
@@ -254,6 +256,7 @@ const Settings: React.FC = () => {
 				handleApiResponse(response);
 			}
 		} catch (error) {
+			logger.error('Failed to delete user', error);
 			handleApiResponse({ success: false, error: 'Failed to delete user' });
 		} finally {
 			setDeleting(false);

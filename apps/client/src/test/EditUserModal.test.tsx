@@ -1,6 +1,6 @@
 import userEvent from '@testing-library/user-event';
 import { Role } from '@OpsiMate/shared';
-import { beforeEach, describe, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { EditUserModal } from '@/components/EditUserModal';
 import { apiRequest } from '@/lib/api';
 import { User } from '@/types';
@@ -82,6 +82,31 @@ describe('EditUserModal keyboard', () => {
 		await keyboard.keyboard('{Enter}');
 
 		expect(mockedApiRequest).not.toHaveBeenCalled();
+		expect(onClose).not.toHaveBeenCalled();
+	});
+});
+
+describe('EditUserModal request failure', () => {
+	afterEach(() => {
+		vi.restoreAllMocks();
+	});
+
+	test('a thrown request is logged and the user still sees the message', async () => {
+		const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+		const consoleDir = vi.spyOn(console, 'dir').mockImplementation(() => {});
+		mockedApiRequest.mockRejectedValue(new Error('boom'));
+		const keyboard = userEvent.setup();
+		const { onClose } = renderDialog();
+
+		await keyboard.click(screen.getByLabelText('Full Name'));
+		await keyboard.keyboard('{Enter}');
+
+		expect(await screen.findByText('Failed to update user')).toBeInTheDocument();
+		expect(consoleError).toHaveBeenCalledWith(expect.stringContaining('[EditUserModal] Failed to update user'));
+		expect(consoleDir).toHaveBeenCalledWith(
+			{ extraArgs: { err: expect.objectContaining({ message: 'boom' }) } },
+			expect.anything()
+		);
 		expect(onClose).not.toHaveBeenCalled();
 	});
 });
