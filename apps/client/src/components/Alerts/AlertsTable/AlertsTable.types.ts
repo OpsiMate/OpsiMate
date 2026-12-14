@@ -66,6 +66,9 @@ export interface AlertsTableProps {
 	// onColumnWidthsChange once per drag gesture (never per mousemove).
 	columnWidths?: Record<string, number>;
 	onColumnWidthsChange?: (widths: Record<string, number>) => void;
+	// Rows "Fit columns to content" measures. Defaults to this table's own rows; the split
+	// view passes both panes' rows so the two tables, which share one width map, fit alike.
+	fitSampleAlerts?: Alert[];
 	tagKeys?: TagKeyInfo[];
 	timeRange?: TimeRange;
 	onTimeRangeChange?: (range: TimeRange) => void;

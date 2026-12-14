@@ -45,6 +45,7 @@ import {
 	CheckCircle2,
 	ChevronDown,
 	Columns2,
+	FoldHorizontal,
 	Filter,
 	LayoutList,
 	Palette,
@@ -64,6 +65,9 @@ import { DndContext, pointerWithin } from '@dnd-kit/core';
 import { AssignmentPane } from './AssignmentPane';
 import { VerticalSplit } from './VerticalSplit';
 import { ACTIONS_COLUMN, COLUMN_LABELS } from './AlertsTable/AlertsTable.constants';
+import { fitColumnWidths } from './AlertsTable/fitColumnWidths';
+import { filterAlerts } from './AlertsTable/AlertsTable.utils';
+import { useUsers } from '@/hooks/queries/users';
 import { aiFilterTimeRange } from './utils/aiFilter.utils';
 import { areSilencedAlertsShown, toggleSilencedAlerts } from './utils/silenced.utils';
 import { AlertTab, GroupStatus } from './AlertsTable/AlertsTable.types';
@@ -810,6 +814,28 @@ const Alerts = () => {
 		[allViewActiveAlerts, resolvedViewAlerts]
 	);
 
+	// "Fit columns" (toolbar): the same measurement the table's handles use, over the rows
+	// the selected tab shows under the current filters and search — on Active that is both
+	// split panes together, since they share one width map.
+	const { data: fitUsers = [] } = useUsers();
+	const fitAllColumns = () => {
+		const shown =
+			activeTab === AlertTab.Resolved
+				? resolvedViewAlerts
+				: activeTab === AlertTab.All
+					? filteredAllAlerts
+					: filteredAlerts;
+		updateDashboardField('columnWidths', {
+			...dashboardState.columnWidths,
+			...fitColumnWidths({
+				alerts: filterAlerts(shown, dashboardState.query),
+				columns: columnOrder.filter((column) => column !== ACTIONS_COLUMN && visibleColumns.includes(column)),
+				columnLabels: { ...COLUMN_LABELS, ...allColumnLabels },
+				users: fitUsers,
+			}),
+		});
+	};
+
 	const {
 		handleSilenceAlert,
 		handleUnsilenceAlert,
@@ -1158,6 +1184,8 @@ const Alerts = () => {
 	const renderActiveAlertsTable = (list: Alert[]) => (
 		<AlertsTable
 			alerts={list}
+			// Both split panes share one width map; fit measures every active row either way.
+			fitSampleAlerts={filteredAlerts}
 			onEndReached={loadMoreActive}
 			groupSummaryByKey={groupSummaryByKey}
 			sortField={alertSort.field}
@@ -1509,6 +1537,21 @@ const Alerts = () => {
 									>
 										<WrapText className="h-4 w-4" />
 										<span className="hidden lg:inline">Expand rows</span>
+									</Button>
+
+									{/* One click: every visible column takes the width of its widest loaded
+									    value (Summary stays flexible). Measured over the rows the table shows —
+									    both panes in the split view — and saved as manual widths, so the Save
+									    icon lights up and "Reset column widths" undoes it. */}
+									<Button
+										variant="outline"
+										size="sm"
+										onClick={fitAllColumns}
+										className="gap-1.5 shrink-0"
+										title="Fit every column to its widest value"
+									>
+										<FoldHorizontal className="h-4 w-4" />
+										<span className="hidden lg:inline">Fit columns</span>
 									</Button>
 
 									<TimeFilter
