@@ -18,31 +18,44 @@ interface EditUserModalProps {
 
 interface EditUserFormProps {
 	user: User | null;
+	saving: boolean;
+	onSavingChange: (saving: boolean) => void;
 	onClose: () => void;
 	onUserUpdated: (updatedUser: User) => void;
 }
 
 // The form mounts with the dialog and is keyed by user, so its fields start from the user being edited.
-export const EditUserModal: React.FC<EditUserModalProps> = ({ user, isOpen, onClose, onUserUpdated }) => (
-	<Dialog open={isOpen} onOpenChange={onClose}>
-		<DialogContent>
-			<EditUserForm key={user?.id ?? 'none'} user={user} onClose={onClose} onUserUpdated={onUserUpdated} />
-		</DialogContent>
-	</Dialog>
-);
+// Saving stays here, so a save still in flight keeps Save disabled when the dialog is reopened.
+export const EditUserModal: React.FC<EditUserModalProps> = ({ user, isOpen, onClose, onUserUpdated }) => {
+	const [saving, setSaving] = useState(false);
 
-const EditUserForm: React.FC<EditUserFormProps> = ({ user, onClose, onUserUpdated }) => {
+	return (
+		<Dialog open={isOpen} onOpenChange={onClose}>
+			<DialogContent>
+				<EditUserForm
+					key={user?.id ?? 'none'}
+					user={user}
+					saving={saving}
+					onSavingChange={setSaving}
+					onClose={onClose}
+					onUserUpdated={onUserUpdated}
+				/>
+			</DialogContent>
+		</Dialog>
+	);
+};
+
+const EditUserForm: React.FC<EditUserFormProps> = ({ user, saving, onSavingChange, onClose, onUserUpdated }) => {
 	const [fullName, setFullName] = useState(user?.fullName ?? '');
 	const [username, setUsername] = useState(user?.username ?? '');
 	const [email, setEmail] = useState(user?.email ?? '');
-	const [saving, setSaving] = useState(false);
 	const { errors, generalError, handleApiResponse, clearErrors } = useFormErrors();
 
 	const handleSave = useCallback(async () => {
 		if (!user) return;
 
 		clearErrors();
-		setSaving(true);
+		onSavingChange(true);
 
 		try {
 			const response = await apiRequest<User>(`/users/${user.id}`, 'PATCH', {
@@ -64,9 +77,9 @@ const EditUserForm: React.FC<EditUserFormProps> = ({ user, onClose, onUserUpdate
 				error: 'Failed to update user',
 			});
 		} finally {
-			setSaving(false);
+			onSavingChange(false);
 		}
-	}, [user, fullName, username, email, clearErrors, handleApiResponse, onUserUpdated, onClose]);
+	}, [user, fullName, username, email, clearErrors, handleApiResponse, onSavingChange, onUserUpdated, onClose]);
 
 	const handleSubmit = (e: React.FormEvent) => {
 		e.preventDefault();

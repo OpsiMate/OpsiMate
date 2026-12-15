@@ -130,4 +130,21 @@ describe('EditUserModal reopening', () => {
 		expect(renderedValues).not.toContain('Fox Mulder');
 		expect(screen.getByLabelText('Full Name')).toHaveValue('Dana Scully');
 	});
+
+	test('a save still in flight keeps Save disabled after reopening', async () => {
+		const keyboard = userEvent.setup();
+		mockedApiRequest.mockReturnValue(new Promise(() => {}));
+		const onClose = vi.fn();
+		const onUserUpdated = vi.fn();
+		const { rerender } = render(
+			<EditUserModal user={user} isOpen onClose={onClose} onUserUpdated={onUserUpdated} />
+		);
+
+		await keyboard.click(screen.getByRole('button', { name: 'Save Changes' }));
+		rerender(<EditUserModal user={user} isOpen={false} onClose={onClose} onUserUpdated={onUserUpdated} />);
+		rerender(<EditUserModal user={user} isOpen onClose={onClose} onUserUpdated={onUserUpdated} />);
+
+		expect(screen.getByRole('button', { name: 'Saving...' })).toBeDisabled();
+		expect(mockedApiRequest).toHaveBeenCalledTimes(1);
+	});
 });

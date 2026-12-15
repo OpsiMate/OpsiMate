@@ -20,26 +20,39 @@ interface EditSecretDialogProps {
 
 interface EditSecretFormProps {
 	secret: SecretMetadata;
+	updating: boolean;
+	onUpdatingChange: (updating: boolean) => void;
 	onClose: () => void;
 	onSuccess: () => void;
 }
 
 // The form mounts with the dialog and is keyed by secret, so its fields start from the secret being edited.
-export const EditSecretDialog = ({ secret, open, onClose, onSuccess }: EditSecretDialogProps) => (
-	<Dialog open={open} onOpenChange={onClose}>
-		<DialogContent className="sm:max-w-[425px]">
-			<EditSecretForm key={secret.id} secret={secret} onClose={onClose} onSuccess={onSuccess} />
-		</DialogContent>
-	</Dialog>
-);
+// Updating stays here, so an update still in flight keeps the buttons disabled when the dialog is reopened.
+export const EditSecretDialog = ({ secret, open, onClose, onSuccess }: EditSecretDialogProps) => {
+	const [updating, setUpdating] = useState(false);
 
-const EditSecretForm = ({ secret, onClose, onSuccess }: EditSecretFormProps) => {
+	return (
+		<Dialog open={open} onOpenChange={onClose}>
+			<DialogContent className="sm:max-w-[425px]">
+				<EditSecretForm
+					key={secret.id}
+					secret={secret}
+					updating={updating}
+					onUpdatingChange={setUpdating}
+					onClose={onClose}
+					onSuccess={onSuccess}
+				/>
+			</DialogContent>
+		</Dialog>
+	);
+};
+
+const EditSecretForm = ({ secret, updating, onUpdatingChange, onClose, onSuccess }: EditSecretFormProps) => {
 	const secretTypeId = useId();
 	const [displayName, setDisplayName] = useState(secret.name);
 	const [secretType, setSecretType] = useState<SecretType>(secret.type);
 	const [selectedFile, setSelectedFile] = useState<File | null>(null);
 	const [isFileValid, setIsFileValid] = useState<boolean | null>(null);
-	const [updating, setUpdating] = useState(false);
 	const { toast } = useToast();
 
 	const handleFile = async (file: File) => {
@@ -58,7 +71,7 @@ const EditSecretForm = ({ secret, onClose, onSuccess }: EditSecretFormProps) => 
 			return;
 		}
 
-		setUpdating(true);
+		onUpdatingChange(true);
 		try {
 			const result = await updateSecretOnServer(
 				secret.id,
@@ -89,7 +102,7 @@ const EditSecretForm = ({ secret, onClose, onSuccess }: EditSecretFormProps) => 
 				variant: 'destructive',
 			});
 		} finally {
-			setUpdating(false);
+			onUpdatingChange(false);
 		}
 	};
 
