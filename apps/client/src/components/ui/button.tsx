@@ -12,7 +12,7 @@ const buttonVariants = cva(
 				default: 'bg-primary text-primary-foreground shadow-xs hover:bg-primary/90 active:scale-95',
 				destructive: 'bg-destructive text-destructive-foreground shadow-xs hover:bg-destructive/90',
 				// The "good outcome" action — Resolve — reads green everywhere it appears.
-				success: 'bg-emerald-600 text-white shadow-xs hover:bg-emerald-700 active:scale-95',
+				success: 'bg-emerald-700 text-white shadow-xs hover:bg-emerald-800 active:scale-95',
 				outline:
 					'border border-input bg-background text-foreground shadow-xs hover:bg-muted hover:text-foreground hover:border-primary',
 				secondary: 'bg-secondary text-secondary-foreground shadow-xs hover:bg-secondary/80',
