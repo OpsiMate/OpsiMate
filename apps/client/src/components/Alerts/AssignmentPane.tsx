@@ -21,7 +21,7 @@ interface PaneHeadingProps {
 
 const PaneHeading = ({ title, count, tone }: PaneHeadingProps) => (
 	<>
-		<span className="text-xs font-semibold uppercase tracking-wide text-foreground">{title}</span>
+		<span className="text-sm font-bold uppercase tracking-wide text-foreground">{title}</span>
 		<Badge variant="outline" className={cn('h-5 px-1.5 text-[11px]', TONE_CLASS[tone])}>
 			{count}
 		</Badge>
