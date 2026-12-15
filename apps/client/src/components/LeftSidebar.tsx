@@ -6,7 +6,7 @@ import { isAdmin, isEditor } from '../lib/auth';
 import { AppIcon } from './icons/AppIcon';
 import { ALERTS_PATHS } from './LeftSidebar.constants';
 import { PreserveQueryLink } from './PreserveQueryLink';
-import { ProfileButton } from './ProfileButton';
+import { UserMenu } from './UserMenu';
 import { VersionBadge } from './VersionBadge';
 import { ROUTES } from '@/lib/routes';
 
@@ -159,7 +159,7 @@ export const LeftSidebar = ({ collapsed }: LeftSidebarProps) => {
 							<span className={cn('font-medium', collapsed && 'sr-only')}>On-Call</span>
 						</PreserveQueryLink>
 					</Button>
-					<ProfileButton collapsed={collapsed} />
+					<UserMenu collapsed={collapsed} />
 
 					<TooltipProvider>
 						<div className="flex flex-col items-center gap-2">
