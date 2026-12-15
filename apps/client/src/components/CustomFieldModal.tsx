@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from './ui/dialog';
 import { Button } from './ui/button';
 import { Input } from './ui/input';
@@ -13,23 +13,53 @@ interface CustomFieldModalProps {
 	editingField?: ServiceCustomField | null;
 }
 
+interface CustomFieldFormProps {
+	editingField: ServiceCustomField | null;
+	isSubmitting: boolean;
+	onSubmittingChange: (isSubmitting: boolean) => void;
+	onOpenChange: (open: boolean) => void;
+}
+
+// The form mounts with the dialog and is keyed by field, so its name starts from the field being edited.
 export const CustomFieldModal: React.FC<CustomFieldModalProps> = ({ open, onOpenChange, editingField }) => {
-	const [fieldName, setFieldName] = useState('');
 	const [isSubmitting, setIsSubmitting] = useState(false);
+
+	const handleOpenChange = (newOpen: boolean) => {
+		if (!newOpen && !isSubmitting) {
+			onOpenChange(false);
+		} else if (newOpen) {
+			onOpenChange(true);
+		}
+	};
+
+	return (
+		<Dialog open={open} onOpenChange={handleOpenChange}>
+			<DialogContent>
+				<CustomFieldForm
+					key={editingField?.id ?? 'new'}
+					editingField={editingField ?? null}
+					isSubmitting={isSubmitting}
+					onSubmittingChange={setIsSubmitting}
+					onOpenChange={onOpenChange}
+				/>
+			</DialogContent>
+		</Dialog>
+	);
+};
+
+const CustomFieldForm: React.FC<CustomFieldFormProps> = ({
+	editingField,
+	isSubmitting,
+	onSubmittingChange,
+	onOpenChange,
+}) => {
+	const [fieldName, setFieldName] = useState(editingField?.name ?? '');
 
 	const createCustomField = useCreateCustomField();
 	const updateCustomField = useUpdateCustomField();
 	const { toast } = useToast();
 
 	const isEditing = !!editingField;
-
-	useEffect(() => {
-		if (editingField) {
-			setFieldName(editingField.name);
-		} else {
-			setFieldName('');
-		}
-	}, [editingField, open]);
 
 	const handleSubmit = async (e: React.FormEvent) => {
 		e.preventDefault();
@@ -43,7 +73,7 @@ export const CustomFieldModal: React.FC<CustomFieldModalProps> = ({ open, onOpen
 			return;
 		}
 
-		setIsSubmitting(true);
+		onSubmittingChange(true);
 
 		try {
 			if (isEditing && editingField) {
@@ -70,68 +100,52 @@ export const CustomFieldModal: React.FC<CustomFieldModalProps> = ({ open, onOpen
 				variant: 'destructive',
 			});
 		} finally {
-			setIsSubmitting(false);
-		}
-	};
-
-	const handleOpenChange = (newOpen: boolean) => {
-		if (!newOpen && !isSubmitting) {
-			setFieldName('');
-			onOpenChange(false);
-		} else if (newOpen) {
-			onOpenChange(true);
+			onSubmittingChange(false);
 		}
 	};
 
 	return (
-		<Dialog open={open} onOpenChange={handleOpenChange}>
-			<DialogContent>
-				<DialogHeader>
-					<DialogTitle>{isEditing ? 'Edit Custom Field' : 'Create Custom Field'}</DialogTitle>
-					<DialogDescription>
-						{isEditing
-							? 'Update the name of this custom field.'
-							: 'Create a new custom field that can be used to store additional information for your services.'}
-					</DialogDescription>
-				</DialogHeader>
-				<form onSubmit={handleSubmit}>
-					<div className="space-y-4 py-4">
-						<div className="space-y-2">
-							<Label htmlFor="field-name">Field Name</Label>
-							<Input
-								id="field-name"
-								placeholder="e.g., Environment, Version, Owner"
-								value={fieldName}
-								onChange={(e) => setFieldName(e.target.value)}
-								disabled={isSubmitting}
-								autoFocus
-							/>
-							<p className="text-sm text-muted-foreground">
-								This name will be displayed when managing service custom fields.
-							</p>
-						</div>
-					</div>
-					<DialogFooter>
-						<Button
-							type="button"
-							variant="ghost"
-							onClick={() => onOpenChange(false)}
+		<>
+			<DialogHeader>
+				<DialogTitle>{isEditing ? 'Edit Custom Field' : 'Create Custom Field'}</DialogTitle>
+				<DialogDescription>
+					{isEditing
+						? 'Update the name of this custom field.'
+						: 'Create a new custom field that can be used to store additional information for your services.'}
+				</DialogDescription>
+			</DialogHeader>
+			<form onSubmit={handleSubmit}>
+				<div className="space-y-4 py-4">
+					<div className="space-y-2">
+						<Label htmlFor="field-name">Field Name</Label>
+						<Input
+							id="field-name"
+							placeholder="e.g., Environment, Version, Owner"
+							value={fieldName}
+							onChange={(e) => setFieldName(e.target.value)}
 							disabled={isSubmitting}
-						>
-							Cancel
-						</Button>
-						<Button type="submit" disabled={isSubmitting || !fieldName.trim()}>
-							{isSubmitting
-								? isEditing
-									? 'Updating...'
-									: 'Creating...'
-								: isEditing
-									? 'Update Field'
-									: 'Create Field'}
-						</Button>
-					</DialogFooter>
-				</form>
-			</DialogContent>
-		</Dialog>
+							autoFocus
+						/>
+						<p className="text-sm text-muted-foreground">
+							This name will be displayed when managing service custom fields.
+						</p>
+					</div>
+				</div>
+				<DialogFooter>
+					<Button type="button" variant="ghost" onClick={() => onOpenChange(false)} disabled={isSubmitting}>
+						Cancel
+					</Button>
+					<Button type="submit" disabled={isSubmitting || !fieldName.trim()}>
+						{isSubmitting
+							? isEditing
+								? 'Updating...'
+								: 'Creating...'
+							: isEditing
+								? 'Update Field'
+								: 'Create Field'}
+					</Button>
+				</DialogFooter>
+			</form>
+		</>
 	);
 };
