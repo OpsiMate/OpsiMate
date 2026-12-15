@@ -10,7 +10,7 @@ const tokenFor = (payload: Record<string, unknown>) =>
 	['eyJhbGciOiJIUzI1NiJ9', btoa(JSON.stringify(payload)).replace(/=+$/, ''), 'sig'].join('.');
 
 const openMenu = async (user: ReturnType<typeof userEvent.setup>) => {
-	await user.click(screen.getByRole('button', { name: 'Account menu' }));
+	await user.click(screen.getByRole('button', { name: 'noc.operator account menu' }));
 	return screen.findByRole('menu');
 };
 
@@ -35,7 +35,7 @@ describe('UserMenu', () => {
 				<UserMenu collapsed={false} />
 			</AllTheProviders>
 		);
-		const trigger = screen.getByRole('button', { name: 'Account menu' });
+		const trigger = screen.getByRole('button', { name: 'noc.operator account menu' });
 		expect(trigger).toHaveTextContent('N');
 		expect(trigger).toHaveTextContent('noc.operator');
 	});
@@ -91,7 +91,7 @@ describe('UserMenu', () => {
 				<UserMenu collapsed />
 			</AllTheProviders>
 		);
-		const trigger = screen.getByRole('button', { name: 'Account menu' });
+		const trigger = screen.getByRole('button', { name: 'noc.operator account menu' });
 		expect(trigger).toHaveTextContent('N');
 		expect(screen.getByText('noc.operator')).toHaveClass('sr-only');
 	});

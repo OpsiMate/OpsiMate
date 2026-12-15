@@ -17,7 +17,7 @@ export const UserMenuTrigger = forwardRef<HTMLButtonElement, UserMenuTriggerProp
 		<Button
 			ref={ref}
 			variant={isActive ? 'default' : 'ghost'}
-			aria-label="Account menu"
+			aria-label={`${handle} account menu`}
 			className={cn(
 				'gap-3 h-10 items-center group text-foreground hover:bg-muted hover:text-foreground',
 				collapsed ? 'w-10 justify-center p-0' : 'w-full justify-start px-3',

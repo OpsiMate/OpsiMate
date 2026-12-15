@@ -22,7 +22,12 @@ export const LeftSidebar = ({ collapsed }: LeftSidebarProps) => {
 	const showIntegrations = isEditor();
 	const showSettings = isAdmin();
 	return (
-		<div className={cn('w-full bg-background flex flex-col h-full overflow-hidden', collapsed && 'items-center')}>
+		<div
+			className={cn(
+				'w-full bg-background flex flex-col h-full overflow-x-hidden overflow-y-auto',
+				collapsed && 'items-center'
+			)}
+		>
 			<PreserveQueryLink
 				to={ROUTES.home}
 				className={cn(
