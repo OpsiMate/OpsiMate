@@ -1,13 +1,7 @@
 import { render, screen } from '@testing-library/react';
 import { describe, expect, test } from 'vitest';
-import {
-	bundledFlagCount,
-	containsFlag,
-	flagEmojiToCode,
-	flagUrlFor,
-	splitFlags,
-	TextWithFlags,
-} from './TextWithFlags';
+import { TextWithFlags } from './TextWithFlags';
+import { bundledFlagCount, containsFlag, flagEmojiToCode, flagUrlFor, splitFlags } from './TextWithFlags.utils';
 
 // Windows renders flag emoji as two boxed letters; this component draws the flag from a
 // bundled SVG instead. The contract: text is split correctly, the SVG is the right
