@@ -1,5 +1,5 @@
 import { Logger, SecretMetadata, SecretType } from '@OpsiMate/shared';
-import { useEffect, useId, useState } from 'react';
+import { useId, useState } from 'react';
 import { useToast } from '../hooks/use-toast';
 import { updateSecretOnServer } from '../lib/sslKeys';
 import { Button } from './ui/button';
@@ -18,7 +18,22 @@ interface EditSecretDialogProps {
 	onSuccess: () => void;
 }
 
-export const EditSecretDialog = ({ secret, open, onClose, onSuccess }: EditSecretDialogProps) => {
+interface EditSecretFormProps {
+	secret: SecretMetadata;
+	onClose: () => void;
+	onSuccess: () => void;
+}
+
+// The form mounts with the dialog and is keyed by secret, so its fields start from the secret being edited.
+export const EditSecretDialog = ({ secret, open, onClose, onSuccess }: EditSecretDialogProps) => (
+	<Dialog open={open} onOpenChange={onClose}>
+		<DialogContent className="sm:max-w-[425px]">
+			<EditSecretForm key={secret.id} secret={secret} onClose={onClose} onSuccess={onSuccess} />
+		</DialogContent>
+	</Dialog>
+);
+
+const EditSecretForm = ({ secret, onClose, onSuccess }: EditSecretFormProps) => {
 	const secretTypeId = useId();
 	const [displayName, setDisplayName] = useState(secret.name);
 	const [secretType, setSecretType] = useState<SecretType>(secret.type);
@@ -26,16 +41,6 @@ export const EditSecretDialog = ({ secret, open, onClose, onSuccess }: EditSecre
 	const [isFileValid, setIsFileValid] = useState<boolean | null>(null);
 	const [updating, setUpdating] = useState(false);
 	const { toast } = useToast();
-
-	// Reset form when dialog opens/closes or secret changes
-	useEffect(() => {
-		if (open) {
-			setDisplayName(secret.name);
-			setSecretType(secret.type);
-			setSelectedFile(null);
-			setIsFileValid(null);
-		}
-	}, [open, secret]);
 
 	const handleFile = async (file: File) => {
 		// todo: implement file validation
@@ -93,61 +98,57 @@ export const EditSecretDialog = ({ secret, open, onClose, onSuccess }: EditSecre
 	};
 
 	return (
-		<Dialog open={open} onOpenChange={onClose}>
-			<DialogContent className="sm:max-w-[425px]">
-				<DialogHeader>
-					<DialogTitle>Edit Secret</DialogTitle>
-					<DialogDescription>
-						Update the secret name, type, or upload a new file. Leave the file field empty to keep the
-						current file.
-					</DialogDescription>
-				</DialogHeader>
-				<div className="space-y-3">
-					<div className="space-y-2">
-						<Label htmlFor="secret-name">Secret name</Label>
-						<Input
-							id="secret-name"
-							placeholder="My SSH Key"
-							value={displayName}
-							onChange={(e) => setDisplayName(e.target.value)}
-						/>
-					</div>
-					<div className="space-y-2">
-						<Label htmlFor={secretTypeId}>Type</Label>
-						<Select value={secretType} onValueChange={(value) => setSecretType(value as SecretType)}>
-							<SelectTrigger id={secretTypeId}>
-								<SelectValue placeholder="Select type" />
-							</SelectTrigger>
-							<SelectContent>
-								<SelectItem value={SecretType.SSH}>SSH Key</SelectItem>
-								<SelectItem value={SecretType.KUBECONFIG}>Kubeconfig</SelectItem>
-							</SelectContent>
-						</Select>
-					</div>
-					<div className="space-y-2">
-						<Label htmlFor="secret-upload">New file (optional)</Label>
-						<FileDropzone
-							id="secret-upload"
-							accept="*"
-							loading={updating}
-							onFile={handleFile}
-							multiple={false}
-						/>
-						{selectedFile && <p className="text-sm text-muted-foreground">Selected: {selectedFile.name}</p>}
-						{!selectedFile && (
-							<p className="text-sm text-muted-foreground">Current file: {secret.fileName}</p>
-						)}
-					</div>
+		<>
+			<DialogHeader>
+				<DialogTitle>Edit Secret</DialogTitle>
+				<DialogDescription>
+					Update the secret name, type, or upload a new file. Leave the file field empty to keep the current
+					file.
+				</DialogDescription>
+			</DialogHeader>
+			<div className="space-y-3">
+				<div className="space-y-2">
+					<Label htmlFor="secret-name">Secret name</Label>
+					<Input
+						id="secret-name"
+						placeholder="My SSH Key"
+						value={displayName}
+						onChange={(e) => setDisplayName(e.target.value)}
+					/>
 				</div>
-				<DialogFooter>
-					<Button type="button" variant="outline" onClick={handleCancel} disabled={updating}>
-						Cancel
-					</Button>
-					<Button type="button" onClick={handleSave} disabled={updating || !displayName.trim()}>
-						{updating ? 'Updating...' : 'Update Secret'}
-					</Button>
-				</DialogFooter>
-			</DialogContent>
-		</Dialog>
+				<div className="space-y-2">
+					<Label htmlFor={secretTypeId}>Type</Label>
+					<Select value={secretType} onValueChange={(value) => setSecretType(value as SecretType)}>
+						<SelectTrigger id={secretTypeId}>
+							<SelectValue placeholder="Select type" />
+						</SelectTrigger>
+						<SelectContent>
+							<SelectItem value={SecretType.SSH}>SSH Key</SelectItem>
+							<SelectItem value={SecretType.KUBECONFIG}>Kubeconfig</SelectItem>
+						</SelectContent>
+					</Select>
+				</div>
+				<div className="space-y-2">
+					<Label htmlFor="secret-upload">New file (optional)</Label>
+					<FileDropzone
+						id="secret-upload"
+						accept="*"
+						loading={updating}
+						onFile={handleFile}
+						multiple={false}
+					/>
+					{selectedFile && <p className="text-sm text-muted-foreground">Selected: {selectedFile.name}</p>}
+					{!selectedFile && <p className="text-sm text-muted-foreground">Current file: {secret.fileName}</p>}
+				</div>
+			</div>
+			<DialogFooter>
+				<Button type="button" variant="outline" onClick={handleCancel} disabled={updating}>
+					Cancel
+				</Button>
+				<Button type="button" onClick={handleSave} disabled={updating || !displayName.trim()}>
+					{updating ? 'Updating...' : 'Update Secret'}
+				</Button>
+			</DialogFooter>
+		</>
 	);
 };

@@ -16,20 +16,27 @@ interface EditUserModalProps {
 	onUserUpdated: (updatedUser: User) => void;
 }
 
-export const EditUserModal: React.FC<EditUserModalProps> = ({ user, isOpen, onClose, onUserUpdated }) => {
-	const [fullName, setFullName] = useState(user?.fullName || '');
-	const [username, setUsername] = useState(user?.username || '');
-	const [email, setEmail] = useState(user?.email || '');
-	const [saving, setSaving] = useState(false);
-	const { errors, generalError, clearErrors, handleApiResponse } = useFormErrors();
+interface EditUserFormProps {
+	user: User | null;
+	onClose: () => void;
+	onUserUpdated: (updatedUser: User) => void;
+}
 
-	React.useEffect(() => {
-		if (user) {
-			setFullName(user.fullName);
-			setUsername(user.username);
-			setEmail(user.email ?? '');
-		}
-	}, [user]);
+// The form mounts with the dialog and is keyed by user, so its fields start from the user being edited.
+export const EditUserModal: React.FC<EditUserModalProps> = ({ user, isOpen, onClose, onUserUpdated }) => (
+	<Dialog open={isOpen} onOpenChange={onClose}>
+		<DialogContent>
+			<EditUserForm key={user?.id ?? 'none'} user={user} onClose={onClose} onUserUpdated={onUserUpdated} />
+		</DialogContent>
+	</Dialog>
+);
+
+const EditUserForm: React.FC<EditUserFormProps> = ({ user, onClose, onUserUpdated }) => {
+	const [fullName, setFullName] = useState(user?.fullName ?? '');
+	const [username, setUsername] = useState(user?.username ?? '');
+	const [email, setEmail] = useState(user?.email ?? '');
+	const [saving, setSaving] = useState(false);
+	const { errors, generalError, handleApiResponse, clearErrors } = useFormErrors();
 
 	const handleSave = useCallback(async () => {
 		if (!user) return;
@@ -61,11 +68,6 @@ export const EditUserModal: React.FC<EditUserModalProps> = ({ user, isOpen, onCl
 		}
 	}, [user, fullName, username, email, clearErrors, handleApiResponse, onUserUpdated, onClose]);
 
-	const handleClose = useCallback(() => {
-		clearErrors();
-		onClose();
-	}, [clearErrors, onClose]);
-
 	const handleSubmit = (e: React.FormEvent) => {
 		e.preventDefault();
 		if (saving || !fullName.trim() || !username.trim()) return;
@@ -73,82 +75,80 @@ export const EditUserModal: React.FC<EditUserModalProps> = ({ user, isOpen, onCl
 	};
 
 	return (
-		<Dialog open={isOpen} onOpenChange={handleClose}>
-			<DialogContent>
-				<DialogHeader>
-					<DialogTitle>Edit User</DialogTitle>
-					<DialogDescription>
-						Update user information. A renamed username or changed email is what the user signs in with from
-						now on.
-					</DialogDescription>
-				</DialogHeader>
+		<>
+			<DialogHeader>
+				<DialogTitle>Edit User</DialogTitle>
+				<DialogDescription>
+					Update user information. A renamed username or changed email is what the user signs in with from now
+					on.
+				</DialogDescription>
+			</DialogHeader>
 
-				{generalError && <ErrorAlert message={generalError} />}
+			{generalError && <ErrorAlert message={generalError} />}
 
-				<form onSubmit={handleSubmit} className="space-y-4">
-					<div className="space-y-2">
-						<Label htmlFor="edit-fullName">Full Name</Label>
-						<Input
-							id="edit-fullName"
-							value={fullName}
-							onChange={(e) => setFullName(e.target.value)}
-							placeholder="John Doe"
-						/>
-					</div>
+			<form onSubmit={handleSubmit} className="space-y-4">
+				<div className="space-y-2">
+					<Label htmlFor="edit-fullName">Full Name</Label>
+					<Input
+						id="edit-fullName"
+						value={fullName}
+						onChange={(e) => setFullName(e.target.value)}
+						placeholder="John Doe"
+					/>
+				</div>
 
-					<div className="space-y-2">
-						<Label htmlFor="edit-username">Username</Label>
-						<Input
-							id="edit-username"
-							value={username}
-							onChange={(e) => setUsername(e.target.value.toLowerCase())}
-							placeholder="john.doe"
-							minLength={USERNAME_MIN_LENGTH}
-							maxLength={USERNAME_MAX_LENGTH}
-							pattern={USERNAME_HTML_PATTERN}
-							title={USERNAME_RULES}
-							aria-invalid={!!errors.username}
-							disabled={user?.authSource === 'ldap'}
-						/>
-						{errors.username && (
-							<p className="text-xs text-destructive" role="alert">
-								{errors.username}
-							</p>
-						)}
-					</div>
+				<div className="space-y-2">
+					<Label htmlFor="edit-username">Username</Label>
+					<Input
+						id="edit-username"
+						value={username}
+						onChange={(e) => setUsername(e.target.value.toLowerCase())}
+						placeholder="john.doe"
+						minLength={USERNAME_MIN_LENGTH}
+						maxLength={USERNAME_MAX_LENGTH}
+						pattern={USERNAME_HTML_PATTERN}
+						title={USERNAME_RULES}
+						aria-invalid={!!errors.username}
+						disabled={user?.authSource === 'ldap'}
+					/>
+					{errors.username && (
+						<p className="text-xs text-destructive" role="alert">
+							{errors.username}
+						</p>
+					)}
+				</div>
 
-					<div className="space-y-2">
-						<Label htmlFor="edit-email">Email (optional)</Label>
-						<Input
-							id="edit-email"
-							type="email"
-							value={email}
-							onChange={(e) => setEmail(e.target.value)}
-							placeholder="john@example.com"
-							disabled={user?.authSource === 'ldap'}
-						/>
-						{errors.email && (
-							<p className="text-xs text-destructive" role="alert">
-								{errors.email}
-							</p>
-						)}
-						{user?.authSource === 'ldap' && (
-							<p className="text-xs text-muted-foreground">
-								Signs in through LDAP: the username and email come from the directory.
-							</p>
-						)}
-					</div>
+				<div className="space-y-2">
+					<Label htmlFor="edit-email">Email (optional)</Label>
+					<Input
+						id="edit-email"
+						type="email"
+						value={email}
+						onChange={(e) => setEmail(e.target.value)}
+						placeholder="john@example.com"
+						disabled={user?.authSource === 'ldap'}
+					/>
+					{errors.email && (
+						<p className="text-xs text-destructive" role="alert">
+							{errors.email}
+						</p>
+					)}
+					{user?.authSource === 'ldap' && (
+						<p className="text-xs text-muted-foreground">
+							Signs in through LDAP: the username and email come from the directory.
+						</p>
+					)}
+				</div>
 
-					<DialogFooter>
-						<Button type="button" variant="ghost" onClick={handleClose} disabled={saving}>
-							Cancel
-						</Button>
-						<Button type="submit" disabled={saving || !fullName.trim() || !username.trim()}>
-							{saving ? 'Saving...' : 'Save Changes'}
-						</Button>
-					</DialogFooter>
-				</form>
-			</DialogContent>
-		</Dialog>
+				<DialogFooter>
+					<Button type="button" variant="ghost" onClick={onClose} disabled={saving}>
+						Cancel
+					</Button>
+					<Button type="submit" disabled={saving || !fullName.trim() || !username.trim()}>
+						{saving ? 'Saving...' : 'Save Changes'}
+					</Button>
+				</DialogFooter>
+			</form>
+		</>
 	);
 };

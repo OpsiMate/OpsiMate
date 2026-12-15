@@ -1,5 +1,6 @@
 import userEvent from '@testing-library/user-event';
 import { Role } from '@OpsiMate/shared';
+import type React from 'react';
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { EditUserModal } from '@/components/EditUserModal';
 import { apiRequest } from '@/lib/api';
@@ -11,6 +12,18 @@ import { render, screen, waitFor } from './test-utils';
 // form now, so Enter submits through the Save button and Escape is left to the Dialog.
 
 vi.mock('@/lib/api', () => ({ apiRequest: vi.fn() }));
+// Records the value of every text input as it renders, to catch a previous record's value shown for a frame.
+const { renderedValues } = vi.hoisted(() => ({ renderedValues: [] as string[] }));
+
+vi.mock('@/components/ui/input', async (importOriginal) => {
+	const actual = await importOriginal<typeof import('@/components/ui/input')>();
+	const { forwardRef } = await import('react');
+	const Input = forwardRef<HTMLInputElement, React.ComponentProps<'input'>>((props, ref) => {
+		renderedValues.push(String(props.value));
+		return <actual.Input ref={ref} {...props} />;
+	});
+	return { Input };
+});
 
 const mockedApiRequest = vi.mocked(apiRequest);
 
@@ -19,6 +32,15 @@ const user: User = {
 	username: 'dana',
 	email: 'dana@example.com',
 	fullName: 'Dana Scully',
+	role: Role.Viewer,
+	createdAt: '2026-01-01T00:00:00.000Z',
+};
+
+const otherUser: User = {
+	id: 8,
+	username: 'fox',
+	email: 'fox@example.com',
+	fullName: 'Fox Mulder',
 	role: Role.Viewer,
 	createdAt: '2026-01-01T00:00:00.000Z',
 };
@@ -83,5 +105,29 @@ describe('EditUserModal keyboard', () => {
 
 		expect(mockedApiRequest).not.toHaveBeenCalled();
 		expect(onClose).not.toHaveBeenCalled();
+	});
+});
+
+describe('EditUserModal reopening', () => {
+	test('shows the user being edited from the first render', () => {
+		const onClose = vi.fn();
+		const onUserUpdated = vi.fn();
+		const { rerender } = render(
+			<EditUserModal user={user} isOpen onClose={onClose} onUserUpdated={onUserUpdated} />
+		);
+		rerender(<EditUserModal user={user} isOpen={false} onClose={onClose} onUserUpdated={onUserUpdated} />);
+		renderedValues.length = 0;
+
+		rerender(<EditUserModal user={otherUser} isOpen onClose={onClose} onUserUpdated={onUserUpdated} />);
+
+		expect(renderedValues).not.toContain('Dana Scully');
+		expect(screen.getByLabelText('Full Name')).toHaveValue('Fox Mulder');
+		expect(screen.getByLabelText('Username')).toHaveValue('fox');
+
+		renderedValues.length = 0;
+		rerender(<EditUserModal user={user} isOpen onClose={onClose} onUserUpdated={onUserUpdated} />);
+
+		expect(renderedValues).not.toContain('Fox Mulder');
+		expect(screen.getByLabelText('Full Name')).toHaveValue('Dana Scully');
 	});
 });
