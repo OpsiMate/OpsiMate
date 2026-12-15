@@ -51,7 +51,6 @@ import {
 	Palette,
 	Search,
 	WrapText,
-	X,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertsFilterPanel } from '.';
@@ -472,19 +471,16 @@ const Alerts = () => {
 		return updatedAlert || selectedAlert;
 	}, [selectedAlert, allAlerts]);
 
-	const {
-		lastRefresh: lastRefreshActive,
-		isRefreshing: isRefreshingActive,
-		handleManualRefresh: handleManualRefreshActive,
-	} = useAlertsRefresh(refetch, { isFetching: isFetchingActive, isError: isErrorActive });
+	const { isRefreshing: isRefreshingActive, handleManualRefresh: handleManualRefreshActive } = useAlertsRefresh(
+		refetch,
+		{ isFetching: isFetchingActive, isError: isErrorActive }
+	);
 
-	const {
-		lastRefresh: lastRefreshResolved,
-		isRefreshing: isRefreshingResolved,
-		handleManualRefresh: handleManualRefreshResolved,
-	} = useAlertsRefresh(refetchResolved, { isFetching: isFetchingResolved, isError: isErrorResolved });
+	const { isRefreshing: isRefreshingResolved, handleManualRefresh: handleManualRefreshResolved } = useAlertsRefresh(
+		refetchResolved,
+		{ isFetching: isFetchingResolved, isError: isErrorResolved }
+	);
 
-	const lastRefresh = activeTab === AlertTab.Resolved ? lastRefreshResolved : lastRefreshActive;
 	const isRefreshing =
 		activeTab === AlertTab.Active
 			? isRefreshingActive
@@ -501,7 +497,7 @@ const Alerts = () => {
 						handleManualRefreshResolved();
 					};
 
-	const { visibleColumns, columnOrder, handleColumnToggle, allColumnLabels, enabledTagKeys } = useColumnManagement({
+	const { visibleColumns, columnOrder, handleColumnToggle, allColumnLabels } = useColumnManagement({
 		tagKeys,
 		visibleColumns: dashboardState.visibleColumns,
 		columnOrder: dashboardState.columnOrder,
@@ -1395,7 +1391,6 @@ const Alerts = () => {
 									onSaveAs={dashboardState.id ? () => setShowSaveAs(true) : undefined}
 									onSettingsClick={() => setShowDashboardSettings(true)}
 									isRefreshing={isRefreshing}
-									lastRefresh={lastRefresh}
 									onRefresh={handleManualRefresh}
 									dashboards={dashboards}
 									onDashboardSelect={handleDashboardSelect}

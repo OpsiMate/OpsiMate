@@ -730,7 +730,6 @@ export const AlertsTable = ({
 									isResolved={isResolved}
 									severityColors={severityColors}
 									actionsColumnWidth={actionsColumnWidth}
-									isDragging={isDragging}
 									onDragStart={handleDragStart}
 									onDragEnter={handleDragEnter}
 									onDragEnd={() => handleDragEnd(handleSelectAlert)}

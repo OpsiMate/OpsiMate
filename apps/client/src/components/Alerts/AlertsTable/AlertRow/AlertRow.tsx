@@ -50,7 +50,6 @@ export interface AlertRowProps {
 	dragAndDrop?: boolean;
 	onSelectAlerts?: (alerts: Alert[]) => void;
 	isResolved?: boolean;
-	isDragging?: boolean;
 	// Tint the whole row by alert severity (the table's "severity colors" toggle).
 	severityColors?: boolean;
 	// Wrap cell content onto new lines instead of truncating (the "expand rows" toggle).
@@ -59,7 +58,6 @@ export interface AlertRowProps {
 	actionsColumnWidth?: string;
 	onDragStart?: (alert: Alert, e: React.MouseEvent) => void;
 	onDragEnter?: (alert: Alert) => void;
-	onDragEnd?: () => void;
 }
 
 export const AlertRow = ({
@@ -80,13 +78,11 @@ export const AlertRow = ({
 	dragAndDrop = false,
 	onSelectAlerts,
 	isResolved = false,
-	isDragging = false,
 	severityColors = false,
 	expandRows = false,
 	actionsColumnWidth,
 	onDragStart,
 	onDragEnter,
-	onDragEnd,
 }: AlertRowProps) => {
 	// Selection from anywhere on the row: Cmd/Ctrl + press starts the same drag selection
 	// as the checkbox column — release in place toggles the row, drag selects every row

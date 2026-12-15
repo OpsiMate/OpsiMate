@@ -2,18 +2,11 @@ import { UserInfo } from '@/hooks/queries/users';
 import { MEMBER_SELECTION_STATE, MemberSelectionState } from './AlertsTable.constants';
 import { formatDateTime, formatTime, isSameLocalDay } from '@/lib/datetime';
 import { Alert, getAlertGroupValue, groupKeySegment, searchAlerts, sortAlertsBy } from '@OpsiMate/shared';
-import { extractTagKeyFromColumnId, isTagKeyColumn } from '@/types';
 import { AlertSortField, FlatGroupItem, GroupNode, GroupStatus, SortDirection } from './AlertsTable.types';
 
 // Search lives in @OpsiMate/shared (searchAlerts) so a server-side search matches this
 // table's semantics field for field.
 export const filterAlerts = (alerts: Alert[], searchTerm: string): Alert[] => searchAlerts(alerts, searchTerm);
-
-const getTagKeyValue = (alert: Alert, columnId: string): string => {
-	const tagKey = extractTagKeyFromColumnId(columnId);
-	if (!tagKey) return '';
-	return alert.tags?.[tagKey] || '';
-};
 
 // Sorting lives in @OpsiMate/shared (sortAlertsBy) so server-side pages are ordered
 // exactly as this table would order them; equal keys tiebreak on id, which keeps row
