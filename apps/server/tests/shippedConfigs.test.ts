@@ -24,6 +24,10 @@ import { DEFAULT_API_TOKEN } from '../src/config/config.ts';
 
 const repoRoot = path.resolve(__dirname, '../../..');
 
+interface ShippedConfig {
+	security?: { api_token?: string };
+}
+
 interface WelcomeTemplate {
 	subject?: string;
 }
@@ -127,10 +131,7 @@ describe('shipped YAML configs', () => {
 	// planned, announced change, not this test; what this guards against is a
 	// *different* literal sneaking in that nobody knows to change.
 	test('default-config.yml ships the known default api_token, not some other literal', () => {
-		const parsed = yaml.load(fs.readFileSync(path.join(repoRoot, 'default-config.yml'), 'utf8')) as Record<
-			string,
-			any
-		>;
+		const parsed = yaml.load(fs.readFileSync(path.join(repoRoot, 'default-config.yml'), 'utf8')) as ShippedConfig;
 		expect(parsed.security?.api_token).toBe(DEFAULT_API_TOKEN);
 	});
 
