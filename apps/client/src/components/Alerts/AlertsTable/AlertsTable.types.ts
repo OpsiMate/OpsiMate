@@ -83,6 +83,8 @@ export interface AlertsTableProps {
 	// Optional caption rendered flush at the top of the table container (e.g. a section
 	// title + count), so callers don't need a separate header row above the table.
 	heading?: ReactNode;
+	// Extra classes for the caption band (e.g. a tint that marks which section this is).
+	headingClassName?: string;
 }
 
 export interface SortConfig {

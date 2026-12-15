@@ -10,6 +10,18 @@ const TONE_CLASS: Record<PaneTone, string> = {
 	emerald: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border-emerald-500/30',
 };
 
+// The caption band is tinted with the pane's tone so the boundary between the two
+// sections is seen at a glance, not inferred from a gap — operators scanning fast were
+// reading straight past the split.
+const BAND_CLASS: Record<PaneTone, string> = {
+	amber: 'bg-amber-500/15 border-b-amber-500/40 dark:bg-amber-500/20',
+	emerald: 'bg-emerald-500/15 border-b-emerald-500/40 dark:bg-emerald-500/20',
+};
+const TITLE_CLASS: Record<PaneTone, string> = {
+	amber: 'text-amber-900 dark:text-amber-200',
+	emerald: 'text-emerald-900 dark:text-emerald-200',
+};
+
 // Compact "Title 428" caption rendered inside the table (via AlertsTable's `heading` prop)
 // so the split panes don't need a separate header row above the table.
 
@@ -21,7 +33,7 @@ interface PaneHeadingProps {
 
 const PaneHeading = ({ title, count, tone }: PaneHeadingProps) => (
 	<>
-		<span className="text-sm font-bold uppercase tracking-wide text-foreground">{title}</span>
+		<span className={cn('text-sm font-bold uppercase tracking-wide', TITLE_CLASS[tone])}>{title}</span>
 		<Badge variant="outline" className={cn('h-5 px-1.5 text-[11px]', TONE_CLASS[tone])}>
 			{count}
 		</Badge>
@@ -44,6 +56,7 @@ interface AssignmentPaneProps {
 
 interface HeadingSlotProps {
 	heading?: ReactNode;
+	headingClassName?: string;
 }
 // One pane of the split-by-assignment view. When it has alerts it renders the table with the
 // count caption injected; when empty it shows the same caption over a short message so both
@@ -67,7 +80,9 @@ export const AssignmentPane = ({
 				ref={setNodeRef}
 				className={cn('h-full min-w-0 flex flex-col min-h-0 border rounded-lg overflow-hidden', dropClass)}
 			>
-				<div className="flex items-center gap-2 px-3 py-1.5 border-b shrink-0 bg-muted/30">{heading}</div>
+				<div className={cn('flex items-center gap-2 px-3 py-1.5 border-b shrink-0', BAND_CLASS[tone])}>
+					{heading}
+				</div>
 				<div className="flex-1 flex items-center justify-center p-6 text-center text-sm text-muted-foreground">
 					{emptyText ?? 'No alerts.'}
 				</div>
@@ -76,7 +91,7 @@ export const AssignmentPane = ({
 	}
 
 	const table = isValidElement(children)
-		? cloneElement(children as ReactElement<HeadingSlotProps>, { heading })
+		? cloneElement(children as ReactElement<HeadingSlotProps>, { heading, headingClassName: BAND_CLASS[tone] })
 		: children;
 
 	return (
