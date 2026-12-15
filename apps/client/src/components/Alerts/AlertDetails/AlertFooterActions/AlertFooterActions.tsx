@@ -48,7 +48,7 @@ export const AlertFooterActions = ({
 				<Tooltip>
 					<TooltipTrigger asChild>
 						<span className="inline-flex" tabIndex={0}>
-							<Button variant="outline" size="sm" className="w-full gap-2" disabled>
+							<Button variant="success" size="sm" className="w-full gap-2" disabled>
 								<CheckCircle2 className="h-3 w-3" />
 								Resolve
 							</Button>
@@ -57,7 +57,7 @@ export const AlertFooterActions = ({
 					<TooltipContent>{AUTO_FIX_RESOLVE_REFUSED}</TooltipContent>
 				</Tooltip>
 			) : (
-				<Button variant="outline" size="sm" className="gap-2" onClick={() => onDelete?.(alert.id)}>
+				<Button variant="success" size="sm" className="gap-2" onClick={() => onDelete?.(alert.id)}>
 					<CheckCircle2 className="h-3 w-3" />
 					Resolve
 				</Button>

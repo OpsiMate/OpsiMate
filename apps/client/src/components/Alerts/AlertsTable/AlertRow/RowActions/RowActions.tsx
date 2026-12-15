@@ -116,7 +116,11 @@ export const RowActions = ({
 						// A disabled item takes no pointer events, so the reason rides on a
 						// wrapper that does.
 						<div title={autoFixed ? AUTO_FIX_RESOLVE_REFUSED : undefined}>
-							<DropdownMenuItem onClick={handleResolve} disabled={autoFixed}>
+							<DropdownMenuItem
+								onClick={handleResolve}
+								disabled={autoFixed}
+								className="text-emerald-700 dark:text-emerald-400 data-highlighted:bg-emerald-500/10 data-highlighted:text-emerald-700 dark:data-highlighted:text-emerald-300"
+							>
 								<CheckCircle2 className="mr-2 h-3 w-3" />
 								Resolve
 								{autoFixed && <span className="ml-2 text-xs text-muted-foreground">auto fix</span>}

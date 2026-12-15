@@ -108,7 +108,7 @@ export const AlertsSelectionBar = ({
 					<Tooltip>
 						<TooltipTrigger asChild>
 							<span className="inline-flex" tabIndex={0}>
-								<Button variant="outline" size="sm" disabled className="gap-1.5">
+								<Button variant="success" size="sm" disabled className="gap-1.5">
 									<CheckCircle2 className="h-3.5 w-3.5" />
 									Resolve
 								</Button>
@@ -123,7 +123,7 @@ export const AlertsSelectionBar = ({
 				)}
 				{onResolveAll && autoFixedCount === 0 && (
 					<Button
-						variant="outline"
+						variant="success"
 						size="sm"
 						onClick={onResolveAll}
 						disabled={actionsDisabled}
