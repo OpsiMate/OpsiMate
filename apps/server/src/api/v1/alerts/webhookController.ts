@@ -17,7 +17,7 @@ import {
 import { isZodError } from '../../../utils/isZodError.ts';
 import { MS_PER_SECOND } from '../../../utils/time.ts';
 
-const logger: Logger = new Logger('api/v1/alerts/webhookController');
+const logger: Logger = new Logger('api/v1/alerts/controller');
 
 interface UptimeKumaNotice {
 	kind: 'certificate' | 'domain' | 'notice';
