@@ -125,12 +125,7 @@ describe('knownFilterValues', () => {
 		};
 		// Static values come first in enum order, duplicates are dropped, and the
 		// facet-only Custom value is retained after them.
-		expect(knownFilterValues('severity', severityFacets)).toEqual([
-			'Critical',
-			'Warning',
-			'Info',
-			'Custom',
-		]);
+		expect(knownFilterValues('severity', severityFacets)).toEqual(['Critical', 'Warning', 'Info', 'Custom']);
 		expect(knownFilterValues('status', facets)).toEqual(['Firing', 'Muted', 'Silenced', 'Resolved']);
 	});
 
