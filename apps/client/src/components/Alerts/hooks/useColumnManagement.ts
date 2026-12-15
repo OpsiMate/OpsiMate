@@ -1,4 +1,4 @@
-import { getTagKeyColumnId, isTagKeyColumn, TagKeyInfo } from '@/types';
+import { getTagKeyColumnId, TagKeyInfo } from '@/types';
 import { useCallback, useMemo } from 'react';
 import { ACTIONS_COLUMN, DEFAULT_COLUMN_ORDER, DEFAULT_VISIBLE_COLUMNS } from '../AlertsTable/AlertsTable.constants';
 

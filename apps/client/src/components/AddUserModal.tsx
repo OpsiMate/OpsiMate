@@ -6,6 +6,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '.
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from './ui/dialog';
 import { apiRequest } from '../lib/api';
 import {
+	Logger,
 	Role,
 	USERNAME_HTML_PATTERN,
 	USERNAME_MAX_LENGTH,
@@ -15,6 +16,8 @@ import {
 import { User } from '../types';
 import { ErrorAlert } from './ErrorAlert';
 import { useFormErrors } from '../hooks/useFormErrors';
+
+const logger = new Logger('AddUserModal');
 
 interface AddUserModalProps {
 	isOpen: boolean;
@@ -71,6 +74,7 @@ export const AddUserModal = ({ isOpen, onClose, onUserCreated }: AddUserModalPro
 				handleApiResponse(response);
 			}
 		} catch (error) {
+			logger.error('Failed to create user', error);
 			handleApiResponse({
 				success: false,
 				error: 'Failed to create user',

@@ -1,6 +1,6 @@
 import { ActiveFilters, FilterFacets, FilterPanel, FilterPanelConfig } from '@/components/shared';
 import { useUsers } from '@/hooks/queries/users';
-import { extractTagKeyFromColumnId, getTagKeyColumnId, isTagKeyColumn, TagKeyInfo } from '@/types';
+import { getTagKeyColumnId, TagKeyInfo } from '@/types';
 import { AlertFacetsResponse } from '@/lib/api';
 import { Alert, getAlertFilterFieldValue } from '@OpsiMate/shared';
 import { useMemo } from 'react';

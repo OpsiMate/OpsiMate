@@ -7,21 +7,23 @@ import {
 	DialogHeader,
 	DialogTitle,
 } from '@/components/ui/dialog';
-import { LabeledField } from '@/components/ui/labeled-field';
 import { useToast } from '@/hooks/use-toast';
 import { usePreviewAction, useRunAction } from '@/hooks/queries/actions';
 import { Action, ActionOverrides, ActionPreview, Alert, HttpActionConfig } from '@OpsiMate/shared';
 import { Loader2, Send } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ActionTypeIcon } from '@/components/Actions/ActionTypeIcon';
-import { SendFieldsForm } from './SendFieldsForm';
+import { HttpPreviewFields, JiraPreviewFields, SlackPreviewFields, TeamsPreviewFields } from './ActionPreviewFields';
 import { getAtPath, setAtPath } from '@/lib/jsonFields';
+
+const httpConfigOf = (action: Action | null): HttpActionConfig | null =>
+	action?.type === 'http' ? (action.config as HttpActionConfig) : null;
 
 // A chosen field whose variable this alert has no value for ({{label.priority}} with no
 // such tag) renders as that placeholder, literally. The sender is about to type it in,
 // so it starts empty rather than making them delete the braces first.
 const clearUnresolvedFields = (body: string, action: Action): string => {
-	const fields = action.type === 'http' ? ((action.config as HttpActionConfig).editableFields ?? []) : [];
+	const fields = httpConfigOf(action)?.editableFields ?? [];
 	if (fields.length === 0) return body;
 	let parsed: unknown;
 	try {
@@ -47,14 +49,6 @@ interface ActionSendDialogProps {
 	alert: Alert;
 }
 
-const hostOf = (url: string): string => {
-	try {
-		return new URL(url).host;
-	} catch {
-		return url;
-	}
-};
-
 export const ActionSendDialog = ({ open, onOpenChange, action, alert }: ActionSendDialogProps) => {
 	const { toast } = useToast();
 	const previewMutation = usePreviewAction();
@@ -77,17 +71,23 @@ export const ActionSendDialog = ({ open, onOpenChange, action, alert }: ActionSe
 		previewMutation
 			.mutateAsync({ id: action.id, alert })
 			.then((p) => {
+				if (!p) throw new Error('Failed to build preview');
 				setPreview(p);
-				if (p.type === 'slack') {
-					setMessage(p.message);
-				} else if (p.type === 'teams') {
-					setTitle(p.title);
-					setMessage(p.message);
-				} else if (p.type === 'jira') {
-					setSummary(p.summary);
-					setDescription(p.description);
-				} else if (p.type === 'http') {
-					setBody(clearUnresolvedFields(p.body, action));
+				switch (p.type) {
+					case 'slack':
+						setMessage(p.message);
+						break;
+					case 'teams':
+						setTitle(p.title);
+						setMessage(p.message);
+						break;
+					case 'jira':
+						setSummary(p.summary);
+						setDescription(p.description);
+						break;
+					case 'http':
+						setBody(clearUnresolvedFields(p.body, action));
+						break;
 				}
 			})
 			.catch((err) => setError(err instanceof Error ? err.message : 'Failed to build preview'));
@@ -115,6 +115,7 @@ export const ActionSendDialog = ({ open, onOpenChange, action, alert }: ActionSe
 		if (!action) return;
 		try {
 			const result = await runMutation.mutateAsync({ id: action.id, alert, overrides: buildOverrides() });
+			if (!result) throw new Error('Unknown error');
 			toast({
 				title: result.ok ? `${action.name} sent` : `${action.name} failed`,
 				description: result.message,
@@ -131,27 +132,55 @@ export const ActionSendDialog = ({ open, onOpenChange, action, alert }: ActionSe
 	};
 
 	const isLoading = previewMutation.isPending && !preview;
-	const sendsWithoutWaiting = action?.type === 'http' && !!(action.config as HttpActionConfig).fireAndForget;
-	// The author marked fields the sender may change: show just those, prefilled from the
-	// rendered JSON, and send the body with the edits written in. Falls back to the raw body
-	// when the rendered request is not JSON after all.
-	const editableFields = action?.type === 'http' ? ((action.config as HttpActionConfig).editableFields ?? []) : [];
-	const parseBody = (text: string): unknown => {
-		try {
-			return JSON.parse(text) as unknown;
-		} catch {
-			return undefined;
+
+	const renderFields = (shown: ActionPreview) => {
+		switch (shown.type) {
+			case 'slack':
+				return <SlackPreviewFields preview={shown} message={message} onMessageChange={setMessage} />;
+			case 'teams':
+				return (
+					<TeamsPreviewFields
+						preview={shown}
+						title={title}
+						message={message}
+						onTitleChange={setTitle}
+						onMessageChange={setMessage}
+					/>
+				);
+			case 'jira':
+				return (
+					<JiraPreviewFields
+						preview={shown}
+						summary={summary}
+						description={description}
+						onSummaryChange={setSummary}
+						onDescriptionChange={setDescription}
+					/>
+				);
+			case 'http':
+				return (
+					<HttpPreviewFields
+						preview={shown}
+						config={httpConfigOf(action)}
+						body={body}
+						onBodyChange={setBody}
+					/>
+				);
 		}
 	};
-	const parsedBody = useMemo(
-		(): unknown => (editableFields.length === 0 ? undefined : parseBody(body)),
-		[body, editableFields.length]
-	);
-	const renderedBody = useMemo(
-		(): unknown => (preview?.type === 'http' && editableFields.length > 0 ? parseBody(preview.body) : undefined),
-		[preview, editableFields.length]
-	);
-	const fieldsForm = parsedBody !== undefined && parsedBody !== null && typeof parsedBody === 'object';
+
+	const renderPreview = () => {
+		if (isLoading) {
+			return (
+				<div className="flex items-center justify-center py-10 text-muted-foreground gap-2">
+					<Loader2 className="h-4 w-4 animate-spin" /> Building preview…
+				</div>
+			);
+		}
+		if (error) return <div className="py-6 text-sm text-destructive">{error}</div>;
+		if (!preview) return null;
+		return <div className="space-y-4 py-1">{renderFields(preview)}</div>;
+	};
 
 	return (
 		<Dialog open={open} onOpenChange={onOpenChange}>
@@ -164,116 +193,13 @@ export const ActionSendDialog = ({ open, onOpenChange, action, alert }: ActionSe
 					<DialogDescription>Review and edit the message below before sending.</DialogDescription>
 				</DialogHeader>
 
-				{isLoading ? (
-					<div className="flex items-center justify-center py-10 text-muted-foreground gap-2">
-						<Loader2 className="h-4 w-4 animate-spin" /> Building preview…
-					</div>
-				) : error ? (
-					<div className="py-6 text-sm text-destructive">{error}</div>
-				) : preview ? (
-					<div className="space-y-4 py-1">
-						{preview.type === 'slack' && (
-							<>
-								<DestinationRow label="Destination">
-									Slack{preview.channel ? ` · ${preview.channel}` : ''} ({hostOf(preview.webhookUrl)})
-								</DestinationRow>
-								<LabeledField
-									as="textarea"
-									id="send-message"
-									label="Message"
-									value={message}
-									onChange={(e) => setMessage(e.target.value)}
-									rows={6}
-								/>
-							</>
-						)}
-
-						{preview.type === 'teams' && (
-							<>
-								<DestinationRow label="Destination">
-									Microsoft Teams ({hostOf(preview.webhookUrl)})
-								</DestinationRow>
-								<LabeledField
-									id="send-title"
-									label="Title"
-									value={title}
-									onChange={(e) => setTitle(e.target.value)}
-								/>
-								<LabeledField
-									as="textarea"
-									id="send-message"
-									label="Message"
-									value={message}
-									onChange={(e) => setMessage(e.target.value)}
-									rows={6}
-								/>
-							</>
-						)}
-
-						{preview.type === 'jira' && (
-							<>
-								<DestinationRow label="Project">
-									{preview.projectKey} · {preview.issueType} ({hostOf(preview.baseUrl)})
-								</DestinationRow>
-								<LabeledField
-									id="send-summary"
-									label="Summary"
-									value={summary}
-									onChange={(e) => setSummary(e.target.value)}
-								/>
-								<LabeledField
-									as="textarea"
-									id="send-description"
-									label="Description"
-									value={description}
-									onChange={(e) => setDescription(e.target.value)}
-									rows={6}
-									placeholder="Optional description"
-								/>
-							</>
-						)}
-
-						{preview.type === 'http' && (
-							<>
-								<DestinationRow label="Request">
-									<span className="font-mono text-xs">
-										{preview.method} {preview.url}
-									</span>
-								</DestinationRow>
-								{sendsWithoutWaiting && (
-									<p className="text-xs text-muted-foreground">
-										This action doesn't wait for a response: Send reports success once the request
-										is out, whatever the receiver answers later.
-									</p>
-								)}
-								{fieldsForm ? (
-									<SendFieldsForm
-										body={parsedBody}
-										original={renderedBody}
-										fields={editableFields}
-										onChange={(next) => setBody(JSON.stringify(next, null, 2))}
-									/>
-								) : (
-									<LabeledField
-										as="textarea"
-										id="send-body"
-										label="Request body"
-										value={body}
-										onChange={(e) => setBody(e.target.value)}
-										rows={8}
-										className="font-mono text-xs"
-									/>
-								)}
-							</>
-						)}
-					</div>
-				) : null}
+				{renderPreview()}
 
 				<DialogFooter>
 					<Button variant="outline" onClick={() => onOpenChange(false)} disabled={runMutation.isPending}>
 						Cancel
 					</Button>
-					<Button onClick={handleSend} disabled={isLoading || !!error || !preview || runMutation.isPending}>
+					<Button onClick={handleSend} disabled={!!error || !preview || runMutation.isPending}>
 						{runMutation.isPending ? (
 							<Loader2 className="h-4 w-4 mr-1 animate-spin" />
 						) : (
@@ -286,10 +212,3 @@ export const ActionSendDialog = ({ open, onOpenChange, action, alert }: ActionSe
 		</Dialog>
 	);
 };
-
-const DestinationRow = ({ label, children }: { label: string; children: React.ReactNode }) => (
-	<div className="flex items-start gap-2 text-sm">
-		<span className="text-muted-foreground min-w-[80px]">{label}</span>
-		<span className="text-foreground break-all">{children}</span>
-	</div>
-);

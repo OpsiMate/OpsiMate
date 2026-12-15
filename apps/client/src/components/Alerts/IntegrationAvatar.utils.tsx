@@ -4,7 +4,6 @@ import { UptimeKumaIcon } from '@/components/icons/UptimeKumaIcon';
 import { DatadogIcon } from '@/components/icons/DatadogIcon';
 import { ZabbixIcon } from '@/components/icons/ZabbixIcon';
 import { cn } from '@/lib/utils';
-import { Alert } from '@OpsiMate/shared';
 import { Bell } from 'lucide-react';
 import { AlertIntegrationKind, IntegrationDefinition } from './IntegrationAvatar.types';
 

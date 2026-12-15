@@ -1,6 +1,5 @@
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { Dashboard } from '@/hooks/queries/dashboards/dashboards.types';
 import { cn } from '@/lib/utils';
 import { CopyPlus, Plus, RefreshCw, Save, Search, Settings } from 'lucide-react';
@@ -18,7 +17,6 @@ export interface DashboardHeaderProps {
 	onSaveAs?: () => void;
 	onSettingsClick?: () => void;
 	isRefreshing: boolean;
-	lastRefresh?: Date;
 	onRefresh: () => void;
 	dashboards?: Dashboard[];
 	onDashboardSelect?: (dashboard: Dashboard) => void;
@@ -35,7 +33,6 @@ export const DashboardHeader = ({
 	onSaveAs,
 	onSettingsClick,
 	isRefreshing,
-	lastRefresh,
 	onRefresh,
 	dashboards = [],
 	onDashboardSelect,
