@@ -134,6 +134,18 @@ describe('computeAlertFacets', () => {
 		expect(result.total).toBe(5);
 		expect(result.silencedTotal).toBe(1);
 	});
+
+	test("a time window narrows the counts by the list's overlap test, search aside", () => {
+		const envField = getTagKeyColumnId('env');
+		// Jan 3 12:00 onward: a (5-6), b (4-5) and c (3-4) overlap it; d (2-3) and e (1-2) do not.
+		const from = new Date(2026, 0, 3, 12).toISOString();
+		const windowed = computeAlertFacets(alerts, {}, [envField], [], { from });
+		expect(windowed.total).toBe(3);
+		expect(windowed.silencedTotal).toBe(0);
+		expect(windowed.facets[envField]).toEqual({ prod: 2, staging: 1 });
+		// An empty window is no window.
+		expect(computeAlertFacets(alerts, {}, [envField], [], { from: null, to: null }).total).toBe(5);
+	});
 });
 
 describe('sortAlertsBy status', () => {

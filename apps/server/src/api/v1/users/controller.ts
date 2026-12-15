@@ -1,11 +1,14 @@
 import { LdapUnavailableError } from '../../../bl/users/ldapAuthenticator';
 import { Request, Response } from 'express';
 import { isZodError } from '../../../utils/isZodError';
+import { routeParam } from '../../../utils/routeParams';
 import {
+	AMBIGUOUS_EMAIL,
 	DirectoryManagedError,
 	INVALID_LOGIN,
 	NOT_ALLOWED_LOGIN,
 	TooManyLoginAttemptsError,
+	uniqueViolationMessage,
 	UserBL,
 } from '../../../bl/users/user.bl';
 import {
@@ -13,18 +16,21 @@ import {
 	Logger,
 	LoginSchema,
 	RegisterSchema,
-	Role,
 	UpdateUserRoleSchema,
 	UpdateProfileSchema,
 	ForgotPasswordSchema,
+	loginIdentifierOf,
 	ValidateResetTokenSchema,
 	ResetPasswordSchema,
+	AdminUpdateUserSchema,
+	AdminResetPasswordSchema,
+	positiveIntegerIdSchema,
 } from '@OpsiMate/shared';
 import jwt from 'jsonwebtoken';
 import { AuthenticatedRequest } from '../../../middleware/auth';
 import { User } from '@OpsiMate/shared';
+import { getJwtSecret } from '../../../utils/jwtSecret';
 
-const JWT_SECRET = process.env.JWT_SECRET || 'changeme-secret';
 const logger = new Logger('api/v1/users/controller');
 
 export class UsersController {
@@ -32,18 +38,20 @@ export class UsersController {
 
 	registerHandler = async (req: Request, res: Response) => {
 		try {
-			const { email, fullName, password } = RegisterSchema.parse(req.body);
-			const result = await this.userBL.register(email, fullName, password);
-			const token = jwt.sign(result, JWT_SECRET, { expiresIn: '7d' });
+			const { username, email, fullName, password } = RegisterSchema.parse(req.body);
+			const result = await this.userBL.register({ username, email, fullName, password });
+			const token = jwt.sign(result, getJwtSecret(), { expiresIn: '7d' });
 			return res.status(201).json({ success: true, data: result, token });
 		} catch (error) {
+			const taken = uniqueViolationMessage(error);
 			if (isZodError(error)) {
 				return res.status(400).json({ success: false, error: 'Validation error', details: error.issues });
 			} else if (error instanceof Error && error.message === 'Registration is disabled after first admin') {
 				return res.status(403).json({ success: false, error: error.message });
-			} else if (error instanceof Error && error.message.includes('UNIQUE constraint failed: users.email')) {
-				return res.status(400).json({ success: false, error: 'Email already registered' });
+			} else if (taken) {
+				return res.status(400).json({ success: false, error: taken });
 			} else {
+				logger.error('Error registering user:', error);
 				return res.status(500).json({ success: false, error: 'Internal server error' });
 			}
 		}
@@ -51,15 +59,17 @@ export class UsersController {
 
 	createUserHandler = async (req: AuthenticatedRequest, res: Response) => {
 		try {
-			const { email, fullName, password, role } = CreateUserSchema.parse(req.body);
-			const result = await this.userBL.createUser(email, fullName, password, role);
+			const { username, email, fullName, password, role } = CreateUserSchema.parse(req.body);
+			const result = await this.userBL.createUser({ username, email, fullName, password }, role);
 			return res.status(201).json({ success: true, data: result });
 		} catch (error) {
+			const taken = uniqueViolationMessage(error);
 			if (isZodError(error)) {
 				return res.status(400).json({ success: false, error: 'Validation error', details: error.issues });
-			} else if (error instanceof Error && error.message.includes('UNIQUE constraint failed: users.email')) {
-				return res.status(400).json({ success: false, error: 'Email already registered' });
+			} else if (taken) {
+				return res.status(400).json({ success: false, error: taken });
 			} else {
+				logger.error('Error creating user:', error);
 				return res.status(500).json({ success: false, error: 'Internal server error' });
 			}
 		}
@@ -67,13 +77,19 @@ export class UsersController {
 
 	updateUserRoleHandler = async (req: AuthenticatedRequest, res: Response) => {
 		try {
-			const { email, newRole } = UpdateUserRoleSchema.parse(req.body);
-			await this.userBL.updateUserRole(email, newRole);
+			const { username, email, newRole } = UpdateUserRoleSchema.parse(req.body);
+			const updated = await this.userBL.updateUserRole(username ?? email ?? '', newRole);
+			if (!updated) {
+				return res.status(404).json({ success: false, error: 'User not found' });
+			}
 			return res.status(200).json({ success: true, message: 'User role updated successfully' });
 		} catch (error) {
 			if (isZodError(error)) {
 				return res.status(400).json({ success: false, error: 'Validation error', details: error.issues });
+			} else if (error instanceof Error && error.message === AMBIGUOUS_EMAIL) {
+				return res.status(409).json({ success: false, error: error.message });
 			} else {
+				logger.error('Error updating user role:', error);
 				return res.status(500).json({ success: false, error: 'Internal server error' });
 			}
 		}
@@ -81,9 +97,11 @@ export class UsersController {
 
 	loginHandler = async (req: Request, res: Response) => {
 		try {
-			const { email, password } = LoginSchema.parse(req.body);
-			const user = await this.userBL.login(email, password);
-			const token = jwt.sign(user, JWT_SECRET, { expiresIn: '7d' });
+			const login = LoginSchema.parse(req.body);
+			const user = await this.userBL.login(loginIdentifierOf(login), login.password, {
+				legacyEmailField: login.identifier === undefined,
+			});
+			const token = jwt.sign(user, getJwtSecret(), { expiresIn: '7d' });
 			return res.status(200).json({ success: true, data: user, token });
 		} catch (error) {
 			if (isZodError(error)) {
@@ -101,6 +119,7 @@ export class UsersController {
 					.status(503)
 					.json({ success: false, error: 'Directory login is unavailable right now. Try again later.' });
 			} else {
+				logger.error('Error logging in:', error);
 				return res.status(500).json({ success: false, error: 'Internal server error' });
 			}
 		}
@@ -116,16 +135,18 @@ export class UsersController {
 		try {
 			const users = await this.userBL.getAllUsers();
 			return res.status(200).json({ success: true, data: users });
-		} catch {
+		} catch (error) {
+			logger.error('Error getting users:', error);
 			return res.status(500).json({ success: false, error: 'Internal server error' });
 		}
 	};
 
 	deleteUserHandler = async (req: AuthenticatedRequest, res: Response) => {
-		const userId = parseInt(req.params.id);
-		if (isNaN(userId)) {
+		const parsedUserId = positiveIntegerIdSchema.safeParse(routeParam(req, 'id'));
+		if (!parsedUserId.success) {
 			return res.status(400).json({ success: false, error: 'Invalid user ID' });
 		}
+		const userId = parsedUserId.data;
 		try {
 			const user = await this.userBL.getUserById(userId);
 			if (!user) {
@@ -147,7 +168,8 @@ export class UsersController {
 		try {
 			const exists = await this.userBL.usersExist();
 			return res.status(200).json({ success: true, exists });
-		} catch {
+		} catch (error) {
+			logger.error('Error checking whether users exist:', error);
 			return res.status(500).json({ success: false, error: 'Internal server error' });
 		}
 	};
@@ -193,7 +215,7 @@ export class UsersController {
 
 			// If password was changed, generate a new token
 			if (newPassword) {
-				const token = jwt.sign(updatedUser, JWT_SECRET, { expiresIn: '7d' });
+				const token = jwt.sign(updatedUser, getJwtSecret(), { expiresIn: '7d' });
 				responseData.token = token;
 			}
 
@@ -213,20 +235,14 @@ export class UsersController {
 	};
 
 	updateUserPasswordHandler = async (req: AuthenticatedRequest, res: Response) => {
-		const userId = parseInt(req.params.id);
-		if (isNaN(userId)) {
+		const parsedUserId = positiveIntegerIdSchema.safeParse(routeParam(req, 'id'));
+		if (!parsedUserId.success) {
 			return res.status(400).json({ success: false, error: 'Invalid user ID' });
 		}
+		const userId = parsedUserId.data;
 
 		try {
-			const { newPassword } = req.body as { newPassword: string };
-
-			if (!newPassword || typeof newPassword !== 'string' || newPassword.length < 8) {
-				return res.status(400).json({
-					success: false,
-					error: 'Password must be at least 8 characters long',
-				});
-			}
+			const { newPassword } = AdminResetPasswordSchema.parse(req.body);
 
 			// Don't allow admin to reset their own password this way.
 			// requireAdmin (users/router.ts) guarantees req.user is present.
@@ -250,6 +266,9 @@ export class UsersController {
 			});
 		} catch (error) {
 			logger.error('Error resetting user password:', error);
+			if (isZodError(error)) {
+				return res.status(400).json({ success: false, error: 'Validation error', details: error.issues });
+			}
 			if (error instanceof DirectoryManagedError) {
 				return res.status(400).json({ success: false, error: error.message });
 			}
@@ -258,32 +277,21 @@ export class UsersController {
 	};
 
 	updateUserHandler = async (req: AuthenticatedRequest, res: Response) => {
-		const userId = parseInt(req.params.id);
-		if (isNaN(userId)) {
+		const parsedUserId = positiveIntegerIdSchema.safeParse(routeParam(req, 'id'));
+		if (!parsedUserId.success) {
 			return res.status(400).json({ success: false, error: 'Invalid user ID' });
 		}
+		const userId = parsedUserId.data;
 
 		try {
-			const { fullName, email, role } = req.body as {
-				fullName?: string;
-				email?: string;
-				role?: Role;
-			};
-
-			// Validate at least one field is provided
-			if (!fullName && !email && !role) {
-				return res.status(400).json({
-					success: false,
-					error: 'At least one field (fullName, email, or role) must be provided',
-				});
-			}
+			const { fullName, username, email, role } = AdminUpdateUserSchema.parse(req.body);
 
 			const user = await this.userBL.getUserById(userId);
 			if (!user) {
 				return res.status(404).json({ success: false, error: 'User not found' });
 			}
 
-			const updatedUser = await this.userBL.updateUser(userId, { fullName, email, role });
+			const updatedUser = await this.userBL.updateUser(userId, { fullName, username, email, role });
 
 			return res.status(200).json({
 				success: true,
@@ -291,8 +299,11 @@ export class UsersController {
 				message: 'User updated successfully',
 			});
 		} catch (error) {
-			if (error instanceof Error && error.message.includes('UNIQUE constraint failed: users.email')) {
-				return res.status(400).json({ success: false, error: 'Email already registered' });
+			const taken = uniqueViolationMessage(error);
+			if (isZodError(error)) {
+				return res.status(400).json({ success: false, error: 'Validation error', details: error.issues });
+			} else if (taken) {
+				return res.status(400).json({ success: false, error: taken });
 			} else if (error instanceof DirectoryManagedError) {
 				return res.status(400).json({ success: false, error: error.message });
 			} else {

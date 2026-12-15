@@ -10,18 +10,28 @@ import {
 	UpdateLdapSettings,
 	User,
 } from '@OpsiMate/shared';
-import { getLdapConfig, isLdapManagedByConfig, LdapConfig, validateLdapConfig } from '../../config/config';
+import {
+	getLdapConfig,
+	isLdapManagedByConfig,
+	isLegacyDefaultSearchFilter,
+	LdapConfig,
+	validateLdapConfig,
+} from '../../config/config';
 import { LdapConfigRepository, LdapConfigRow } from '../../dal/ldapConfigRepository';
 import { decryptPassword, encryptPassword } from '../../utils/encryption';
 import { AuditBL } from '../audit/audit.bl';
-import { LdapAuthenticator } from '../users/ldapAuthenticator';
+import {
+	DEFAULT_EMAIL_ATTRIBUTE,
+	DEFAULT_LDAP_TIMEOUT_MS,
+	DEFAULT_USERNAME_ATTRIBUTE,
+	defaultSearchFilter,
+	LdapAuthenticator,
+} from '../users/ldapAuthenticator';
 import { DEFAULT_LDAP_MAX_FAILURES, UserBL } from '../users/user.bl';
 
-const logger = new Logger('bl/ldap/ldapSettings');
+const logger = new Logger('bl/ldap/ldapSettings.bl');
 
-const DEFAULT_SEARCH_FILTER = '(mail={{email}})';
 const DEFAULT_GROUP_SEARCH_FILTER = '(member={{dn}})';
-const DEFAULT_TIMEOUT_MS = 5000;
 
 // config.yml / LDAP_* env configure LDAP: the page can only show it.
 export class LdapSettingsManagedError extends Error {
@@ -136,15 +146,23 @@ export class LdapSettingsBL {
 		return toSettings(config, 'database', config.bind_password !== undefined, saved.updated_at);
 	}
 
-	// Test the settings as they are SAVED (enabled or not): what was verified is what
-	// is stored. Optionally look up one user and report the role they would get.
-	async test(email?: string): Promise<LdapTestResult> {
-		const config = isLdapManagedByConfig() ? getLdapConfig() : this.fromRow(await this.repo.getConfig());
+	// Test the settings as saved (enabled or not), or — with a draft from the page — the
+	// unsaved edits laid over them, so a wrong value shows up before anything is stored.
+	// Optionally look up one user (username or email) and report the role they would get.
+	async test(login?: string, draft?: UpdateLdapSettings, user?: User): Promise<LdapTestResult> {
+		const { config, passwordWithheld } = await this.configForTest(draft);
+		// A draft test is a probe of any host from this server that leaves no audit row
+		// (nothing changed); the log at least says who aimed it where.
+		if (draft) {
+			logger.info(
+				`LDAP test with unsaved settings by ${user?.username ?? 'unknown'} against ${config.url ?? '(no url)'}`
+			);
+		}
 		if (!config.url || !config.search_base) {
 			return {
 				ok: false,
 				latencyMs: 0,
-				steps: [{ step: 'connect', ok: false, message: 'Save a server URL and a search base first.' }],
+				steps: [{ step: 'connect', ok: false, message: 'Enter a server URL and a search base first.' }],
 				user: null,
 			};
 		}
@@ -152,12 +170,20 @@ export class LdapSettingsBL {
 			return {
 				ok: false,
 				latencyMs: 0,
-				steps: [{ step: 'service_bind', ok: false, message: 'A bind DN is set but no password is saved.' }],
+				steps: [
+					{
+						step: 'service_bind',
+						ok: false,
+						message: passwordWithheld
+							? 'Re-enter the service-account password: you changed the server URL, bind DN or TLS settings it is sent with.'
+							: 'A bind DN is set but no password is saved.',
+					},
+				],
 				user: null,
 			};
 		}
 		try {
-			return await new LdapAuthenticator(config).probe(email);
+			return await new LdapAuthenticator(config).probe(login);
 		} catch (error) {
 			return {
 				ok: false,
@@ -166,6 +192,29 @@ export class LdapSettingsBL {
 				user: null,
 			};
 		}
+	}
+
+	// The stored password travels with a draft only while the draft keeps the server,
+	// bind DN and TLS settings it was saved for — the same rule updateSettings applies —
+	// so a test can't be used to send it somewhere else. Nothing is written.
+	private async configForTest(
+		draft?: UpdateLdapSettings
+	): Promise<{ config: LdapConfig; passwordWithheld: boolean }> {
+		if (isLdapManagedByConfig()) {
+			if (draft) throw new LdapSettingsManagedError();
+			return { config: getLdapConfig(), passwordWithheld: false };
+		}
+		const stored = this.fromRow(await this.repo.getConfig());
+		if (!draft) return { config: stored, passwordWithheld: false };
+		const next = mergeUpdates(stored, draft);
+		if (draft.bindPassword !== undefined) {
+			return { config: { ...next, bind_password: draft.bindPassword ?? undefined }, passwordWithheld: false };
+		}
+		const withheld = stored.bind_password !== undefined && redirectsPassword(stored, next);
+		return {
+			config: { ...next, bind_password: withheld ? undefined : stored.bind_password },
+			passwordWithheld: withheld,
+		};
 	}
 
 	private apply(config: LdapConfig): void {
@@ -180,11 +229,17 @@ export class LdapSettingsBL {
 	}
 }
 
+const isLdapsUrl = (url: string | undefined): boolean => /^ldaps:\/\//i.test(url ?? '');
+
+// StartTLS as it takes effect: on ldaps:// the flag does nothing (and the page no
+// longer sends it), so clearing it there changes nothing about where the password goes.
+const effectiveStartTls = (config: LdapConfig): boolean => config.start_tls === true && !isLdapsUrl(config.url);
+
 // Settings that decide where, and how safely, the service-account password is sent.
 const redirectsPassword = (before: LdapConfig, after: LdapConfig): boolean =>
 	(before.url ?? '').toLowerCase() !== (after.url ?? '').toLowerCase() ||
 	(before.bind_dn ?? '').toLowerCase() !== (after.bind_dn ?? '').toLowerCase() ||
-	(before.start_tls === true) !== (after.start_tls === true) ||
+	effectiveStartTls(before) !== effectiveStartTls(after) ||
 	(before.tls?.rejectUnauthorized !== false) !== (after.tls?.rejectUnauthorized !== false) ||
 	(before.tls?.ca ?? '') !== (after.tls?.ca ?? '');
 
@@ -223,6 +278,9 @@ const parseSettings = (json: string): LdapConfig => {
 		const parsed = JSON.parse(json) as LdapConfig;
 		// The password never lives in this JSON; drop one if an old row had it.
 		delete parsed.bind_password;
+		// The pre-username default, saved as if it were a choice: it was not (see
+		// LEGACY_DEFAULT_SEARCH_FILTER), and kept it would leave logins email-only.
+		if (isLegacyDefaultSearchFilter(parsed.search_filter)) delete parsed.search_filter;
 		return { ...parsed, enabled: parsed.enabled === true };
 	} catch {
 		return { enabled: false };
@@ -232,13 +290,27 @@ const parseSettings = (json: string): LdapConfig => {
 const blankToUndefined = (value: string | undefined): string | undefined =>
 	value === undefined || value.trim() === '' ? undefined : value.trim();
 
+// The string-valued settings the page edits, named so setText can assign one of them
+// without widening the whole config to a record.
+type LdapTextKey =
+	| 'url'
+	| 'bind_dn'
+	| 'search_base'
+	| 'search_filter'
+	| 'username_attribute'
+	| 'email_attribute'
+	| 'name_attribute'
+	| 'groups_attribute'
+	| 'group_search_base'
+	| 'group_search_filter';
+
 // Apply a partial update from the page onto stored settings. Empty strings clear a
 // field (so defaults apply again).
 const mergeUpdates = (base: LdapConfig, updates: UpdateLdapSettings): LdapConfig => {
 	const next: LdapConfig = { ...base };
-	const setText = (key: keyof LdapConfig, value: string | undefined): void => {
+	const setText = <K extends LdapTextKey>(key: K, value: string | undefined): void => {
 		if (value === undefined) return;
-		(next as Record<string, unknown>)[key] = blankToUndefined(value);
+		next[key] = blankToUndefined(value);
 	};
 	if (updates.enabled !== undefined) next.enabled = updates.enabled;
 	setText('url', updates.url);
@@ -246,6 +318,7 @@ const mergeUpdates = (base: LdapConfig, updates: UpdateLdapSettings): LdapConfig
 	setText('bind_dn', updates.bindDn);
 	setText('search_base', updates.searchBase);
 	setText('search_filter', updates.searchFilter);
+	setText('username_attribute', updates.usernameAttribute);
 	setText('email_attribute', updates.emailAttribute);
 	setText('name_attribute', updates.nameAttribute);
 	setText('groups_attribute', updates.groupsAttribute);
@@ -263,6 +336,18 @@ const mergeUpdates = (base: LdapConfig, updates: UpdateLdapSettings): LdapConfig
 				: {}),
 			...(updates.tlsCaCert !== undefined ? { ca: blankToUndefined(updates.tlsCaCert) } : {}),
 		};
+	}
+	// A filter equal to a generated default is not an override: left unset, it keeps
+	// following the attributes. The page always sends the filter it was shown — the one
+	// generated from the attributes BEFORE this edit — so that one counts too, or
+	// changing an attribute would freeze the old default as a custom filter.
+	if (
+		next.search_filter !== undefined &&
+		(next.search_filter === defaultSearchFilter(next) ||
+			next.search_filter === defaultSearchFilter(base) ||
+			isLegacyDefaultSearchFilter(next.search_filter))
+	) {
+		next.search_filter = undefined;
 	}
 	return next;
 };
@@ -290,15 +375,16 @@ const toSettings = (
 	bindDn: config.bind_dn ?? '',
 	hasBindPassword,
 	searchBase: config.search_base ?? '',
-	searchFilter: config.search_filter ?? DEFAULT_SEARCH_FILTER,
-	emailAttribute: config.email_attribute ?? 'mail',
+	searchFilter: config.search_filter ?? defaultSearchFilter(config),
+	usernameAttribute: config.username_attribute ?? DEFAULT_USERNAME_ATTRIBUTE,
+	emailAttribute: config.email_attribute ?? DEFAULT_EMAIL_ATTRIBUTE,
 	nameAttribute: config.name_attribute ?? 'displayName',
 	groupsAttribute: config.groups_attribute ?? 'memberOf',
 	groupSearchBase: config.group_search_base ?? '',
 	groupSearchFilter: config.group_search_filter ?? DEFAULT_GROUP_SEARCH_FILTER,
 	roleMapping: groupsFor(config),
 	defaultRole: (config.default_role as Role | undefined) ?? null,
-	timeoutMs: config.timeout_ms ?? DEFAULT_TIMEOUT_MS,
+	timeoutMs: config.timeout_ms ?? DEFAULT_LDAP_TIMEOUT_MS,
 	loginMaxFailures: config.login_max_failures ?? DEFAULT_LDAP_MAX_FAILURES,
 	tlsRejectUnauthorized: config.tls?.rejectUnauthorized !== false,
 	// A file-based CA is shown by path; the page only edits inline PEMs.

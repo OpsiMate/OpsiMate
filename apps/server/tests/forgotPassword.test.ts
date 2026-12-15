@@ -6,6 +6,7 @@ import { AuditLogRepository } from '../src/dal/auditLogRepository';
 import { MailClient, MailType } from '../src/dal/external-client/mail-client';
 import { PasswordResetsRepository } from '../src/dal/passwordResetsRepository';
 import { UserRepository } from '../src/dal/userRepository';
+import { Role } from '@OpsiMate/shared';
 
 interface PasswordResetTokenRow {
 	token_hash: string;
@@ -45,15 +46,21 @@ describe('forgot password mail failures', () => {
 
 	test('removes a newly created reset token when sending the email rejects', async () => {
 		const { db, userRepo, passwordResetsRepo, auditBL } = await createRepositories();
-		const user = await userRepo.createUser('user@example.test', 'password-hash', 'Test User', 'admin');
+		const user = await userRepo.createUser({
+			username: 'user',
+			email: 'user@example.test',
+			passwordHash: 'password-hash',
+			fullName: 'Test User',
+			role: Role.Admin,
+		});
 		let tokenHashAtSend: string | undefined;
 		const mailClient = {
-			sendMail: vi.fn(async () => {
+			sendMail: vi.fn(() => {
 				const record = db
 					.prepare('SELECT token_hash FROM password_resets WHERE user_id = ?')
 					.get(user.lastID) as PasswordResetTokenRow | undefined;
 				tokenHashAtSend = record?.token_hash;
-				throw new Error('SMTP delivery failed');
+				return Promise.reject(new Error('SMTP delivery failed'));
 			}),
 		} as unknown as MailClient;
 		const userBL = new UserBL(userRepo, mailClient, passwordResetsRepo, auditBL);
@@ -72,12 +79,20 @@ describe('forgot password mail failures', () => {
 
 	test('keeps a newer reset token when an earlier email send fails', async () => {
 		const { db, userRepo, passwordResetsRepo, auditBL } = await createRepositories();
-		await userRepo.createUser('user@example.test', 'password-hash', 'Test User', 'admin');
+		await userRepo.createUser({
+			username: 'user',
+			email: 'user@example.test',
+			passwordHash: 'password-hash',
+			fullName: 'Test User',
+			role: Role.Admin,
+		});
+		// The promise executor runs synchronously, so the capture is set before the
+		// first await yields — which tsc cannot see on its own.
 		let resolveFirstMailStarted: () => void;
 		const firstMailStarted = new Promise<void>((resolve) => {
 			resolveFirstMailStarted = resolve;
 		});
-		let rejectFirstMail: (reason?: unknown) => void;
+		let rejectFirstMail!: (reason?: unknown) => void;
 		const firstMailPending = new Promise<void>((_, reject) => {
 			rejectFirstMail = reject;
 		});
@@ -89,8 +104,9 @@ describe('forgot password mail failures', () => {
 		} as unknown as MailClient;
 		let secondToken: string | undefined;
 		const secondMailClient = {
-			sendMail: vi.fn(async (options: SentMailOptions) => {
+			sendMail: vi.fn((options: SentMailOptions) => {
 				secondToken = options.token;
+				return Promise.resolve();
 			}),
 		} as unknown as MailClient;
 		const firstUserBL = new UserBL(userRepo, firstMailClient, passwordResetsRepo, auditBL);
@@ -112,16 +128,17 @@ describe('forgot password mail failures', () => {
 
 	test('registers successfully when a non-blocking welcome email rejects', async () => {
 		const { db, userRepo, passwordResetsRepo, auditBL } = await createRepositories();
-		const mailClient = {
-			sendMail: vi.fn().mockRejectedValue(new Error('SMTP delivery failed')),
-		} as unknown as MailClient;
+		const sendMail = vi.fn().mockRejectedValue(new Error('SMTP delivery failed'));
+		const mailClient = { sendMail } as unknown as MailClient;
 		const userBL = new UserBL(userRepo, mailClient, passwordResetsRepo, auditBL);
 
 		try {
-			await expect(userBL.register('user@example.test', 'Test User', 'password')).resolves.toMatchObject({
+			await expect(
+				userBL.register({ email: 'user@example.test', fullName: 'Test User', password: 'password' })
+			).resolves.toMatchObject({
 				email: 'user@example.test',
 			});
-			expect(mailClient.sendMail).toHaveBeenCalledWith({
+			expect(sendMail).toHaveBeenCalledWith({
 				to: 'user@example.test',
 				mailType: MailType.WELCOME,
 				userName: 'Test User',

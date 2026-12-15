@@ -2,7 +2,9 @@ import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { formatDateTime } from '@/lib/datetime';
 import { Input } from '@/components/ui/input';
+import { pluralize } from '@/lib/text';
 import { Switch } from '@/components/ui/switch';
+import { SettingsSectionHeader } from '@/components/Settings/SettingsSectionHeader';
 import { useToast } from '@/components/ui/use-toast';
 import {
 	useRetentionSettings,
@@ -96,7 +98,13 @@ const PolicyRow = ({ policy }: { policy: RetentionPolicy }) => {
 	};
 
 	const toggleEnabled = (enabled: boolean) => {
-		updatePolicy({ resourceType: policy.resourceType, updates: { enabled } });
+		updatePolicy(
+			{ resourceType: policy.resourceType, updates: { enabled } },
+			{
+				onError: (e) =>
+					toast({ title: 'Failed to save', description: (e as Error).message, variant: 'destructive' }),
+			}
+		);
 	};
 
 	return (
@@ -116,6 +124,7 @@ const PolicyRow = ({ policy }: { policy: RetentionPolicy }) => {
 						disabled={!policy.enabled || isPending}
 						onChange={(e) => setDays(e.target.value)}
 						onBlur={commitDays}
+						aria-label={`Delete after (days) for ${meta.title}`}
 						onKeyDown={(e) => {
 							if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
 						}}
@@ -181,7 +190,13 @@ export const RetentionSettings = () => {
 	};
 
 	const toggleVacuum = (vacuumAfterCleanup: boolean) => {
-		updateConfig({ vacuumAfterCleanup });
+		updateConfig(
+			{ vacuumAfterCleanup },
+			{
+				onError: (e) =>
+					toast({ title: 'Failed to save', description: (e as Error).message, variant: 'destructive' }),
+			}
+		);
 	};
 
 	const handleRunNow = () => {
@@ -192,7 +207,7 @@ export const RetentionSettings = () => {
 					title: 'Cleanup complete',
 					description:
 						total > 0
-							? `Deleted ${total} row${total !== 1 ? 's' : ''}.${result.vacuumed ? ' Disk space reclaimed.' : ''}`
+							? `Deleted ${total} ${pluralize(total, 'row')}.${result.vacuumed ? ' Disk space reclaimed.' : ''}`
 							: 'Nothing to delete.',
 				});
 			},
@@ -209,13 +224,15 @@ export const RetentionSettings = () => {
 
 	return (
 		<div className="space-y-6">
-			<div>
-				<h2 className="text-2xl font-semibold text-foreground">Data Retention</h2>
-				<p className="text-muted-foreground">
-					Automatically delete old data to keep the database small. Each category is{' '}
-					<strong>off by default</strong> — enable it and set how long to keep data.
-				</p>
-			</div>
+			<SettingsSectionHeader
+				title="Data Retention"
+				description={
+					<>
+						Automatically delete old data to keep the database small. Each category is{' '}
+						<strong>off by default</strong> — enable it and set how long to keep data.
+					</>
+				}
+			/>
 
 			{/* Schedule + run-now */}
 			<Card className="p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
@@ -229,6 +246,7 @@ export const RetentionSettings = () => {
 						disabled={savingConfig}
 						onChange={(e) => setIntervalHours(e.target.value)}
 						onBlur={commitInterval}
+						aria-label="Cleanup runs every (hours)"
 						onKeyDown={(e) => {
 							if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
 						}}

@@ -1,10 +1,12 @@
 import { PersonPicker } from '@/components/PersonPicker';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
-import { useSetAlertOwner } from '@/hooks/queries/alerts';
+import { useSetAlertOwner, useSetResolvedAlertOwner } from '@/hooks/queries/alerts';
 import { useUsers } from '@/hooks/queries/users';
 import { Alert } from '@OpsiMate/shared';
 import { Sparkle } from 'lucide-react';
 import { IntegrationAvatar, resolveAlertIntegration } from '../../IntegrationAvatar';
+import { AlertLabelsPopover } from '../AlertLabelsPopover';
+import { AlertTeamPopover } from '../AlertTeamPopover';
 import { FixBadge } from '../../FixBadge';
 import { SeverityBadge } from '../../SeverityBadge';
 import { StatusBadge } from '../../StatusBadge';
@@ -13,13 +15,19 @@ import { getAlertSeverity } from '../../utils/severity.utils';
 
 interface AlertInfoSectionProps {
 	alert: Alert;
+	// The alert is in the resolved list: its owner is set through the resolved endpoint.
+	isResolved?: boolean;
 }
 
-export const AlertInfoSection = ({ alert }: AlertInfoSectionProps) => {
+export const AlertInfoSection = ({ alert, isResolved = false }: AlertInfoSectionProps) => {
 	const integration = resolveAlertIntegration(alert);
 	const fix = getAlertFix(alert);
 	const { data: users = [] } = useUsers();
-	const { mutate: setOwner } = useSetAlertOwner();
+	const { mutate: setActiveOwner } = useSetAlertOwner();
+	const { mutate: setResolvedOwner } = useSetResolvedAlertOwner();
+	// Same rule as the table's owner column: the active endpoint 404s on a resolved alert.
+	// alert.isResolved is the per-row flag of the combined "All" view.
+	const setOwner = isResolved || alert.isResolved ? setResolvedOwner : setActiveOwner;
 
 	const handleOwnerChange = (userId: string | null) => {
 		setOwner({ alertId: alert.id, ownerId: userId });
@@ -42,9 +50,11 @@ export const AlertInfoSection = ({ alert }: AlertInfoSectionProps) => {
 			<div className="flex items-center gap-2 flex-wrap">
 				<span className="text-sm text-muted-foreground">Owner:</span>
 				<PersonPicker selectedUserId={alert.ownerId} onSelect={handleOwnerChange} users={users} />
-				{/* Icon-only indicators (severity, status, enriched) — labels live in tooltips
-				    so the owner row stays compact even in a narrow panel. */}
+				{alert.team && <AlertTeamPopover team={alert.team} onAssignOwner={handleOwnerChange} />}
+				{/* Icon-only indicators (labels, severity, status, enriched) — names live in
+				    tooltips so the owner row stays compact even in a narrow panel. */}
 				<div className="ml-auto flex items-center gap-2">
+					<AlertLabelsPopover alert={alert} />
 					<SeverityBadge severity={getAlertSeverity(alert)} />
 					{fix && <FixBadge fix={fix} />}
 					<StatusBadge alert={alert} />

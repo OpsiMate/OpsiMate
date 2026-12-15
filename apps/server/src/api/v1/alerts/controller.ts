@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { Request, Response } from 'express';
 import {
 	AlertHistory,
@@ -7,13 +7,20 @@ import {
 	CreateCommentSchema,
 	Logger,
 	UpdateCommentSchema,
-	UpdateSilenceResetSettingsSchema,
+	UpdateDailyResetSettingsSchema,
 	UpsertRootCauseSchema,
 	RateRootCauseSchema,
 } from '@OpsiMate/shared';
-import { AlertBL, IncomingAlert } from '../../../bl/alerts/alert.bl';
+import { AlertBL, AutoFixResolveError, IncomingAlert, WebhookOwnerOutcome } from '../../../bl/alerts/alert.bl';
 import {
+	ALERT_QUERY_PARAM_KEYS,
 	AlertAnalyticsParamsSchema,
+	AlertBulkActionSchema,
+	AlertFacetsParamsSchema,
+	AlertHistoryParamsSchema,
+	DEFAULT_HISTORY_PAGE,
+	AlertGroupsParamsSchema,
+	AlertListQueryParamsSchema,
 	DatadogAlertWebhookSchema,
 	GcpAlertWebhookSchema,
 	GrafanaWebhookSchema,
@@ -29,23 +36,80 @@ import {
 	ZabbixWebhookPayloadSchema,
 } from './models';
 import { isZodError } from '../../../utils/isZodError.ts';
+import { routeParam } from '../../../utils/routeParams.ts';
 import { RootCauseBL, RootCauseNotFoundError } from '../../../bl/rootCause/rootCause.bl.ts';
 import { ifNoneMatchSatisfied } from '../../../utils/etag';
-import crypto from 'crypto';
-import {
-	ALERT_QUERY_PARAM_KEYS,
-	AlertBulkActionSchema,
-	AlertFacetsParamsSchema,
-	AlertGroupsParamsSchema,
-	AlertListQueryParamsSchema,
-} from './models';
-import { createHash } from 'crypto';
 import { AuthenticatedRequest } from '../../../middleware/auth.ts';
+import { MS_PER_SECOND } from '../../../utils/time.ts';
 
-const logger: Logger = new Logger('alerts.controller');
+const logger: Logger = new Logger('api/v1/alerts/controller');
+
+// String() — the JWT carries the id as a number; comments and callbacks carry it as text.
+const actorIdOf = (req: AuthenticatedRequest): string | null => (req.user != null ? String(req.user.id) : null);
 
 const hasAlertQueryParams = (req: Request): boolean =>
 	ALERT_QUERY_PARAM_KEYS.some((key) => req.query[key] !== undefined);
+
+interface UptimeKumaNotice {
+	kind: 'certificate' | 'domain' | 'notice';
+	id: string;
+	alertName: string;
+	summary: string;
+	alertUrl: string;
+	tags: Record<string, string>;
+}
+
+// Uptime Kuma's Test button sends `${notification.name} Testing` (server.js, the
+// testNotification handler). Anything else arriving without a monitor is a notice the
+// monitor loop sent by message only: a certificate expiry
+// ("[name][url] <type> certificate <CN> will expire in N days") or a domain expiry
+// ("Domain name <domain> will expire in N days"). Such notices have no "up" heartbeat
+// to resolve them, so they get a stable id per subject (not per message) and are
+// updated in place as the day count shrinks.
+const UPTIME_KUMA_TEST_MESSAGE = /(^|\s)Testing$/;
+const UPTIME_KUMA_CERT_NOTICE = /^\[(.+?)\]\[(.+?)\] (.+?) certificate (.+?) will expire in (\d+) days?$/;
+const UPTIME_KUMA_DOMAIN_NOTICE = /^Domain name (.+?) will expire in (\d+) days?$/;
+
+const noticeId = (subject: string): string => createHash('sha1').update(subject).digest('hex').slice(0, 12);
+
+export function parseUptimeKumaNotice(msg: string): UptimeKumaNotice | null {
+	const message = msg.trim();
+	if (message === '' || UPTIME_KUMA_TEST_MESSAGE.test(message)) {
+		return null;
+	}
+	const cert = UPTIME_KUMA_CERT_NOTICE.exec(message);
+	if (cert) {
+		const [, monitorName, url, certType, certCN, days] = cert;
+		return {
+			kind: 'certificate',
+			id: `UPTIMEKUMA_CERT_${noticeId(url)}`,
+			alertName: `${monitorName}: TLS certificate expires in ${days} days`,
+			summary: message,
+			alertUrl: url,
+			tags: { notice: 'certificate', monitor: monitorName, certificate: certCN, certificate_type: certType },
+		};
+	}
+	const domain = UPTIME_KUMA_DOMAIN_NOTICE.exec(message);
+	if (domain) {
+		const [, name, days] = domain;
+		return {
+			kind: 'domain',
+			id: `UPTIMEKUMA_DOMAIN_${noticeId(name)}`,
+			alertName: `Domain ${name} expires in ${days} days`,
+			summary: message,
+			alertUrl: '',
+			tags: { notice: 'domain', domain: name },
+		};
+	}
+	return {
+		kind: 'notice',
+		id: `UPTIMEKUMA_NOTICE_${noticeId(message)}`,
+		alertName: message.length > 120 ? `${message.slice(0, 117)}...` : message,
+		summary: message,
+		alertUrl: '',
+		tags: { notice: 'other' },
+	};
+}
 
 export class AlertController {
 	constructor(
@@ -74,7 +138,10 @@ export class AlertController {
 	async getAlertFacets(req: Request, res: Response) {
 		try {
 			const params = AlertFacetsParamsSchema.parse(req.query);
-			const result = await this.alertBL.getAlertFacets(params.filters ?? {}, params.fields);
+			const result = await this.alertBL.getAlertFacets(params.filters ?? {}, params.fields, {
+				from: params.from,
+				to: params.to,
+			});
 			return res.json({ success: true, data: result });
 		} catch (error) {
 			if (isZodError(error)) {
@@ -116,7 +183,10 @@ export class AlertController {
 	async getResolvedAlertFacets(req: Request, res: Response) {
 		try {
 			const params = AlertFacetsParamsSchema.parse(req.query);
-			const result = await this.alertBL.getResolvedAlertFacets(params.filters ?? {}, params.fields);
+			const result = await this.alertBL.getResolvedAlertFacets(params.filters ?? {}, params.fields, {
+				from: params.from,
+				to: params.to,
+			});
 			return res.json({ success: true, data: result });
 		} catch (error) {
 			if (isZodError(error)) {
@@ -129,6 +199,12 @@ export class AlertController {
 
 	// One request acts on many alerts — by explicit ids (the loaded selection) or by a
 	// list query the BL resolves against the full dataset ("apply to all N matching").
+	// 409: the request was understood, the alert's state forbids it — a person cannot
+	// resolve what its source fixes on its own. Which alerts, so a bulk caller can unselect them.
+	private static refuseAutoFixResolve(res: Response, error: AutoFixResolveError) {
+		return res.status(409).json({ success: false, error: error.message, autoFixedAlertIds: error.alertIds });
+	}
+
 	async bulkAlertAction(req: AuthenticatedRequest, res: Response) {
 		try {
 			const body = AlertBulkActionSchema.parse(req.body ?? {});
@@ -149,6 +225,7 @@ export class AlertController {
 			if (isZodError(error)) {
 				return res.status(400).json({ success: false, error: 'Validation error', details: error.issues });
 			}
+			if (error instanceof AutoFixResolveError) return AlertController.refuseAutoFixResolve(res, error);
 			logger.error('Error running bulk alert action:', error);
 			return res.status(500).json({ success: false, error: 'Internal server error' });
 		}
@@ -165,7 +242,7 @@ export class AlertController {
 			success: true,
 			data: { alerts: page.items, total: page.total, nextCursor: page.nextCursor },
 		});
-		const etag = `"${crypto.createHash('sha1').update(body).digest('hex')}"`;
+		const etag = `"${createHash('sha1').update(body).digest('hex')}"`;
 		res.set('ETag', etag);
 		res.set('Cache-Control', 'no-cache');
 		if (ifNoneMatchSatisfied(req.headers['if-none-match'], etag)) {
@@ -188,33 +265,33 @@ export class AlertController {
 		return res.type('application/json').send(`{"success":true,"data":{"alerts":${snapshot.json}}}`);
 	}
 
-	async getSilenceResetSettings(_req: AuthenticatedRequest, res: Response) {
+	async getDailyResetSettings(_req: AuthenticatedRequest, res: Response) {
 		try {
-			const settings = await this.alertBL.getSilenceResetSettings();
+			const settings = await this.alertBL.getDailyResetSettings();
 			return res.json({ success: true, data: settings });
 		} catch (error) {
-			logger.error('Error getting silence reset settings:', error);
+			logger.error('Error getting daily reset settings:', error);
 			return res.status(500).json({ success: false, error: 'Internal server error' });
 		}
 	}
 
-	async updateSilenceResetSettings(req: AuthenticatedRequest, res: Response) {
+	async updateDailyResetSettings(req: AuthenticatedRequest, res: Response) {
 		try {
-			const updates = UpdateSilenceResetSettingsSchema.parse(req.body ?? {});
-			const settings = await this.alertBL.updateSilenceResetSettings(updates);
+			const updates = UpdateDailyResetSettingsSchema.parse(req.body ?? {});
+			const settings = await this.alertBL.updateDailyResetSettings(updates);
 			return res.json({ success: true, data: settings });
 		} catch (error) {
 			if (isZodError(error)) {
 				return res.status(400).json({ success: false, error: 'Validation error', details: error.issues });
 			}
-			logger.error('Error updating silence reset settings:', error);
+			logger.error('Error updating daily reset settings:', error);
 			return res.status(500).json({ success: false, error: 'Internal server error' });
 		}
 	}
 
 	async silenceAlert(req: AuthenticatedRequest, res: Response) {
 		try {
-			const { id } = req.params;
+			const id = routeParam(req, 'id');
 			if (!id) {
 				return res.status(400).json({ success: false, error: 'Alert id is required' });
 			}
@@ -241,17 +318,17 @@ export class AlertController {
 
 	async unsilenceAlert(req: AuthenticatedRequest, res: Response) {
 		try {
-			const { id } = req.params;
+			const id = routeParam(req, 'id');
 			if (!id) {
 				return res.status(400).json({ success: false, error: 'Alert id is required' });
 			}
-			const alert = await this.alertBL.unsilenceAlert(id, req.user?.fullName);
+			const alert = await this.alertBL.unsilenceAlert(id, req.user?.fullName, actorIdOf(req));
 			if (!alert) {
 				return res.status(404).json({ success: false, error: 'Alert not found' });
 			}
 			return res.json({ success: true, data: { alert } });
 		} catch (error) {
-			logger.error('Error unsilenceing alert:', error);
+			logger.error('Error unsilencing alert:', error);
 			return res.status(500).json({ success: false, error: 'Internal server error' });
 		}
 	}
@@ -266,26 +343,56 @@ export class AlertController {
 			// payload with one real field and the other missing/null is a malformed alert
 			// and must fall through to the strict parse (400), not become a phantom
 			// "Test Alert".
+			//
+			// Certificate-expiry and domain-expiry notices use the same call with the same
+			// null defaults (model/monitor.js sendCertNotificationByTargetDays,
+			// model/domain_expiry.js sendDomainNotificationByTargetDays); only `msg`
+			// distinguishes them from the Test button, so a message that is not the
+			// "<notification name> Testing" string becomes a firing notice alert instead.
 			const raw: unknown = req.body;
-			const field = (key: 'heartbeat' | 'monitor'): unknown =>
+			const field = (key: 'heartbeat' | 'monitor' | 'msg'): unknown =>
 				typeof raw === 'object' && raw !== null ? (raw as Record<string, unknown>)[key] : undefined;
-			const isTestRequest = field('heartbeat') == null && field('monitor') == null;
-			if (isTestRequest) {
-				logger.info('UptimeKuma Test Alert Created');
-				await this.alertBL.insertOrUpdateAlert({
-					id: randomUUID(),
+			const isBodyWithoutMonitor = field('heartbeat') == null && field('monitor') == null;
+			if (isBodyWithoutMonitor) {
+				const msg = field('msg');
+				const notice = parseUptimeKumaNotice(typeof msg === 'string' ? msg : '');
+				if (!notice) {
+					logger.info('UptimeKuma Test Alert Created');
+					await this.alertBL.insertOrUpdateAlert({
+						id: randomUUID(),
+						type: 'UptimeKuma',
+						status: AlertStatus.FIRING,
+						tags: {},
+						startsAt: new Date().toISOString(),
+						updatedAt: new Date().toISOString(),
+						alertUrl: '',
+						alertName: 'Test Alert',
+						summary: 'Test Alert by UptimeKuma was created successfully',
+						runbookUrl: undefined,
+					});
+
+					return res.status(200).json({ success: true, data: null });
+				}
+
+				logger.info(`Received Uptime Kuma ${notice.kind} notice: ${notice.summary}`);
+				const now = new Date().toISOString();
+				const { owner } = await this.alertBL.insertOrUpdateAlert({
+					id: notice.id,
 					type: 'UptimeKuma',
 					status: AlertStatus.FIRING,
-					tags: {},
-					startsAt: new Date().toISOString(),
-					updatedAt: new Date().toISOString(),
-					alertUrl: '',
-					alertName: 'Test Alert',
-					summary: 'Test Alert by UptimeKuma was created successfully',
+					tags: notice.tags,
+					startsAt: now,
+					updatedAt: now,
+					alertUrl: notice.alertUrl,
+					alertName: notice.alertName,
+					summary: notice.summary,
 					runbookUrl: undefined,
 				});
 
-				return res.status(200).json({ success: true, data: null });
+				return res.status(200).json({
+					success: true,
+					data: { alertId: notice.id, updated: true, ...(owner ? { owner } : {}) },
+				});
 			}
 
 			const payload = UptimeKumaWebhookPayloadSchema.parse(req.body);
@@ -314,7 +421,7 @@ export class AlertController {
 				tags[tag.name] = tag.value || 'unknown';
 			}
 
-			await this.alertBL.insertOrUpdateAlert({
+			const { owner } = await this.alertBL.insertOrUpdateAlert({
 				id: monitorId,
 				type: 'UptimeKuma',
 				status: AlertStatus.FIRING,
@@ -329,7 +436,7 @@ export class AlertController {
 
 			return res.status(200).json({
 				success: true,
-				data: { alertId: monitorId, updated: true },
+				data: { alertId: monitorId, updated: true, ...(owner ? { owner } : {}) },
 			});
 		} catch (error) {
 			if (isZodError(error)) {
@@ -442,7 +549,7 @@ export class AlertController {
 				alertUrl = `${baseUrl}/tr_events.php?triggerid=${payload.trigger_id}&eventid=${payload.event_id}`;
 			}
 
-			await this.alertBL.insertOrUpdateAlert({
+			const { owner } = await this.alertBL.insertOrUpdateAlert({
 				id: alertId,
 				type: 'Zabbix',
 				status: AlertStatus.FIRING,
@@ -457,7 +564,7 @@ export class AlertController {
 
 			return res.status(200).json({
 				success: true,
-				data: { alertId, updated: true },
+				data: { alertId, updated: true, ...(owner ? { owner } : {}) },
 			});
 		} catch (error) {
 			if (isZodError(error)) {
@@ -483,10 +590,11 @@ export class AlertController {
 
 			logger.info(`got gcp alert: ${JSON.stringify(payload)}`);
 
+			let owner: WebhookOwnerOutcome | undefined;
 			if (incident.state.toLowerCase() === 'closed') {
 				await this.alertBL.resolveAlert(incident.incident_id);
 			} else {
-				await this.alertBL.insertOrUpdateAlert({
+				({ owner } = await this.alertBL.insertOrUpdateAlert({
 					id: incident.incident_id,
 					type: 'GCP',
 					status: AlertStatus.FIRING,
@@ -503,9 +611,11 @@ export class AlertController {
 						// ever produced a working runbook button.
 						{ label: 'Documentation', icon: '', url: incident.documentation?.content },
 					]),
-				});
+				}));
 			}
-			return res.status(200).json({ success: true, data: { alertId: incident.incident_id } });
+			return res
+				.status(200)
+				.json({ success: true, data: { alertId: incident.incident_id, ...(owner ? { owner } : {}) } });
 		} catch (error) {
 			if (isZodError(error)) {
 				return res.status(400).json({ success: false, error: 'Validation error', details: error.issues });
@@ -544,7 +654,7 @@ export class AlertController {
 					.filter((pair): pair is [string, string] => pair.length === 2) ?? []
 			);
 
-			await this.alertBL.insertOrUpdateAlert({
+			const { owner } = await this.alertBL.insertOrUpdateAlert({
 				id: alertId,
 				type: 'Datadog',
 				status: AlertStatus.FIRING,
@@ -561,7 +671,7 @@ export class AlertController {
 				links: AlertController.buildLinks([{ label: 'View in Datadog', icon: 'datadog', url: payload.link }]),
 			});
 
-			return res.status(200).json({ success: true, data: { alertId } });
+			return res.status(200).json({ success: true, data: { alertId, ...(owner ? { owner } : {}) } });
 		} catch (error) {
 			if (isZodError(error)) {
 				return res.status(400).json({ success: false, error: 'Validation error', details: error.issues });
@@ -633,6 +743,7 @@ export class AlertController {
 			summary: alert.summary,
 			runbookUrl: alert.runbookUrl,
 			links: alert.links,
+			owner: alert.owner,
 		};
 	}
 
@@ -666,6 +777,8 @@ export class AlertController {
 			logger.info(`Got grafana webhook with ${alerts.length} alert(s)`);
 
 			const processedIds: string[] = [];
+			// Per alert, what became of an `owner` label, when one was sent.
+			const owners: Record<string, string> = {};
 
 			for (const alert of alerts) {
 				const labels = alert.labels || {};
@@ -719,11 +832,15 @@ export class AlertController {
 					continue;
 				}
 
-				await this.alertBL.insertOrUpdateAlert(incoming);
+				const { owner } = await this.alertBL.insertOrUpdateAlert(incoming);
+				if (owner) owners[alertId] = owner;
 				processedIds.push(alertId);
 			}
 
-			return res.status(200).json({ success: true, data: { processed: processedIds } });
+			return res.status(200).json({
+				success: true,
+				data: { processed: processedIds, ...(Object.keys(owners).length > 0 ? { owners } : {}) },
+			});
 		} catch (error) {
 			if (isZodError(error)) {
 				return res.status(400).json({ success: false, error: 'Validation error', details: error.issues });
@@ -763,15 +880,18 @@ export class AlertController {
 			}
 
 			const alert = HttpAlertWebhookSchema.parse(req.body);
-			await this.alertBL.insertOrUpdateAlert(
+			const { owner } = await this.alertBL.insertOrUpdateAlert(
 				AlertController.customToIncoming(alert, alert.startsAt || new Date().toISOString())
 			);
-			return res.status(200).json({ success: true, data: { alertId: alert.id, status: 'firing' } });
+			// `owner` says what became of the one sent: assigned, kept (already owned), unassigned (sent empty), not_found.
+			return res
+				.status(200)
+				.json({ success: true, data: { alertId: alert.id, status: 'firing', ...(owner ? { owner } : {}) } });
 		} catch (error) {
 			if (isZodError(error)) {
 				return res.status(400).json({ success: false, error: 'Validation error', details: error.issues });
 			} else {
-				logger.error('Error creating integration:', error);
+				logger.error('Error creating custom alert:', error);
 				return res.status(500).json({ success: false, error: 'Internal server error' });
 			}
 		}
@@ -779,7 +899,7 @@ export class AlertController {
 
 	async markAlertRead(req: Request, res: Response) {
 		try {
-			const alertId = req.params.id;
+			const alertId = routeParam(req, 'id');
 			if (!alertId) {
 				return res.status(400).json({ success: false, error: 'Invalid alert ID' });
 			}
@@ -801,7 +921,7 @@ export class AlertController {
 	// re-push replaces the content and clears any previous rating.
 	async upsertRootCause(req: Request, res: Response) {
 		try {
-			const alertId = req.params.alertId;
+			const alertId = routeParam(req, 'alertId');
 			const body = UpsertRootCauseSchema.parse(req.body);
 			const rootCause = await this.rootCauseBL.upsert({
 				alertId,
@@ -827,7 +947,7 @@ export class AlertController {
 	// the UI always asks, so absence is a normal answer, not an error.
 	async getRootCause(req: Request, res: Response) {
 		try {
-			const rootCause = await this.rootCauseBL.get(req.params.alertId);
+			const rootCause = await this.rootCauseBL.get(routeParam(req, 'alertId'));
 			return res.json({ success: true, data: { rootCause } });
 		} catch (error) {
 			logger.error('Error getting root cause:', error);
@@ -843,7 +963,7 @@ export class AlertController {
 				return res.status(401).json({ success: false, error: 'Rating requires a user session' });
 			}
 			const { rating, comment } = RateRootCauseSchema.parse(req.body);
-			const result = await this.rootCauseBL.rate(req.params.alertId, rating, req.user, comment);
+			const result = await this.rootCauseBL.rate(routeParam(req, 'alertId'), rating, req.user, comment);
 			return res.json({ success: true, data: result });
 		} catch (error) {
 			if (isZodError(error)) {
@@ -858,9 +978,39 @@ export class AlertController {
 	}
 	// endregion
 
+	// Firing alerts first, then resolved history; `resolved` tells the caller which.
+	// The users alerts can be assigned to, as id + display name: lets a client outside the
+	// UI (the MCP server) show owner names without the admin-only users list. The owner
+	// facet already exposes these names, so nothing new is disclosed.
+	async getAlertOwners(_req: Request, res: Response) {
+		try {
+			return res.json({ success: true, data: await this.alertBL.getOwners() });
+		} catch (error) {
+			logger.error('Error getting alert owners:', error);
+			return res.status(500).json({ success: false, error: 'Internal server error' });
+		}
+	}
+
+	async getAlert(req: Request, res: Response) {
+		try {
+			const alertId = routeParam(req, 'alertId');
+			if (alertId.length < 1) {
+				return res.status(400).json({ success: false, error: 'Invalid alert ID' });
+			}
+			const lookup = await this.alertBL.findAlertById(alertId);
+			if (!lookup) {
+				return res.status(404).json({ success: false, error: 'Alert not found' });
+			}
+			return res.json({ success: true, data: lookup });
+		} catch (error) {
+			logger.error('Error getting alert:', error);
+			return res.status(500).json({ success: false, error: 'Internal server error' });
+		}
+	}
+
 	async deleteAlert(req: AuthenticatedRequest, res: Response) {
 		try {
-			const alertId = req.params.alertId;
+			const alertId = routeParam(req, 'alertId');
 			if (alertId.length < 1) {
 				return res.status(400).json({ success: false, error: 'Invalid alert ID' });
 			}
@@ -868,19 +1018,23 @@ export class AlertController {
 			// This endpoint is the UI's "Resolve" action — a manual resolve, recorded with
 			// the acting user (unlike the integration webhooks, which resolve without one).
 			// The resolver becomes the alert's owner, and an optional resolve note is stored
-			// as a regular comment.
+			// as a regular comment. Webhook senders still call this route with the API token
+			// (no user) to report recovery: that is a source-reported recovery, so it fires
+			// no callback.
 			await this.alertBL.resolveAlert(
 				alertId,
 				// String() — the JWT carries the id as a number; comments store it as TEXT.
 				{ id: req.user != null ? String(req.user.id) : null, name: req.user?.fullName ?? null },
-				comment
+				comment,
+				{ fireCallback: req.user != null }
 			);
-			return res.json({ success: true, message: 'Alert deleted successfully' });
+			return res.json({ success: true, message: 'Alert resolved successfully' });
 		} catch (error) {
 			if (isZodError(error)) {
 				return res.status(400).json({ success: false, error: 'Validation error', details: error.issues });
 			}
-			logger.error('Error deleting alert:', error);
+			if (error instanceof AutoFixResolveError) return AlertController.refuseAutoFixResolve(res, error);
+			logger.error('Error resolving alert:', error);
 			return res.status(500).json({ success: false, error: 'Internal server error' });
 		}
 	}
@@ -905,11 +1059,11 @@ export class AlertController {
 
 	async unresolveAlert(req: AuthenticatedRequest, res: Response) {
 		try {
-			const alertId = req.params.id;
+			const alertId = routeParam(req, 'id');
 			if (!alertId) {
 				return res.status(400).json({ success: false, error: 'Alert id is required' });
 			}
-			const alert = await this.alertBL.unresolveAlert(alertId, req.user?.fullName);
+			const alert = await this.alertBL.unresolveAlert(alertId, req.user?.fullName, actorIdOf(req));
 			if (!alert) {
 				return res.status(404).json({ success: false, error: 'Resolved alert not found' });
 			}
@@ -920,13 +1074,19 @@ export class AlertController {
 		}
 	}
 
-	async deleteResolvedAlert(req: Request, res: Response) {
+	async deleteResolvedAlert(req: AuthenticatedRequest, res: Response) {
 		try {
-			const alertId = req.params.alertId;
+			const alertId = routeParam(req, 'alertId');
 			if (alertId.length < 1) {
 				return res.status(400).json({ success: false, error: 'Invalid alert ID' });
 			}
-			await this.alertBL.deleteResolvedAlert(alertId);
+			const deleted = await this.alertBL.deleteResolvedAlert(alertId, {
+				id: req.user != null ? String(req.user.id) : null,
+				name: req.user?.fullName ?? null,
+			});
+			if (!deleted) {
+				return res.status(404).json({ success: false, error: 'Resolved alert not found' });
+			}
 			return res.json({ success: true, message: 'Resolved alert deleted permanently' });
 		} catch (error) {
 			logger.error('Error deleting resolved alert:', error);
@@ -963,13 +1123,20 @@ export class AlertController {
 
 	async getAlertHistory(req: Request, res: Response) {
 		try {
-			const alertId = req.params.alertId;
+			const alertId = routeParam(req, 'alertId');
 			if (alertId.length < 1) {
 				return res.status(400).json({ success: false, error: 'Invalid alert ID' });
 			}
-			const alertHistory: AlertHistory = await this.alertBL.getAlertHistory(alertId);
+			const page = AlertHistoryParamsSchema.parse(req.query);
+			const alertHistory: AlertHistory = await this.alertBL.getAlertHistory(alertId, {
+				limit: page.limit ?? DEFAULT_HISTORY_PAGE,
+				cursor: page.cursor,
+			});
 			return res.json({ success: true, data: { ...alertHistory } });
 		} catch (error) {
+			if (isZodError(error)) {
+				return res.status(400).json({ success: false, error: 'Validation error', details: error.issues });
+			}
 			logger.error('Error getting alert history:', error);
 			return res.status(500).json({ success: false, error: 'Internal server error' });
 		}
@@ -985,12 +1152,12 @@ export class AlertController {
 
 	async setAlertOwnerWrapper(req: AuthenticatedRequest, res: Response, isResolved: boolean) {
 		try {
-			const { id } = req.params;
+			const id = routeParam(req, 'id');
 			if (!id) {
 				return res.status(400).json({ success: false, error: 'Alert id is required' });
 			}
 			const { ownerId } = SetAlertOwnerSchema.parse(req.body);
-			const alert = await this.alertBL.setAlertOwner(id, ownerId, isResolved, req.user?.fullName);
+			const alert = await this.alertBL.setAlertOwner(id, ownerId, isResolved, req.user?.fullName, actorIdOf(req));
 			if (!alert) {
 				return res.status(404).json({ success: false, error: 'Alert not found' });
 			}
@@ -1010,12 +1177,12 @@ export class AlertController {
 
 		// If it's a number (unix seconds)
 		if (typeof value === 'number') {
-			return new Date(value * 1000).toISOString();
+			return new Date(value * MS_PER_SECOND).toISOString();
 		}
 
 		// If it's a numeric string (e.g. "1763324240" or "1763324240.0")
 		if (typeof value === 'string' && /^\d+(\.\d+)?$/.test(value)) {
-			return new Date(Number(value) * 1000).toISOString();
+			return new Date(Number(value) * MS_PER_SECOND).toISOString();
 		}
 
 		// If it's an ISO-like string, try parsing
@@ -1031,7 +1198,7 @@ export class AlertController {
 	// region Alert Comments
 	async getCommentsByAlertId(req: Request, res: Response) {
 		try {
-			const { alertId } = req.params;
+			const alertId = routeParam(req, 'alertId');
 			if (!alertId) {
 				return res.status(400).json({ success: false, error: 'Alert id is required' });
 			}
@@ -1045,7 +1212,7 @@ export class AlertController {
 
 	async createComment(req: AuthenticatedRequest, res: Response) {
 		try {
-			const { alertId } = req.params;
+			const alertId = routeParam(req, 'alertId');
 			if (!alertId) {
 				return res.status(400).json({ success: false, error: 'Alert id is required' });
 			}
@@ -1076,7 +1243,7 @@ export class AlertController {
 
 	async updateComment(req: AuthenticatedRequest, res: Response) {
 		try {
-			const { commentId } = req.params;
+			const commentId = routeParam(req, 'commentId');
 			if (!commentId) {
 				return res.status(400).json({ success: false, error: 'Comment id is required' });
 			}
@@ -1103,7 +1270,7 @@ export class AlertController {
 
 	async deleteComment(req: AuthenticatedRequest, res: Response) {
 		try {
-			const { commentId } = req.params;
+			const commentId = routeParam(req, 'commentId');
 			if (!commentId) {
 				return res.status(400).json({ success: false, error: 'Comment id is required' });
 			}

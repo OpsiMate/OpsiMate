@@ -8,6 +8,10 @@ export interface OncallTeamUpdate {
 	rotationIntervalDays?: number | null;
 }
 
+interface UserIdRow {
+	id: number;
+}
+
 export class OncallRepository {
 	private db: Database.Database;
 
@@ -108,7 +112,7 @@ export class OncallRepository {
 			return this.db
 				.prepare(
 					`
-					SELECT m.id, m.team_id, m.user_id, m.position, u.full_name, u.email, u.phone_number
+					SELECT m.id, m.team_id, m.user_id, m.position, u.full_name, u.username, u.email, u.phone_number
 					FROM oncall_team_members m
 					JOIN users u ON u.id = m.user_id
 					WHERE m.team_id = ?
@@ -173,6 +177,18 @@ export class OncallRepository {
 					.run(new Date().toISOString(), teamId);
 			});
 			replace();
+		});
+	}
+
+	// Which of the given ids belong to an existing user, used to reject unknown ids up front.
+	async getExistingUserIds(userIds: number[]): Promise<number[]> {
+		return runAsync(() => {
+			if (userIds.length === 0) return [];
+			const placeholders = userIds.map(() => '?').join(', ');
+			const rows = this.db
+				.prepare(`SELECT id FROM users WHERE id IN (${placeholders})`)
+				.all(...userIds) as UserIdRow[];
+			return rows.map((row) => row.id);
 		});
 	}
 }

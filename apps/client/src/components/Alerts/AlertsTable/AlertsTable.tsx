@@ -1,10 +1,12 @@
 import { Checkbox } from '@/components/ui/checkbox';
 import { TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { cn } from '@/lib/utils';
+import { useDroppable } from '@dnd-kit/core';
+import { dropId, UngroupedDropZone } from '../AlertDragAndDrop';
 import { extractTagKeyFromColumnId, isTagKeyColumn } from '@/types';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { Activity, Plug, TriangleAlert, Wrench } from 'lucide-react';
-import { Fragment, ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { AlertsEmptyState } from './AlertsEmptyState';
 import {
 	ACTIONS_COLUMN,
@@ -12,6 +14,7 @@ import {
 	ACTIONS_COLUMN_WIDTH_WITH_SETTINGS,
 	COLUMN_LABELS,
 	COLUMN_MIN_WIDTHS,
+	COLUMN_SEPARATOR_CLASSES,
 	COLUMN_WIDTHS,
 	DEFAULT_COLUMN_ORDER,
 	DEFAULT_VISIBLE_COLUMNS,
@@ -20,18 +23,23 @@ import {
 	TABLE_HEAD_CLASSES,
 } from './AlertsTable.constants';
 import { AlertSortField, AlertsTableProps } from './AlertsTable.types';
-import { filterAlerts } from './AlertsTable.utils';
+import { IncidentSummary } from '@OpsiMate/shared';
+import { filterAlerts, memberSelectionState } from './AlertsTable.utils';
 import { ColumnSettingsDropdown } from './ColumnSettingsDropdown';
+import { fitColumnWidths } from './fitColumnWidths';
+import { useUsers } from '@/hooks/queries/users';
 import { GroupByControls } from './GroupByControls';
 import {
 	useAlertGrouping,
 	useAlertKeyboardNav,
 	useAlertSelection,
 	useAlertSorting,
+	useCellCopyShortcut,
 	useColumnResize,
 	useContentColumnWidths,
 	useDragAutoScroll,
 	useDragSelection,
+	useIncidentFolding,
 	useStickyHeaders,
 } from './hooks';
 import { SearchBar } from './SearchBar';
@@ -44,6 +52,10 @@ import { VirtualizedAlertList } from './VirtualizedAlertList';
 // than one animation frame (so a sliding sidebar coalesces into one commit), short
 // enough that the settle after the gesture reads as immediate.
 const RESIZE_SETTLE_MS = 100;
+
+// Stable empty map for tables rendered without incident data (identity matters: a fresh
+// Map per render would re-run the folding memo every time).
+const EMPTY_INCIDENTS: Map<number, IncidentSummary> = new Map();
 
 // Icon-only headers for the narrow icon-only columns; the column name stays in the
 // header tooltip.
@@ -73,6 +85,14 @@ export const AlertsTable = ({
 	columnOrder = DEFAULT_COLUMN_ORDER,
 	onAlertClick,
 	activeAlertId = null,
+	incidentsById,
+	dragAndDrop = false,
+	removeDropZone = false,
+	onOpenIncident,
+	activeIncidentId = null,
+	onEditIncident,
+	onUngroupIncident,
+	onRemoveFromIncident,
 	tagKeyColumnLabels = {},
 	groupByColumns: controlledGroupBy,
 	onGroupByChange,
@@ -80,6 +100,7 @@ export const AlertsTable = ({
 	onColumnOrderChange,
 	columnWidths = {},
 	onColumnWidthsChange,
+	fitSampleAlerts,
 	tagKeys = [],
 	searchTerm,
 	onSearchTermChange,
@@ -111,6 +132,14 @@ export const AlertsTable = ({
 	// and cancel the pending settle timer exactly when a sidebar toggle re-renders
 	// the table mid-animation. Stable identity limits runs to real node changes.
 	// Everything captured is a ref or a setState, so the empty deps are sound.
+	// The whole scroller is a drop area for "take out of the incident" (see
+	// UngroupedDropZone); rows and folders inside it win when the pointer is over them.
+	// Scoped per table: the split view renders two, each with its own band and background.
+	const dropScope = useId();
+	const { setNodeRef: setDropAreaRef, isOver: isOverDropArea } = useDroppable({
+		id: dropId.ungroupedArea(dropScope),
+		disabled: !removeDropZone,
+	});
 	const observeScroller = useCallback((el: HTMLDivElement | null) => {
 		scrollerRef.current = el;
 		resizeObserverRef.current?.disconnect();
@@ -159,6 +188,14 @@ export const AlertsTable = ({
 		}
 	}, []);
 
+	const attachScroller = useCallback(
+		(el: HTMLDivElement | null) => {
+			observeScroller(el);
+			setDropAreaRef(el);
+		},
+		[observeScroller, setDropAreaRef]
+	);
+
 	const filteredAlerts = useMemo(() => filterAlerts(alerts, searchTerm), [alerts, searchTerm]);
 
 	const allColumnLabels = useMemo(() => ({ ...COLUMN_LABELS, ...tagKeyColumnLabels }), [tagKeyColumnLabels]);
@@ -180,7 +217,7 @@ export const AlertsTable = ({
 	// When server summaries are supplied, group headers show the TRUE totals over the
 	// full matching set instead of counting only the loaded page. Same length and keys,
 	// so the virtualizer and sticky headers are unaffected.
-	const flatRows = useMemo(() => {
+	const summarizedRows = useMemo(() => {
 		if (!groupSummaryByKey || groupSummaryByKey.size === 0) return groupedRows;
 		return groupedRows.map((item) => {
 			if (item.type !== 'group') return item;
@@ -188,14 +225,36 @@ export const AlertsTable = ({
 			return summary ? { ...item, count: summary.count, groupStatus: summary.status } : item;
 		});
 	}, [groupedRows, groupSummaryByKey]);
-	const { allSelected, handleSelectAll, handleSelectAlert } = useAlertSelection({
+	// Incident folding runs LAST, over the filtered/sorted/grouped rows: folders sit at the
+	// bottom of their segment and fold only members visible under the current filters
+	// (see useIncidentFolding).
+	const { foldedRows: flatRows, toggleIncident } = useIncidentFolding(
+		summarizedRows,
+		incidentsById ?? EMPTY_INCIDENTS
+	);
+	const visibleAlerts = useMemo(
+		() => flatRows.flatMap((item) => (item.type === 'leaf' ? [item.alert] : [])),
+		[flatRows]
+	);
+	const {
+		allSelected,
+		handleSelectAll,
+		handleSelectAlert,
+		handleSelectRange,
+		handleSelectOnly,
+		handleExtendSelection,
+		handleToggleMembers,
+		setAnchor,
+	} = useAlertSelection({
 		sortedAlerts,
+		visibleAlerts,
 		selectedAlerts,
 		onSelectAlerts,
 	});
 	const { isDragging, handleDragStart, handleDragEnter, handleDragEnd } = useDragSelection({
 		selectedAlerts,
 		onSelectAlerts,
+		onRowTouched: setAnchor,
 	});
 
 	// Alert lookup for the auto-scroll hook: rows revealed by scrolling under a held
@@ -232,7 +291,17 @@ export const AlertsTable = ({
 	}, [expandRows, virtualizer]);
 
 	// ArrowUp/ArrowDown move the details-sidebar selection through the rows.
-	useAlertKeyboardNav({ flatRows, activeAlertId, onAlertClick, virtualizer, scrollerRef });
+	useAlertKeyboardNav({
+		flatRows,
+		activeAlertId,
+		onAlertClick,
+		onSelectOnly: onSelectAlerts ? handleSelectOnly : undefined,
+		onExtendSelection: onSelectAlerts ? handleExtendSelection : undefined,
+		virtualizer,
+		scrollerRef,
+	});
+	// Click a cell, Cmd/Ctrl+C copies it.
+	useCellCopyShortcut({ scrollerRef });
 
 	const virtualItems = virtualizer.getVirtualItems();
 
@@ -300,6 +369,29 @@ export const AlertsTable = ({
 		onColumnWidthsChange,
 	});
 	const manualWidths = useMemo(() => ({ ...columnWidths, ...liveWidths }), [columnWidths, liveWidths]);
+
+	// "Fit columns to content": the widest loaded value per column becomes that column's
+	// manual width (see fitColumnWidths). Owner names come from the users list, since rows
+	// carry owner ids only. fitAll leaves Summary flexible; fitting ONE column (double-click
+	// on its handle) applies to Summary too.
+	const { data: users = [] } = useUsers();
+	const fitColumns = useCallback(
+		(columns: string[], includeSummary: boolean) => {
+			if (!onColumnWidthsChange) return;
+			// The shared sample narrows to the current search like this table's own rows do.
+			const fitted = fitColumnWidths({
+				alerts: fitSampleAlerts ? filterAlerts(fitSampleAlerts, searchTerm) : sortedAlerts,
+				columns,
+				columnLabels: allColumnLabels,
+				users,
+				includeSummary,
+			});
+			onColumnWidthsChange({ ...columnWidths, ...fitted });
+		},
+		[onColumnWidthsChange, fitSampleAlerts, searchTerm, sortedAlerts, allColumnLabels, users, columnWidths]
+	);
+	const fitAllColumns = useCallback(() => fitColumns(orderedColumns, false), [fitColumns, orderedColumns]);
+	const fitOneColumn = useCallback((column: string) => fitColumns([column], true), [fitColumns]);
 
 	// Summary is the table's one flexible column. When it's hidden — or pinned to a
 	// manual width (live drags included), which takes it out of the flexible role — an
@@ -384,8 +476,11 @@ export const AlertsTable = ({
 					    filter click that flips the overflow state feeds back through the width
 					    observer (width change -> column widths recompute -> overflow can flip
 					    again), visible as a ~15px column jump and wasted re-renders. */}
+					{removeDropZone && (
+						<UngroupedDropZone id={dropId.ungrouped(dropScope)} areaIsOver={isOverDropArea} />
+					)}
 					<div
-						ref={observeScroller}
+						ref={attachScroller}
 						className="flex-1 min-h-0 overflow-auto"
 						style={{ scrollbarGutter: 'stable' }}
 					>
@@ -403,7 +498,10 @@ export const AlertsTable = ({
 								<div className="border-b bg-background">
 									<table className="table-fixed w-full text-sm">
 										<TableHeader>
-											<TableRow className="h-8">
+											<TableRow
+												className={`h-8 ${COLUMN_SEPARATOR_CLASSES}`}
+												data-selection-scope
+											>
 												{onSelectAlerts && (
 													<TableHead
 														className={TABLE_HEAD_CLASSES}
@@ -470,6 +568,11 @@ export const AlertsTable = ({
 																						? () => onColumnWidthsChange({})
 																						: undefined
 																				}
+																				onFitColumnWidths={
+																					onColumnWidthsChange
+																						? fitAllColumns
+																						: undefined
+																				}
 																			/>
 																		)}
 																	</div>
@@ -496,6 +599,9 @@ export const AlertsTable = ({
 																}
 																onResizeStart={startResize}
 																onResizeReset={resetColumn}
+																onResizeFit={
+																	onColumnWidthsChange ? fitOneColumn : undefined
+																}
 																onResizeNudge={nudgeColumn}
 																resizingColumn={resizingColumn}
 															/>
@@ -537,6 +643,9 @@ export const AlertsTable = ({
 																	isResizableColumn(column) ? startResize : undefined
 																}
 																onResizeReset={resetColumn}
+																onResizeFit={
+																	onColumnWidthsChange ? fitOneColumn : undefined
+																}
 																onResizeNudge={nudgeColumn}
 																resizingColumn={resizingColumn}
 															/>
@@ -566,6 +675,16 @@ export const AlertsTable = ({
 												item={item}
 												onToggle={toggleGroup}
 												columnLabels={allColumnLabels}
+												selectionState={
+													onSelectAlerts && item.type === 'group'
+														? memberSelectionState(item.members, selectedAlerts)
+														: undefined
+												}
+												onToggleSelection={
+													onSelectAlerts && item.type === 'group'
+														? () => handleToggleMembers(item.members)
+														: undefined
+												}
 											/>
 										))}
 									</div>
@@ -589,7 +708,17 @@ export const AlertsTable = ({
 									contentColumnWidths={effectiveColumnWidths}
 									expandRows={expandRows}
 									onToggleGroup={toggleGroup}
+									onToggleIncident={toggleIncident}
+									onOpenIncident={onOpenIncident}
+									activeIncidentId={activeIncidentId}
+									onEditIncident={onEditIncident}
+									onUngroupIncident={onUngroupIncident}
+									onRemoveFromIncident={onRemoveFromIncident}
+									dragAndDrop={dragAndDrop}
 									onSelectAlert={handleSelectAlert}
+									onSelectRange={handleSelectRange}
+									onSelectOnly={handleSelectOnly}
+									onToggleMembersSelection={handleToggleMembers}
 									onAlertClick={onAlertClick}
 									activeAlertId={activeAlertId}
 									onSilenceAlert={onSilenceAlert}

@@ -159,6 +159,17 @@ jobs:
             -f Dockerfile.client \
             --push .
 
+      - name: Build and Push MCP Image (${{ matrix.arch }})
+        run: |
+          docker buildx build \
+            --platform ${{ matrix.platform }} \
+            --build-arg APP_VERSION=${{ needs.version.outputs.version }} \
+            --build-arg APP_COMMIT=${{ github.sha }} \
+            --build-arg APP_BUILD_DATE=$(date -u +%Y-%m-%dT%H:%M:%SZ) \
+            -t opsimate/mcp:${{ needs.version.outputs.version }}-${{ matrix.arch }} \
+            -f Dockerfile.mcp \
+            --push .
+
   # Stitch the per-arch images into the multi-arch tags users actually pull
   # (:<version> and :latest). Runs only after BOTH arch builds succeeded, so a
   # failed arch can never leave a half-populated release tag.
@@ -176,7 +187,7 @@ jobs:
       - name: Create Multi-Arch Manifests
         run: |
           VERSION=${{ needs.version.outputs.version }}
-          for image in backend frontend; do
+          for image in backend frontend mcp; do
             docker buildx imagetools create \
               -t opsimate/$image:$VERSION \
               -t opsimate/$image:latest \
@@ -188,5 +199,11 @@ jobs:
         uses: release-drafter/release-drafter@v7
         with:
           config-name: release-drafter.yml
+          # The drafter's templates always say "next patch", but the version job
+          # may have been dispatched with minor/major. Pin the draft's tag and name
+          # to the version the images were actually built with, so publishing the
+          # draft tags the commit the way the registry already does.
+          tag: ${{ needs.version.outputs.tag }}
+          name: "${{ needs.version.outputs.tag }} 🚀"
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

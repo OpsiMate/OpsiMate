@@ -4,6 +4,8 @@ import { useEffect } from 'react';
 import { AlertRow } from '../AlertRow';
 import { FlatGroupItem } from '../AlertsTable.types';
 import { GroupHeader } from '../GroupHeader';
+import { IncidentRow } from '../IncidentRow';
+import { memberSelectionState } from '../AlertsTable.utils';
 
 interface VirtualizedAlertListProps {
 	virtualizer: Virtualizer<HTMLDivElement, Element>;
@@ -13,7 +15,19 @@ interface VirtualizedAlertListProps {
 	// Content-aware pixel widths for alertName/tag columns (see useContentColumnWidths).
 	contentColumnWidths?: Record<string, number>;
 	onToggleGroup: (key: string) => void;
+	onToggleIncident?: (incidentId: number) => void;
+	onOpenIncident?: (incidentId: number) => void;
+	activeIncidentId?: number | null;
+	onEditIncident?: (incidentId: number) => void;
+	onUngroupIncident?: (incidentId: number) => void;
+	// Offered on member rows (rendered under a folder) only.
+	onRemoveFromIncident?: (alertId: string) => void;
+	dragAndDrop?: boolean;
 	onSelectAlert: (alert: Alert) => void;
+	onSelectRange?: (alert: Alert) => void;
+	onSelectOnly?: (alert: Alert) => void;
+	// The folder checkbox: select (or unselect) every member folded under it.
+	onToggleMembersSelection?: (members: Alert[]) => void;
 	onAlertClick?: (alert: Alert) => void;
 	activeAlertId?: string | null;
 	onSilenceAlert?: (alertId: string) => void;
@@ -42,7 +56,17 @@ export const VirtualizedAlertList = ({
 	orderedColumns,
 	contentColumnWidths,
 	onToggleGroup,
+	onToggleIncident,
+	onOpenIncident,
+	activeIncidentId = null,
+	onEditIncident,
+	onUngroupIncident,
+	onRemoveFromIncident,
+	dragAndDrop = false,
 	onSelectAlert,
+	onSelectRange,
+	onSelectOnly,
+	onToggleMembersSelection,
 	onAlertClick,
 	activeAlertId = null,
 	onSilenceAlert,
@@ -105,7 +129,57 @@ export const VirtualizedAlertList = ({
 								transform: `translateY(${virtualRow.start}px)`,
 							}}
 						>
-							<GroupHeader item={item} onToggle={onToggleGroup} columnLabels={columnLabels} />
+							<GroupHeader
+								item={item}
+								onToggle={onToggleGroup}
+								columnLabels={columnLabels}
+								selectionState={
+									onSelectAlerts && onToggleMembersSelection
+										? memberSelectionState(item.members, selectedAlerts)
+										: undefined
+								}
+								onToggleSelection={
+									onSelectAlerts && onToggleMembersSelection
+										? () => onToggleMembersSelection(item.members)
+										: undefined
+								}
+							/>
+						</div>
+					);
+				}
+
+				if (item.type === 'incident') {
+					const selectionState = memberSelectionState(item.members, selectedAlerts);
+					return (
+						<div
+							key={virtualRow.key}
+							data-index={virtualRow.index}
+							ref={virtualizer.measureElement}
+							style={{
+								position: 'absolute',
+								top: 0,
+								left: 0,
+								width: '100%',
+								transform: `translateY(${virtualRow.start}px)`,
+							}}
+						>
+							<IncidentRow
+								incident={item.incident}
+								shownCount={item.shownCount}
+								isExpanded={item.isExpanded}
+								onToggle={onToggleIncident ?? (() => undefined)}
+								onOpen={onOpenIncident}
+								onEdit={onEditIncident}
+								onUngroup={onUngroupIncident}
+								isActive={item.incident.id === activeIncidentId}
+								selectionState={onSelectAlerts && onToggleMembersSelection ? selectionState : undefined}
+								dropTarget={dragAndDrop}
+								onToggleSelection={
+									onSelectAlerts && onToggleMembersSelection
+										? () => onToggleMembersSelection(item.members)
+										: undefined
+								}
+							/>
 						</div>
 					);
 				}
@@ -117,7 +191,16 @@ export const VirtualizedAlertList = ({
 						key={virtualRow.key}
 						data-index={virtualRow.index}
 						ref={virtualizer.measureElement}
-						className="w-full table-fixed"
+						// Members render nested under their incident's folder: a colored rail
+						// (inset shadow, NOT border/padding — those would shift the row's
+						// columns out of alignment with the sticky header) plus a faint tint.
+						// Same visual language as the history graph's side branch, so
+						// "grouped things" read consistently app-wide.
+						className={
+							item.incidentMember
+								? 'w-full table-fixed shadow-[inset_3px_0_0_0] shadow-sky-400/70 dark:shadow-sky-500/60 bg-sky-500/[0.04]'
+								: 'w-full table-fixed'
+						}
 						style={{
 							position: 'absolute',
 							top: 0,
@@ -133,12 +216,16 @@ export const VirtualizedAlertList = ({
 								orderedColumns={orderedColumns}
 								contentColumnWidths={contentColumnWidths}
 								onSelectAlert={onSelectAlert}
+								onSelectRange={onSelectRange}
+								onSelectOnly={onSelectOnly}
 								onAlertClick={onAlertClick}
 								isActiveRow={alert.id === activeAlertId}
 								onSilenceAlert={onSilenceAlert}
 								onUnsilenceAlert={onUnsilenceAlert}
 								onDeleteAlert={onDeleteAlert}
 								onUnresolveAlert={onUnresolveAlert}
+								onRemoveFromIncident={item.incidentMember ? onRemoveFromIncident : undefined}
+								dragAndDrop={dragAndDrop}
 								onSelectAlerts={onSelectAlerts}
 								isResolved={isResolved}
 								severityColors={severityColors}

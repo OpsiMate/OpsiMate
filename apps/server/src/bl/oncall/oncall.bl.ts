@@ -1,16 +1,21 @@
 import { Logger, OncallTeam, OncallTeamMember } from '@OpsiMate/shared';
 import { OncallRepository, OncallTeamUpdate } from '../../dal/oncallRepository';
 import { OncallTeamMemberRow, OncallTeamRow } from './../../dal/models';
+import { MS_PER_DAY } from '../../utils/time';
 
-const logger = new Logger('bl/oncall.bl');
-
-const DAY_MS = 24 * 60 * 60 * 1000;
+const logger = new Logger('bl/oncall/oncall.bl');
 
 // Thrown when a create/rename would collide with an existing team's name (the API
 // maps it to 409). Names identify teams — alerts reference them by name.
 export class DuplicateTeamNameError extends Error {
 	constructor(name: string) {
 		super(`A team named "${name}" already exists`);
+	}
+}
+// Thrown when a member list names user ids that do not exist (the API maps it to 400).
+export class UnknownUserIdsError extends Error {
+	constructor(public readonly userIds: number[]) {
+		super(`Unknown user ids: ${userIds.join(', ')}`);
 	}
 }
 
@@ -31,15 +36,16 @@ export class OncallBL {
 		if (interval > 0 && count > 0) {
 			const anchorMs = new Date(team.rotation_anchor).getTime();
 			const elapsed = Math.max(0, now.getTime() - anchorMs);
-			const periods = Math.floor(elapsed / (interval * DAY_MS));
+			const periods = Math.floor(elapsed / (interval * MS_PER_DAY));
 			shift = periods % count;
-			nextRotationAt = new Date(anchorMs + (periods + 1) * interval * DAY_MS).toISOString();
+			nextRotationAt = new Date(anchorMs + (periods + 1) * interval * MS_PER_DAY).toISOString();
 		}
 
 		const members: OncallTeamMember[] = memberRows.map((row, index) => ({
 			userId: String(row.user_id),
 			fullName: row.full_name,
-			email: row.email,
+			username: row.username,
+			email: row.email ?? null,
 			phoneNumber: row.phone_number ?? null,
 			// Rotate the base order by `shift`: the member at base position `shift` becomes
 			// priority 1, the one before them wraps to the end. The dense index is used
@@ -117,10 +123,15 @@ export class OncallBL {
 		}
 	}
 
-	async deleteTeam(teamId: number): Promise<void> {
+	// Returns false when no team has this id, so the API can answer 404 — same
+	// "exists?" check updateTeam and setTeamMembers do before touching the repo.
+	async deleteTeam(teamId: number): Promise<boolean> {
 		try {
 			logger.info(`Deleting on-call team ${teamId}`);
+			const existing = await this.oncallRepo.getTeam(teamId);
+			if (!existing) return false;
 			await this.oncallRepo.deleteTeam(teamId);
+			return true;
 		} catch (error) {
 			logger.error(`Error deleting on-call team ${teamId}`, error);
 			throw error;
@@ -132,10 +143,17 @@ export class OncallBL {
 			logger.info(`Setting members for on-call team ${teamId}: [${userIds.join(', ')}]`);
 			const existing = await this.oncallRepo.getTeam(teamId);
 			if (!existing) return null;
+			const existingIds = await this.oncallRepo.getExistingUserIds(userIds);
+			const unknownIds = userIds.filter((id) => !existingIds.includes(id));
+			if (unknownIds.length > 0) {
+				throw new UnknownUserIdsError(unknownIds);
+			}
 			await this.oncallRepo.setTeamMembers(teamId, userIds);
 			return this.getTeam(teamId);
 		} catch (error) {
-			logger.error(`Error setting members for on-call team ${teamId}`, error);
+			if (!(error instanceof UnknownUserIdsError)) {
+				logger.error(`Error setting members for on-call team ${teamId}`, error);
+			}
 			throw error;
 		}
 	}

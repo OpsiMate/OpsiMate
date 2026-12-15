@@ -1,7 +1,15 @@
 import { SuperTest, Test } from 'supertest';
-import { Alert, AlertStatus, Logger } from '@OpsiMate/shared';
+import {
+	Alert,
+	ALERT_COMMENT_MAX_LENGTH,
+	AlertStatus,
+	AlertType,
+	DEFAULT_ALERT_SEVERITY,
+	Logger,
+} from '@OpsiMate/shared';
 import Database from 'better-sqlite3';
-import { AlertRow } from '../src/dal/models';
+import { AlertRow, ResolvedAlertRow } from '../src/dal/models';
+import { AlertRepository } from '../src/dal/alertRepository';
 import { setupDB, setupExpressApp, setupUserWithToken } from './setup';
 
 const logger = new Logger('test-alerts');
@@ -89,7 +97,7 @@ const seedAlerts = () => {
 	const sampleResolvedAlerts = [
 		{
 			id: 'resolved-1',
-			type: 'Grafana',
+			type: 'Grafana' as AlertType,
 			status: 'resolved',
 			tags: { tag: 'system' },
 			starts_at: new Date(Date.now() - 5 * 3600000).toISOString(), // 5 hours ago
@@ -131,7 +139,10 @@ const seedAlerts = () => {
 		id: row.id,
 		status: row.status == 'firing' ? AlertStatus.FIRING : AlertStatus.RESOLVED,
 		type: row.type,
-		tags: row.tags,
+		// The seed writes no severity column, and the repository reads a missing one
+		// back as the default, so the fixture mirrors that.
+		severity: DEFAULT_ALERT_SEVERITY,
+		tags: JSON.parse(row.tags),
 		startsAt: row.starts_at,
 		updatedAt: row.updated_at,
 		alertUrl: row.alert_url,
@@ -145,12 +156,14 @@ const seedAlerts = () => {
 		id: row.id,
 		status: row.status == 'firing' ? AlertStatus.FIRING : AlertStatus.RESOLVED,
 		type: row.type,
+		severity: DEFAULT_ALERT_SEVERITY,
 		tags: row.tags,
 		startsAt: row.starts_at,
 		updatedAt: row.updated_at,
 		alertUrl: row.alert_url,
 		alertName: row.alert_name,
 		archivedAt: row.archived_at,
+		createdAt: Date.now().toString(),
 		isSilenced: row.is_dismissed,
 	}));
 
@@ -275,7 +288,7 @@ describe('Alerts API', () => {
 			expect(response.body.data?.alert.id).toBe(alertId);
 		});
 
-		test('should handle unsilenceing an already active alert', async () => {
+		test('should handle unsilencing an already active alert', async () => {
 			const alertId = testAlerts[0].id; // 'alert-1' (not silenced)
 			expect(testAlerts[0].isSilenced).toBe(false);
 
@@ -452,7 +465,7 @@ describe('Alerts API', () => {
 			expect(response.body.success).toBe(true);
 			expect(response.body.data.alertId).toBe(payload.id);
 
-			const row = db.prepare('SELECT * FROM alerts WHERE id = ?').get(payload.id);
+			const row = db.prepare('SELECT * FROM alerts WHERE id = ?').get(payload.id) as AlertRow;
 			expect(row).toBeDefined();
 			expect(row.alert_name).toBe(payload.alertName);
 		});
@@ -559,7 +572,7 @@ describe('Alerts API', () => {
 			expect(response.status).toBe(200);
 			const row = db.prepare('SELECT * FROM alerts WHERE id = ?').get(payload.id) as AlertRow;
 			expect(row.severity).toBe('warning');
-			expect(JSON.parse(row.tags as string).severity).toBe('warning');
+			expect(JSON.parse(row.tags).severity).toBe('warning');
 		});
 
 		test('should default severity for prototype-key payloads instead of crashing', async () => {
@@ -626,7 +639,7 @@ describe('Alerts API', () => {
 			expect(row.severity).toBe('critical');
 			// The stored tag is rewritten to the normalized value so label matchers
 			// (mute policies/enrichments) see the same scale as the severity field.
-			expect(JSON.parse(row.tags as string).severity).toBe('critical');
+			expect(JSON.parse(row.tags).severity).toBe('critical');
 		});
 
 		test('should expose severity on the alerts list API', async () => {
@@ -1247,7 +1260,9 @@ describe('Alerts API', () => {
 			const rowAfter = db.prepare('SELECT * FROM alerts WHERE id = ?').get(alertInstanceId);
 			expect(rowAfter).toBeUndefined();
 
-			const resolvedRow = db.prepare('SELECT * FROM alerts_resolved WHERE id = ?').get(alertInstanceId);
+			const resolvedRow = db
+				.prepare('SELECT * FROM alerts_resolved WHERE id = ?')
+				.get(alertInstanceId) as ResolvedAlertRow;
 			expect(resolvedRow).toBeDefined();
 			expect(resolvedRow.id).toBe(alertInstanceId);
 		});
@@ -1389,7 +1404,7 @@ describe('Alerts API', () => {
 			expect(response.body.success).toBe(true);
 			expect(response.body.data.alertId).toBe('UPTIMEKUMA_4');
 
-			const row = db.prepare('SELECT * FROM alerts WHERE id = ?').get('UPTIMEKUMA_4');
+			const row = db.prepare('SELECT * FROM alerts WHERE id = ?').get('UPTIMEKUMA_4') as AlertRow;
 			expect(row).toBeDefined();
 			expect(row.alert_name).toBe(baseMonitor.pathName);
 			expect(row.status).toBe('firing');
@@ -1512,6 +1527,93 @@ describe('Alerts API', () => {
 			expect(count()).toBe(before);
 		});
 
+		// Uptime Kuma's cert-expiry and domain-expiry notices use the very same
+		// Notification.send(config, msg) call as the Test button (model/monitor.js and
+		// model/domain_expiry.js), so they also arrive with heartbeat and monitor null.
+		// Only the message tells them apart; they must become real alerts, not Test Alerts.
+		test('a certificate-expiry notice becomes a firing alert with a stable id', async () => {
+			const send = (days: number) =>
+				app
+					.post('/api/v1/alerts/custom/uptimekuma')
+					.set('Authorization', `Bearer ${jwtToken}`)
+					.send({
+						heartbeat: null,
+						monitor: null,
+						msg: `[Shop][https://shop.example.com] valid certificate shop.example.com will expire in ${days} days`,
+					});
+			const first = await send(21);
+			expect(first.status).toBe(200);
+			const alertId = first.body.data.alertId as string;
+			expect(alertId).toMatch(/^UPTIMEKUMA_CERT_[0-9a-f]{12}$/);
+
+			const second = await send(7);
+			expect(second.body.data.alertId).toBe(alertId);
+
+			const row = db
+				.prepare('SELECT type, status, alert_name, summary, alert_url, tags FROM alerts WHERE id = ?')
+				.get(alertId) as AlertRow;
+			expect(row.type).toBe('UptimeKuma');
+			expect(row.status).toBe('firing');
+			expect(row.alert_name).toBe('Shop: TLS certificate expires in 7 days');
+			expect(row.summary).toBe(
+				'[Shop][https://shop.example.com] valid certificate shop.example.com will expire in 7 days'
+			);
+			expect(row.alert_url).toBe('https://shop.example.com');
+			expect(JSON.parse(row.tags)).toMatchObject({
+				notice: 'certificate',
+				monitor: 'Shop',
+				certificate: 'shop.example.com',
+				certificate_type: 'valid',
+			});
+			expect(
+				(
+					db.prepare("SELECT COUNT(*) AS c FROM alerts WHERE alert_name LIKE '%TLS certificate%'").get() as {
+						c: number;
+					}
+				).c
+			).toBe(1);
+		});
+
+		test('a domain-expiry notice becomes a firing alert', async () => {
+			const response = await app
+				.post('/api/v1/alerts/custom/uptimekuma')
+				.set('Authorization', `Bearer ${jwtToken}`)
+				.send({ heartbeat: null, monitor: null, msg: 'Domain name example.org will expire in 30 days' });
+			expect(response.status).toBe(200);
+			const row = db
+				.prepare('SELECT alert_name, summary, tags FROM alerts WHERE id = ?')
+				.get(response.body.data.alertId) as AlertRow;
+			expect(row.alert_name).toBe('Domain example.org expires in 30 days');
+			expect(row.summary).toBe('Domain name example.org will expire in 30 days');
+			expect(JSON.parse(row.tags)).toMatchObject({ notice: 'domain', domain: 'example.org' });
+		});
+
+		test('the Test button message is still a Test Alert, and an unknown message is a generic notice', async () => {
+			const testAlerts = () =>
+				(db.prepare("SELECT COUNT(*) AS c FROM alerts WHERE alert_name = 'Test Alert'").get() as { c: number })
+					.c;
+			const before = testAlerts();
+			const test = await app
+				.post('/api/v1/alerts/custom/uptimekuma')
+				.set('Authorization', `Bearer ${jwtToken}`)
+				.send({ heartbeat: null, monitor: null, msg: 'OpsiMate prod Testing' });
+			expect(test.body).toEqual({ success: true, data: null });
+			expect(testAlerts()).toBe(before + 1);
+
+			const other = await app
+				.post('/api/v1/alerts/custom/uptimekuma')
+				.set('Authorization', `Bearer ${jwtToken}`)
+				.send({ heartbeat: null, monitor: null, msg: 'Something unexpected from Uptime Kuma' });
+			expect(other.status).toBe(200);
+			expect(other.body.data.alertId).toMatch(/^UPTIMEKUMA_NOTICE_[0-9a-f]{12}$/);
+			const row = db
+				.prepare('SELECT alert_name, tags FROM alerts WHERE id = ?')
+				.get(other.body.data.alertId) as AlertRow;
+			expect(row.alert_name).toBe('Something unexpected from Uptime Kuma');
+			expect(JSON.parse(row.tags)).toMatchObject({ notice: 'other' });
+			expect(testAlerts()).toBe(before + 1);
+		});
+
 		test('should create a test alert for an empty request body', async () => {
 			const response = await app
 				.post('/api/v1/alerts/custom/uptimekuma')
@@ -1573,7 +1675,7 @@ describe('Alerts API', () => {
 			expect(response.body.success).toBe(true);
 			expect(response.body.data.alertId).toBe(payload.incident.incident_id);
 
-			const row = db.prepare('SELECT * FROM alerts WHERE id = ?').get(payload.incident.incident_id);
+			const row = db.prepare('SELECT * FROM alerts WHERE id = ?').get(payload.incident.incident_id) as AlertRow;
 			expect(row).toBeDefined();
 			expect(row.alert_name).toBe(payload.incident.policy_name);
 			expect(row.status).toBe('firing');
@@ -1603,7 +1705,7 @@ describe('Alerts API', () => {
 			expect(response.status).toBe(200);
 			expect(response.body.success).toBe(true);
 
-			const row = db.prepare('SELECT * FROM alerts WHERE id = ?').get(existingId);
+			const row = db.prepare('SELECT * FROM alerts WHERE id = ?').get(existingId) as AlertRow;
 			expect(row).toBeDefined();
 			expect(row.alert_name).toBe(payload.incident.policy_name);
 			expect(row.status).toBe('firing');
@@ -1635,7 +1737,9 @@ describe('Alerts API', () => {
 			const row = db.prepare('SELECT * FROM alerts WHERE id = ?').get(existingId);
 			expect(row).toBeUndefined();
 
-			const resolvedRow = db.prepare('SELECT * FROM alerts_resolved WHERE id = ?').get(existingId);
+			const resolvedRow = db
+				.prepare('SELECT * FROM alerts_resolved WHERE id = ?')
+				.get(existingId) as ResolvedAlertRow;
 
 			expect(resolvedRow).toBeDefined();
 			expect(resolvedRow.id).toBe(existingId);
@@ -1738,7 +1842,7 @@ describe('Alerts API', () => {
 			expect(response.body.data.alertId).toBe('0.nzm8u2jxkaq5');
 
 			// Validate DB
-			const row = db.prepare('SELECT * FROM alerts WHERE id = ?').get('0.nzm8u2jxkaq5');
+			const row = db.prepare('SELECT * FROM alerts WHERE id = ?').get('0.nzm8u2jxkaq5') as AlertRow;
 			expect(row).toBeDefined();
 			expect(row.alert_name).toBe('mytestforgcp');
 			expect(row.summary).toContain('CPU usage for opsimate');
@@ -1911,7 +2015,7 @@ describe('Alerts API', () => {
 				// Verify alert is in resolved alerts table with resolved status
 				const resolvedRow = db
 					.prepare('SELECT * FROM alerts_resolved WHERE id = ?')
-					.get(newAlertPayload.id) as any;
+					.get(newAlertPayload.id) as ResolvedAlertRow;
 				expect(resolvedRow).toBeDefined();
 				expect(resolvedRow.id).toBe(newAlertPayload.id);
 				expect(resolvedRow.status).toBe('resolved');
@@ -1978,6 +2082,104 @@ describe('Alerts API', () => {
 				expect(response.status).toBe(401);
 				expect(response.body.success).toBe(false);
 			});
+
+			test('should return 403 when an editor tries to delete a resolved alert', async () => {
+				const email = 'editor-alert-delete@test.com';
+				const password = 'password123';
+
+				await app.post('/api/v1/users').set('Authorization', `Bearer ${jwtToken}`).send({
+					email,
+					fullName: 'Editor User',
+					password,
+					role: 'editor',
+				});
+
+				const loginResponse = await app.post('/api/v1/users/login').send({
+					email,
+					password,
+				});
+
+				expect(loginResponse.status).toBe(200);
+
+				const response = await app
+					.delete(`/api/v1/alerts/resolved/${testResolvedAlerts[0].id}`)
+					.set('Authorization', `Bearer ${loginResponse.body.token}`);
+
+				expect(response.status).toBe(403);
+				expect(response.body).toEqual({
+					success: false,
+					error: 'Forbidden: Admins only',
+				});
+			});
+
+			test('should return 404 when the resolved alert does not exist', async () => {
+				const response = await app
+					.delete('/api/v1/alerts/resolved/never-seen')
+					.set('Authorization', `Bearer ${jwtToken}`);
+
+				expect(response.status).toBe(404);
+				expect(response.body.success).toBe(false);
+				expect(response.body.error).toBe('Resolved alert not found');
+			});
+
+			test('should return 404 when deleting the same resolved alert twice', async () => {
+				const id = 'resolved-delete-twice';
+				db.prepare(
+					`
+			INSERT INTO alerts_resolved
+			(id, status, tags, starts_at, updated_at, alert_url, alert_name, summary, runbook_url, archived_at,
+			is_dismissed)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			`
+				).run(
+					id,
+					'resolved',
+					'{}',
+					new Date().toISOString(),
+					new Date().toISOString(),
+					'https://example.com/delete-twice',
+					'Delete Twice Test',
+					'First 200, second 404',
+					'https://runbook.com/delete-twice',
+					new Date().toISOString(),
+					0
+				);
+
+				const first = await app
+					.delete(`/api/v1/alerts/resolved/${id}`)
+					.set('Authorization', `Bearer ${jwtToken}`);
+				expect(first.status).toBe(200);
+				expect(first.body.success).toBe(true);
+
+				const second = await app
+					.delete(`/api/v1/alerts/resolved/${id}`)
+					.set('Authorization', `Bearer ${jwtToken}`);
+				expect(second.status).toBe(404);
+				expect(second.body.success).toBe(false);
+				expect(second.body.error).toBe('Resolved alert not found');
+			});
+
+			test('should return 404 for a firing alert id and leave the alert in place', async () => {
+				const response = await app
+					.delete(`/api/v1/alerts/resolved/${testAlerts[0].id}`)
+					.set('Authorization', `Bearer ${jwtToken}`);
+
+				expect(response.status).toBe(404);
+				expect(response.body.success).toBe(false);
+
+				const row = db.prepare('SELECT * FROM alerts WHERE id = ?').get(testAlerts[0].id);
+				expect(row).toBeDefined();
+			});
+
+			test('should keep answering 200 for a webhook resolve of an unknown id', async () => {
+				const response = await app
+					.post('/api/v1/alerts/custom')
+					.set('Authorization', `Bearer ${jwtToken}`)
+					.send({ id: 'never-seen-resolve', status: 'resolved' });
+
+				expect(response.status).toBe(200);
+				expect(response.body.success).toBe(true);
+			});
 		});
 
 		describe('POST /api/v1/alerts/:alertId/comments', () => {
@@ -2018,45 +2220,62 @@ describe('Alerts API', () => {
 	});
 });
 
-describe('Silence reset settings API', () => {
+describe('Daily reset settings API', () => {
 	// Each test starts from a clean config (the table survives seedAlerts, which only
-	// clears the alerts tables).
+	// clears the alerts tables), and leaves one behind: an enabled comments target would
+	// otherwise delete the comments the next describe block creates.
 	beforeEach(() => {
 		db.exec('DELETE FROM silence_reset_config');
 	});
-
-	test('GET returns disabled defaults', async () => {
-		const response = await app.get('/api/v1/alerts/silence-reset').set('Authorization', `Bearer ${jwtToken}`);
-
-		expect(response.status).toBe(200);
-		expect(response.body.data).toEqual({ enabled: false, hour: 0, lastClearedAt: null });
+	afterEach(() => {
+		db.exec('DELETE FROM silence_reset_config');
+		// seedAlerts (the file-wide beforeEach) touches neither comments nor history events;
+		// the survivors of one test must not leak into the next one's counts, nor into the
+		// last-comment listing tests further down.
+		db.exec('DELETE FROM alert_comments');
+		db.exec('DELETE FROM alert_history_events');
 	});
 
-	test('PUT updates enabled and hour', async () => {
-		const response = await app
-			.put('/api/v1/alerts/silence-reset')
-			.set('Authorization', `Bearer ${jwtToken}`)
-			.send({ enabled: true, hour: 17 });
+	const put = (body: object) =>
+		app.put('/api/v1/alerts/daily-reset').set('Authorization', `Bearer ${jwtToken}`).send(body);
+
+	test('GET returns disabled defaults for both targets', async () => {
+		const response = await app.get('/api/v1/alerts/daily-reset').set('Authorization', `Bearer ${jwtToken}`);
 
 		expect(response.status).toBe(200);
-		expect(response.body.data.enabled).toBe(true);
-		expect(response.body.data.hour).toBe(17);
-
-		// Partial update keeps the other field.
-		const partial = await app
-			.put('/api/v1/alerts/silence-reset')
-			.set('Authorization', `Bearer ${jwtToken}`)
-			.send({ hour: 9 });
-		expect(partial.body.data).toMatchObject({ enabled: true, hour: 9 });
+		expect(response.body.data).toEqual({
+			hour: 0,
+			silences: { enabled: false, lastClearedAt: null },
+			comments: { enabled: false, lastClearedAt: null },
+		});
 	});
 
-	test('PUT rejects an invalid hour', async () => {
-		const response = await app
-			.put('/api/v1/alerts/silence-reset')
-			.set('Authorization', `Bearer ${jwtToken}`)
-			.send({ hour: 24 });
+	test('PUT updates the hour and each target independently', async () => {
+		const response = await put({ hour: 17, silences: { enabled: true } });
+		expect(response.status).toBe(200);
+		expect(response.body.data).toMatchObject({
+			hour: 17,
+			silences: { enabled: true },
+			comments: { enabled: false },
+		});
 
-		expect(response.status).toBe(400);
+		// Partial updates keep the other fields.
+		const comments = await put({ comments: { enabled: true } });
+		expect(comments.body.data).toMatchObject({
+			hour: 17,
+			silences: { enabled: true },
+			comments: { enabled: true },
+		});
+		const hour = await put({ hour: 9 });
+		expect(hour.body.data).toMatchObject({ hour: 9, silences: { enabled: true }, comments: { enabled: true } });
+		const off = await put({ silences: { enabled: false } });
+		expect(off.body.data).toMatchObject({ hour: 9, silences: { enabled: false }, comments: { enabled: true } });
+	});
+
+	test('PUT rejects an invalid hour, an empty body and a malformed target', async () => {
+		expect((await put({ hour: 24 })).status).toBe(400);
+		expect((await put({})).status).toBe(400);
+		expect((await put({ comments: { enabled: 'yes' } })).status).toBe(400);
 	});
 
 	test('endpoints reject non-admin users', async () => {
@@ -2069,23 +2288,20 @@ describe('Silence reset settings API', () => {
 			.send({ email: 'sr-viewer@example.com', password: 'testpassword' });
 		const viewerToken = login.body.token as string;
 
-		const get = await app.get('/api/v1/alerts/silence-reset').set('Authorization', `Bearer ${viewerToken}`);
+		const get = await app.get('/api/v1/alerts/daily-reset').set('Authorization', `Bearer ${viewerToken}`);
 		expect(get.status).toBe(403);
-		const put = await app
-			.put('/api/v1/alerts/silence-reset')
+		const denied = await app
+			.put('/api/v1/alerts/daily-reset')
 			.set('Authorization', `Bearer ${viewerToken}`)
-			.send({ enabled: true });
-		expect(put.status).toBe(403);
+			.send({ silences: { enabled: true } });
+		expect(denied.status).toBe(403);
 	});
 
 	test('listing after the configured hour clears silences from before it, once', async () => {
 		// Current hour: the day's occurrence is already in the past (or exactly now), so the
 		// first listing applies the reset deterministically.
 		const currentHour = new Date().getHours();
-		await app
-			.put('/api/v1/alerts/silence-reset')
-			.set('Authorization', `Bearer ${jwtToken}`)
-			.send({ enabled: true, hour: currentHour });
+		await put({ hour: currentHour, silences: { enabled: true } });
 
 		// Silence alert-1 and backdate silenced_at to before the occurrence — the timeline
 		// CodeRabbit flagged: silence established before the hour, sweep arriving later.
@@ -2125,6 +2341,167 @@ describe('Silence reset settings API', () => {
 			.set('Authorization', `Bearer ${jwtToken}`);
 		const descriptions = (history.body.data.data as { description: string }[]).map((h) => h.description);
 		expect(descriptions).toContain('Silence cleared by daily reset');
+		// The silences target alone ran: the comments marker is untouched.
+		const settings = await app.get('/api/v1/alerts/daily-reset').set('Authorization', `Bearer ${jwtToken}`);
+		expect(settings.body.data.silences.lastClearedAt).not.toBeNull();
+		expect(settings.body.data.comments.lastClearedAt).toBeNull();
+	});
+
+	test('enabling comment deletion arms it for the next occurrence: nothing is deleted right away', async () => {
+		const currentHour = new Date().getHours();
+		const occurrence = new Date();
+		occurrence.setHours(currentHour, 0, 0, 0);
+		const old = await app
+			.post(`/api/v1/alerts/${testAlerts[0].id}/comments`)
+			.set('Authorization', `Bearer ${jwtToken}`)
+			.send({ comment: 'from last week' });
+		db.prepare(`UPDATE alert_comments SET created_at = ? WHERE id = ?`).run(
+			new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString().slice(0, 19).replace('T', ' '),
+			old.body.data.comment.id
+		);
+
+		// The hour has already passed today. Enabling must not wipe the history on the spot:
+		// the marker is set to today's occurrence, so the first sweep is tomorrow's.
+		const enabled = await put({ hour: currentHour, comments: { enabled: true } });
+		expect(enabled.body.data.comments.lastClearedAt).toBe(occurrence.toISOString());
+		const listing = await app.get('/api/v1/alerts').set('Authorization', `Bearer ${jwtToken}`);
+		expect(listing.status).toBe(200);
+		expect(db.prepare(`SELECT COUNT(*) AS n FROM alert_comments`).get()).toEqual({ n: 1 });
+		// Re-saving while enabled without touching the hour leaves the marker alone.
+		const resaved = await put({ silences: { enabled: false } });
+		expect(resaved.body.data.comments.lastClearedAt).toBe(occurrence.toISOString());
+		// Moving the hour to one that has already passed today arms that hour's occurrence —
+		// never an immediate sweep. One hour back is always earlier than the current marker
+		// (at 00:xx it is yesterday 23:00), so the marker stays: it only moves forward.
+		const earlierHour = (currentHour + 23) % 24;
+		const moved = await put({ hour: earlierHour });
+		expect(moved.body.data.comments.lastClearedAt).toBe(occurrence.toISOString());
+		await app.get('/api/v1/alerts').set('Authorization', `Bearer ${jwtToken}`);
+		expect(db.prepare(`SELECT COUNT(*) AS n FROM alert_comments`).get()).toEqual({ n: 1 });
+		// A marker from before the new hour's occurrence advances to it: pretend the last run
+		// was a day ago, then move the hour — the move must arm today's occurrence of the new
+		// hour (or keep the old marker if that occurrence is older still), never sweep.
+		const stale = new Date(occurrence.getTime() - 24 * 60 * 60 * 1000).toISOString();
+		db.prepare(`UPDATE silence_reset_config SET comments_last_cleared_at = ? WHERE id = 1`).run(stale);
+		const laterHour = (currentHour + 1) % 24;
+		const later = new Date(occurrence);
+		later.setHours(laterHour, 0, 0, 0);
+		if (later.getTime() > Date.now()) later.setDate(later.getDate() - 1);
+		const advanced = await put({ hour: laterHour });
+		expect(advanced.body.data.comments.lastClearedAt).toBe(
+			(later.getTime() > new Date(stale).getTime() ? later : new Date(stale)).toISOString()
+		);
+		expect(new Date(advanced.body.data.comments.lastClearedAt).getTime()).toBeGreaterThan(
+			new Date(stale).getTime()
+		);
+		await app.get('/api/v1/alerts').set('Authorization', `Bearer ${jwtToken}`);
+		expect(db.prepare(`SELECT COUNT(*) AS n FROM alert_comments`).get()).toEqual({ n: 1 });
+		// Moving the hour while deletion is OFF arms nothing.
+		await put({ comments: { enabled: false } });
+		db.prepare(`UPDATE silence_reset_config SET comments_last_cleared_at = NULL WHERE id = 1`).run();
+		const movedOff = await put({ hour: currentHour });
+		expect(movedOff.body.data.comments.lastClearedAt).toBeNull();
+	});
+
+	test('listing after the configured hour deletes comments from before it, once, and leaves silences alone', async () => {
+		const currentHour = new Date().getHours();
+		await put({ hour: currentHour, comments: { enabled: true } });
+		const occurrence = new Date();
+		occurrence.setHours(currentHour, 0, 0, 0);
+		// Enabling armed the target for tomorrow; pretend a day went by.
+		db.prepare(`UPDATE silence_reset_config SET comments_last_cleared_at = ? WHERE id = 1`).run(
+			new Date(occurrence.getTime() - 24 * 60 * 60 * 1000).toISOString()
+		);
+
+		const comment = (alertId: string, text: string) =>
+			app
+				.post(`/api/v1/alerts/${alertId}/comments`)
+				.set('Authorization', `Bearer ${jwtToken}`)
+				.send({ comment: text });
+		// Two old comments on alert-1 (backdated to yesterday) and one on the seeded silenced
+		// alert-3; one comment on alert-2 written NOW, i.e. after the occurrence — it survives.
+		const old1 = await comment(testAlerts[0].id, 'old one');
+		const old2 = await comment(testAlerts[0].id, 'old two');
+		const old3 = await comment(testAlerts[2].id, 'old three');
+		const yesterday = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString().slice(0, 19).replace('T', ' ');
+		for (const res of [old1, old2, old3]) {
+			db.prepare(`UPDATE alert_comments SET created_at = ? WHERE id = ?`).run(
+				yesterday,
+				res.body.data.comment.id
+			);
+		}
+		const fresh = await comment(testAlerts[1].id, 'fresh');
+		// Written in the very second of the occurrence: created_at holds whole seconds, so
+		// this is the earliest stamp a comment made AFTER the hour can carry — it must survive.
+		db.prepare(`UPDATE alert_comments SET created_at = ? WHERE id = ?`).run(
+			occurrence.toISOString().slice(0, 19).replace('T', ' '),
+			fresh.body.data.comment.id
+		);
+
+		const listing = await app.get('/api/v1/alerts').set('Authorization', `Bearer ${jwtToken}`);
+		expect(listing.status).toBe(200);
+		const byId = Object.fromEntries(
+			(listing.body.data.alerts as { id: string; lastComment: string | null; isSilenced: boolean }[]).map((a) => [
+				a.id,
+				a,
+			])
+		);
+		// The old comments are gone, the fresh one is the only comment left.
+		expect(byId[testAlerts[0].id].lastComment).toBeNull();
+		expect(byId[testAlerts[1].id].lastComment).toBe('fresh');
+		expect(db.prepare(`SELECT COUNT(*) AS n FROM alert_comments`).get()).toEqual({ n: 1 });
+		// Silences are not this target's business: alert-3 stays silenced.
+		expect(byId[testAlerts[2].id].isSilenced).toBe(true);
+
+		// Once per occurrence: a comment backdated to before the cutoff AFTER the sweep ran
+		// survives the next listing — the marker, not the comment's age, decides.
+		const late = await comment(testAlerts[0].id, 'backdated after the sweep');
+		db.prepare(`UPDATE alert_comments SET created_at = ? WHERE id = ?`).run(yesterday, late.body.data.comment.id);
+		await app.get('/api/v1/alerts').set('Authorization', `Bearer ${jwtToken}`);
+		expect(db.prepare(`SELECT COUNT(*) AS n FROM alert_comments`).get()).toEqual({ n: 2 });
+
+		// One timeline entry per affected alert, the COMMENT_ADDED entries kept (two deleted
+		// comments plus the late one above).
+		const history = await app
+			.get(`/api/v1/alerts/${testAlerts[0].id}/history`)
+			.set('Authorization', `Bearer ${jwtToken}`);
+		const entries = history.body.data.data as { eventType?: string; description?: string }[];
+		expect(entries.filter((h) => h.eventType === 'comments_cleared')).toHaveLength(1);
+		expect(entries.filter((h) => h.eventType === 'comment_added')).toHaveLength(3);
+		expect(entries.map((h) => h.description)).toContain('Comments cleared by daily reset');
+		const untouched = await app
+			.get(`/api/v1/alerts/${testAlerts[1].id}/history`)
+			.set('Authorization', `Bearer ${jwtToken}`);
+		expect(
+			(untouched.body.data.data as { eventType?: string }[]).filter((h) => h.eventType === 'comments_cleared')
+		).toHaveLength(0);
+
+		const settings = await app.get('/api/v1/alerts/daily-reset').set('Authorization', `Bearer ${jwtToken}`);
+		expect(settings.body.data.comments.lastClearedAt).not.toBeNull();
+		expect(settings.body.data.silences.lastClearedAt).toBeNull();
+	});
+
+	test('an install from before the comments target gets the new columns and keeps its settings', async () => {
+		// The old table shape, with a live configuration in it.
+		db.exec(`
+			DROP TABLE silence_reset_config;
+			CREATE TABLE silence_reset_config (
+				id INTEGER PRIMARY KEY CHECK (id = 1),
+				enabled INTEGER NOT NULL DEFAULT 0,
+				hour INTEGER NOT NULL DEFAULT 0,
+				last_cleared_at TEXT,
+				updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+			);
+			INSERT INTO silence_reset_config (id, enabled, hour, last_cleared_at) VALUES (1, 1, 6, '2026-12-01T06:00:00.000Z');
+		`);
+		await new AlertRepository(db).initAlertsTable();
+
+		const response = await app.get('/api/v1/alerts/daily-reset').set('Authorization', `Bearer ${jwtToken}`);
+		expect(response.body.data).toEqual({
+			hour: 6,
+			silences: { enabled: true, lastClearedAt: '2026-12-01T06:00:00.000Z' },
+			comments: { enabled: false, lastClearedAt: null },
+		});
 	});
 });
 
@@ -2457,5 +2834,52 @@ describe('Comment timestamps are ISO UTC', () => {
 		const comment = (list.body.data.comments as CommentResponse[]).find((c) => c.comment === 'after edit');
 		expect(comment!.updatedAt).toMatch(/Z$/);
 		expect(Math.abs(new Date(comment!.updatedAt).getTime() - Date.now())).toBeLessThan(5_000);
+	});
+});
+
+describe('Alert comment length limit', () => {
+	const alertId = 'comment-limit-alert';
+	const atLimit = 'a'.repeat(ALERT_COMMENT_MAX_LENGTH);
+	const overLimit = 'a'.repeat(ALERT_COMMENT_MAX_LENGTH + 1);
+
+	const createAlert = () =>
+		app
+			.post('/api/v1/alerts/custom')
+			.set('Authorization', `Bearer ${jwtToken}`)
+			.send({ id: alertId, tags: {}, alertName: 'Comment Limit Test' });
+
+	test('POST accepts a comment of exactly the maximum length', async () => {
+		await createAlert();
+		const response = await app
+			.post(`/api/v1/alerts/${alertId}/comments`)
+			.set('Authorization', `Bearer ${jwtToken}`)
+			.send({ comment: atLimit });
+		expect(response.status).toBe(201);
+	});
+
+	test('POST rejects a comment one character over the maximum', async () => {
+		await createAlert();
+		const response = await app
+			.post(`/api/v1/alerts/${alertId}/comments`)
+			.set('Authorization', `Bearer ${jwtToken}`)
+			.send({ comment: overLimit });
+		expect(response.status).toBe(400);
+		expect(response.body.error).toBe('Validation error');
+	});
+
+	test('PATCH accepts a comment of exactly the maximum length and rejects one more', async () => {
+		await createAlert();
+		const created = await app
+			.post(`/api/v1/alerts/${alertId}/comments`)
+			.set('Authorization', `Bearer ${jwtToken}`)
+			.send({ comment: 'short' });
+		const url = `/api/v1/alerts/comments/${created.body.data.comment.id}`;
+
+		const ok = await app.patch(url).set('Authorization', `Bearer ${jwtToken}`).send({ comment: atLimit });
+		expect(ok.status).toBe(200);
+
+		const tooLong = await app.patch(url).set('Authorization', `Bearer ${jwtToken}`).send({ comment: overLimit });
+		expect(tooLong.status).toBe(400);
+		expect(tooLong.body.error).toBe('Validation error');
 	});
 });

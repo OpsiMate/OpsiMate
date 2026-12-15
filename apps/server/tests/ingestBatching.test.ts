@@ -1,6 +1,8 @@
+import http from 'node:http';
 import { SuperTest, Test } from 'supertest';
 import Database from 'better-sqlite3';
 import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest';
+import { AlertStatus } from '@OpsiMate/shared';
 import { IngestQueue } from '../src/bl/alerts/ingestQueue';
 import { AlertBL } from '../src/bl/alerts/alert.bl';
 import { AlertRepository } from '../src/dal/alertRepository';
@@ -8,7 +10,7 @@ import { AlertCommentsRepository } from '../src/dal/alertCommentsRepository';
 import { AlertHistoryRepository } from '../src/dal/alertHistoryRepository';
 import { ResolvedAlertRepository } from '../src/dal/resolvedAlertRepository';
 import { UserRepository } from '../src/dal/userRepository';
-import { setupDB, setupExpressApp, setupUserWithToken } from './setup';
+import { setupDB, setupListeningExpressApp, setupUserWithToken } from './setup';
 
 // The ingest queue (bl/alerts/ingestQueue.ts) coalesces webhook writes into one
 // transaction per flush. These tests pin the contract the rest of the server relies
@@ -17,6 +19,7 @@ import { setupDB, setupExpressApp, setupUserWithToken } from './setup';
 // take its batch-mates down with it.
 
 let app: SuperTest<Test>;
+let closeApp: () => Promise<void>;
 let db: Database.Database;
 let jwtToken: string;
 
@@ -33,9 +36,17 @@ const countActive = (prefix: string): number =>
 const countResolved = (prefix: string): number =>
 	(db.prepare(`SELECT COUNT(*) AS n FROM alerts_resolved WHERE id LIKE ?`).get(`${prefix}%`) as CountRow).n;
 
+// The burst test fires 300 requests at once. Opened as 300 simultaneous connections they
+// overrun the listening socket's backlog on Windows client editions (about 200), and the
+// connects past it fail with ECONNREFUSED (#1492). Keep-alive with a socket cap sends the
+// same 300 requests over at most 100 connections: still many requests per flush window,
+// still every one asserted to land. Linux and macOS have larger backlogs and never saw it.
+const burstAgent = new http.Agent({ keepAlive: true, maxSockets: 100 });
+
 const postCustom = (id: string) =>
 	app
 		.post('/api/v1/alerts/custom')
+		.agent(burstAgent)
 		.set('Authorization', `Bearer ${jwtToken}`)
 		.send({ id, alertName: `alert ${id}`, tags: { env: 'test' }, severity: 'warning' });
 
@@ -45,11 +56,14 @@ beforeAll(async () => {
 	// BL level and do not depend on it).
 	process.env.ALERTS_INGEST_FLUSH_MS = '150';
 	db = await setupDB();
-	app = await setupExpressApp(db);
+	// The burst test below fires 300 requests at once; see setupListeningExpressApp.
+	({ app, close: closeApp } = await setupListeningExpressApp(db));
 	jwtToken = await setupUserWithToken(app);
 });
 
-afterAll(() => {
+afterAll(async () => {
+	burstAgent.destroy();
+	await closeApp();
 	db.close();
 });
 
@@ -85,7 +99,7 @@ describe('ingest batching through the webhook API', () => {
 		const pending = bl.insertOrUpdateAlert({
 			id: 'race-1',
 			type: 'Custom',
-			status: 'firing',
+			status: AlertStatus.FIRING,
 			tags: {},
 			startsAt: now,
 			updatedAt: now,
@@ -112,7 +126,7 @@ describe('ingest batching through the webhook API', () => {
 		const pending = bl.insertOrUpdateAlert({
 			id: 'grafana-queued',
 			type: 'Grafana',
-			status: 'firing',
+			status: AlertStatus.FIRING,
 			tags: {},
 			startsAt: now,
 			updatedAt: now,

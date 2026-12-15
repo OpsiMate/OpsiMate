@@ -1,14 +1,17 @@
 import {
 	Logger,
 	RetentionConfig,
+	RetentionConfigUpdate,
 	RetentionPolicy,
+	RetentionPolicyUpdate,
 	RetentionResource,
 	RetentionRunResult,
 	RetentionSettings,
 } from '@OpsiMate/shared';
 import { RetentionRepository } from '../../dal/retentionRepository';
+import { MS_PER_DAY, MS_PER_HOUR } from '../../utils/time';
 
-const logger = new Logger('bl/retention.bl');
+const logger = new Logger('bl/retention/retention.bl');
 
 export class RetentionBL {
 	constructor(private retentionRepo: RetentionRepository) {}
@@ -21,10 +24,7 @@ export class RetentionBL {
 		return { config, policies };
 	}
 
-	async updatePolicy(
-		resourceType: RetentionResource,
-		updates: { enabled?: boolean; retentionDays?: number }
-	): Promise<RetentionPolicy> {
+	async updatePolicy(resourceType: RetentionResource, updates: RetentionPolicyUpdate): Promise<RetentionPolicy> {
 		await this.retentionRepo.updatePolicy(resourceType, updates);
 		const policies = await this.retentionRepo.getPolicies();
 		const updated = policies.find((p) => p.resourceType === resourceType);
@@ -34,10 +34,7 @@ export class RetentionBL {
 		return updated;
 	}
 
-	async updateConfig(updates: {
-		cleanupIntervalHours?: number;
-		vacuumAfterCleanup?: boolean;
-	}): Promise<RetentionConfig> {
+	async updateConfig(updates: RetentionConfigUpdate): Promise<RetentionConfig> {
 		await this.retentionRepo.updateConfig(updates);
 		return this.retentionRepo.getConfig();
 	}
@@ -53,7 +50,7 @@ export class RetentionBL {
 
 		for (const policy of policies) {
 			if (!policy.enabled) continue;
-			const cutoff = new Date(Date.now() - policy.retentionDays * 24 * 60 * 60 * 1000).toISOString();
+			const cutoff = new Date(Date.now() - policy.retentionDays * MS_PER_DAY).toISOString();
 			try {
 				const count = await this.retentionRepo.purgeOlderThan(policy.resourceType, cutoff);
 				deleted[policy.resourceType] = count;
@@ -92,6 +89,6 @@ export class RetentionBL {
 		const config = await this.retentionRepo.getConfig();
 		if (!config.lastRunAt) return true;
 		const elapsedMs = Date.now() - new Date(config.lastRunAt).getTime();
-		return elapsedMs >= config.cleanupIntervalHours * 60 * 60 * 1000;
+		return elapsedMs >= config.cleanupIntervalHours * MS_PER_HOUR;
 	}
 }

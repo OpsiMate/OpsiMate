@@ -1,6 +1,6 @@
 import { TimeRange } from '@/context/DashboardContext';
 import { TagKeyInfo } from '@/types';
-import { Alert } from '@OpsiMate/shared';
+import { Alert, IncidentSummary } from '@OpsiMate/shared';
 import { ReactNode } from 'react';
 
 export enum AlertTab {
@@ -30,6 +30,20 @@ export interface AlertsTableProps {
 	visibleColumns?: string[];
 	columnOrder?: string[];
 	onAlertClick?: (alert: Alert) => void;
+	// Incident summaries keyed by id; rows whose alert carries a matching incidentId
+	// fold under a folder row. Absent = no folding (e.g. playground mode).
+	incidentsById?: Map<number, IncidentSummary>;
+	// Rows can be dragged onto incident folders / other rows (the page provides the DndContext).
+	dragAndDrop?: boolean;
+	// Incident members are being dragged: show the "out of the incident" drop zone.
+	removeDropZone?: boolean;
+	// Opens the incident details panel (folder-row name click).
+	onOpenIncident?: (incidentId: number) => void;
+	activeIncidentId?: number | null;
+	onEditIncident?: (incidentId: number) => void;
+	onUngroupIncident?: (incidentId: number) => void;
+	// Removes one alert from its incident (member rows' ⋮ menu).
+	onRemoveFromIncident?: (alertId: string) => void;
 	// Alert currently open in the details panel; its row is highlighted.
 	activeAlertId?: string | null;
 	tagKeyColumnLabels?: Record<string, string>;
@@ -52,6 +66,9 @@ export interface AlertsTableProps {
 	// onColumnWidthsChange once per drag gesture (never per mousemove).
 	columnWidths?: Record<string, number>;
 	onColumnWidthsChange?: (widths: Record<string, number>) => void;
+	// Rows "Fit columns to content" measures. Defaults to this table's own rows; the split
+	// view passes both panes' rows so the two tables, which share one width map, fit alike.
+	fitSampleAlerts?: Alert[];
 	tagKeys?: TagKeyInfo[];
 	timeRange?: TimeRange;
 	onTimeRangeChange?: (range: TimeRange) => void;
@@ -97,5 +114,21 @@ export type FlatGroupItem =
 			level: number;
 			isExpanded: boolean;
 			groupStatus: GroupStatus;
+			// Every alert under this group (nested groups included), so the header's
+			// checkbox can select them without a second lookup.
+			members: Alert[];
 	  }
-	| { type: 'leaf'; alert: Alert };
+	// incidentMember: this leaf renders indented beneath its incident's folder row.
+	| { type: 'leaf'; alert: Alert; incidentMember?: boolean }
+	// A folder row for an incident, positioned where its best-sorted member would have
+	// sat. shownCount counts members passing the current filters/search/time window;
+	// the summary's alertCount is the true total ("3 of 5").
+	| {
+			type: 'incident';
+			incident: IncidentSummary;
+			shownCount: number;
+			isExpanded: boolean;
+			// The members folded under this folder (the ones in the current rows), so the
+			// folder's checkbox can select them without a second lookup.
+			members: Alert[];
+	  };

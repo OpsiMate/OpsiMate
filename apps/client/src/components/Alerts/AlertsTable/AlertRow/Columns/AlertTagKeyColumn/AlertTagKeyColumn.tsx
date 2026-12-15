@@ -1,3 +1,4 @@
+import { TextWithFlags } from '@/components/shared/TextWithFlags';
 import { Badge } from '@/components/ui/badge';
 import { TableCell } from '@/components/ui/table';
 import { cn } from '@/lib/utils';
@@ -18,7 +19,11 @@ export const AlertTagKeyColumn = ({ alert, tagKey, expanded = false, className, 
 	const value = alert.tags?.[tagKey];
 
 	return (
-		<TableCell style={style} className={cn('relative group/cell py-1 px-2 overflow-hidden', className)}>
+		<TableCell
+			style={style}
+			data-copy-value={value || ''}
+			className={cn('relative group/cell py-1 px-2 overflow-hidden', className)}
+		>
 			{value ? (
 				<Badge
 					variant="outline"
@@ -34,7 +39,9 @@ export const AlertTagKeyColumn = ({ alert, tagKey, expanded = false, className, 
 					{/* truncate must sit on a child of the badge's inline-flex container
 					    for the ellipsis to render on long values; expanded wraps but
 					    caps at 6 lines */}
-					<span className={expanded ? 'break-all line-clamp-6' : 'truncate'}>{value}</span>
+					<span className={expanded ? 'break-all line-clamp-6' : 'truncate'}>
+						<TextWithFlags text={value} />
+					</span>
 				</Badge>
 			) : (
 				<span className="text-foreground text-xs">-</span>

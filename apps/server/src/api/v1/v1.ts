@@ -18,6 +18,8 @@ import { SecretsController } from './secrets/controller';
 import createSecretsRouter from './secrets/router';
 import { EnrichmentController } from './enrichments/controller';
 import createEnrichmentRouter from './enrichments/router';
+import { IncidentController } from './incidents/controller';
+import createIncidentRouter from './incidents/router';
 import { MutePolicyController } from './mute-policies/controller';
 import createMutePolicyRouter from './mute-policies/router';
 import { OncallController } from './oncall/controller';
@@ -32,6 +34,8 @@ import { AiController } from './ai/controller';
 import createAiRouter from './ai/router';
 import { LdapController } from './ldap/controller';
 import createLdapRouter from './ldap/router';
+import { CallbackController } from './callbacks/controller';
+import createCallbackRouter from './callbacks/router';
 
 export default function createV1Router(
 	dashboardController: DashboardController,
@@ -48,8 +52,10 @@ export default function createV1Router(
 	actionController: ActionController,
 	retentionController: RetentionController,
 	oncallController: OncallController,
+	incidentController: IncidentController,
 	aiController: AiController,
-	ldapController: LdapController
+	ldapController: LdapController,
+	callbackController: CallbackController
 ) {
 	const router = Router();
 
@@ -73,6 +79,7 @@ export default function createV1Router(
 	router.use('/secrets', createSecretsRouter(secretsController));
 	router.use('/custom-fields', createCustomFieldsRouter(customFieldsController));
 	router.use('/mute-policies', createMutePolicyRouter(mutePolicyController));
+	router.use('/incidents', createIncidentRouter(incidentController));
 	router.use('/oncall', createOncallRouter(oncallController));
 	router.use('/enrichments', createEnrichmentRouter(enrichmentController));
 	router.use('/actions', createActionRouter(actionController));
@@ -82,6 +89,7 @@ export default function createV1Router(
 	router.use('/retention', createRetentionRouter(retentionController));
 	router.use('/ai', createAiRouter(aiController));
 	router.use('/ldap', createLdapRouter(ldapController));
+	router.use('/callbacks', createCallbackRouter(callbackController));
 
 	return router;
 }

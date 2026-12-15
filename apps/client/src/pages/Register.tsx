@@ -1,15 +1,23 @@
 import { AUTH_TOKEN_STORAGE_KEY } from '../lib/auth';
-import { Logger } from '@OpsiMate/shared';
+import {
+	Logger,
+	USERNAME_HTML_PATTERN,
+	USERNAME_MAX_LENGTH,
+	USERNAME_MIN_LENGTH,
+	USERNAME_RULES,
+} from '@OpsiMate/shared';
 import React, { useState } from 'react';
 import { ErrorAlert } from '../components/ErrorAlert';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import { useFormErrors } from '../hooks/useFormErrors';
 import { apiRequest } from '../lib/api';
+import { ROUTES } from '@/lib/routes';
 
 const logger = new Logger('Register');
 
 const Register: React.FC = () => {
+	const [username, setUsername] = useState('');
 	const [email, setEmail] = useState('');
 	const [fullName, setFullName] = useState('');
 	const [password, setPassword] = useState('');
@@ -35,13 +43,13 @@ const Register: React.FC = () => {
 				token: string;
 				data: { user: { id: string; email: string; name: string } };
 				error?: string;
-			}>('/users/register', 'POST', { email, fullName, password });
+			}>('/users/register', 'POST', { username, email: email.trim() || null, fullName, password });
 
 			if (res.success) {
-				const token = (res.data && res.data.token) || res.token;
+				const token = (res.data && res.data.token) || (typeof res.token === 'string' ? res.token : undefined);
 				if (token) {
 					localStorage.setItem(AUTH_TOKEN_STORAGE_KEY, token);
-					window.location.href = '/';
+					window.location.href = ROUTES.home;
 				} else {
 					// This shouldn't happen in normal flow, but handle it gracefully
 					logger.error('Registration successful but no token received');
@@ -49,7 +57,7 @@ const Register: React.FC = () => {
 			} else {
 				handleApiResponse(res);
 			}
-		} catch (err) {
+		} catch {
 			handleApiResponse({
 				success: false,
 				error: 'Network error. Please check your connection and try again.',
@@ -71,11 +79,27 @@ const Register: React.FC = () => {
 				</p>
 				<div className="mb-4">
 					<Input
+						type="text"
+						placeholder="Username"
+						aria-label="Username"
+						autoComplete="username"
+						title={USERNAME_RULES}
+						minLength={USERNAME_MIN_LENGTH}
+						maxLength={USERNAME_MAX_LENGTH}
+						pattern={USERNAME_HTML_PATTERN}
+						value={username}
+						onChange={(e) => setUsername(e.target.value.toLowerCase())}
+						required
+					/>
+					{errors.username && <ErrorAlert message={errors.username} className="mt-6" />}
+				</div>
+				<div className="mb-4">
+					<Input
 						type="email"
-						placeholder="Email"
+						placeholder="Email (optional)"
+						aria-label="Email (optional)"
 						value={email}
 						onChange={(e) => setEmail(e.target.value)}
-						required
 					/>
 					{errors.email && <ErrorAlert message={errors.email} className="mt-6" />}
 				</div>

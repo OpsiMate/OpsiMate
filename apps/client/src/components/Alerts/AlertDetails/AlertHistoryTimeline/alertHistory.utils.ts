@@ -112,7 +112,10 @@ const EXPORT_LABELS: Record<string, string> = {
 	[AlertHistoryEventType.UNRESOLVED]: 'Unresolved',
 	[AlertHistoryEventType.ACTION_RUN]: 'Action run',
 	[AlertHistoryEventType.COMMENT_ADDED]: 'Comment added',
+	[AlertHistoryEventType.COMMENTS_CLEARED]: 'Comments cleared',
 	[AlertHistoryEventType.UPDATED]: 'Updated',
+	[AlertHistoryEventType.INCIDENT_ADDED]: 'Grouped into incident',
+	[AlertHistoryEventType.INCIDENT_REMOVED]: 'Removed from incident',
 };
 
 const exportEventLabel = (entry: AlertHistoryData): string => {

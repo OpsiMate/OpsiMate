@@ -29,6 +29,9 @@ const LONG_DATE_TIME: Intl.DateTimeFormatOptions = {
 	...TIME,
 };
 
+// "Aug 11, 2026" — date only, for created/updated dates where the time adds nothing.
+const DATE: Intl.DateTimeFormatOptions = { year: 'numeric', month: 'short', day: 'numeric' };
+
 // "08/11/2026, 22:53:07" — the unambiguous form for tooltips and copied values.
 const NUMERIC_DATE_TIME: Intl.DateTimeFormatOptions = {
 	year: 'numeric',
@@ -63,6 +66,9 @@ const format = (value: DateInput, options: Intl.DateTimeFormatOptions, fallback:
 	}
 	return formatter.format(date);
 };
+
+/** "Aug 11, 2026" — date only, no clock. */
+export const formatDate = (value: DateInput, fallback = '—'): string => format(value, DATE, fallback);
 
 /** "22:53:07" — time only, for rows already scoped to today. */
 export const formatTime = (value: DateInput, fallback = '—'): string => format(value, TIME_WITH_SECONDS, fallback);
@@ -109,6 +115,19 @@ export const formatRelativeTime = (value: DateInput, fallback = '—', maxRelati
 	if (days < maxRelativeDays) return rel(`${days}d`);
 
 	return formatShortDateTime(date);
+};
+
+/**
+ * "Nov 19, 14:05" — the exact moment of a comment or an RCA entry: the time of day and
+ * the date, with the year only when it is not this year. Comments carry over from one
+ * occurrence of an alert to the next and are never reset, so "1d ago" tells a reader
+ * too little about when something was written; this says it. The full-precision form
+ * (formatDateTime) belongs in the element's title for the hover.
+ */
+export const formatTimestamp = (value: DateInput, fallback = '—'): string => {
+	const date = toDate(value);
+	if (!date) return fallback;
+	return date.getFullYear() === new Date().getFullYear() ? formatShortDateTime(date) : formatLongDateTime(date);
 };
 
 /**

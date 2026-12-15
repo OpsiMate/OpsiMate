@@ -1,5 +1,6 @@
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
+import { SettingsSectionHeader } from '@/components/Settings/SettingsSectionHeader';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
@@ -116,15 +117,10 @@ export const AiSettings = () => {
 
 	return (
 		<div className="space-y-4">
-			<div>
-				<h2 className="text-lg font-semibold text-foreground">AI (beta)</h2>
-				<p className="text-sm text-muted-foreground">
-					Bring your own Amazon Bedrock API key to power upcoming AI features. The key is stored encrypted on
-					your OpsiMate server, never reaches the browser, and is sent only to the endpoint configured here
-					(Amazon Bedrock unless you set a custom one). It can be removed at any time, and no alert data
-					leaves your server until an AI feature is explicitly used.
-				</p>
-			</div>
+			<SettingsSectionHeader
+				title="AI (beta)"
+				description="Your Amazon Bedrock API key for AI features. Stored encrypted on the server, never sent to the browser, used only against the endpoint below; no alert data leaves your server until an AI feature is used. Remove it any time."
+			/>
 
 			<Card className="p-4 space-y-4">
 				<div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -256,8 +252,13 @@ export const AiSettings = () => {
 							)}
 							Test connection
 						</Button>
-						<Button onClick={() => void save()} disabled={updateMutation.isPending || !dirty}>
-							{updateMutation.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Save'}
+						<Button
+							onClick={() => void save()}
+							disabled={updateMutation.isPending || !dirty}
+							className="gap-1.5"
+						>
+							{updateMutation.isPending && <Loader2 className="h-4 w-4 animate-spin" />}
+							{updateMutation.isPending ? 'Saving…' : 'Save'}
 						</Button>
 					</div>
 				</div>

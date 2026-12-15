@@ -317,18 +317,24 @@ export interface ResolvedTimeWindow {
 // episode current as of the window's end — the LATEST transition into firing at or
 // before the window closes. An alert that fired at 18:00, resolved at 19:00 and re-fired
 // at 20:00 shows 20:00; transitions after the window's end belong to a later episode.
+//
+// A missing end is OPEN, not "now": rolling presets ("Last 1 hour", "Today") are
+// from-only, and an alert stamped a little ahead of this machine's clock — a browser or
+// MCP host running slow next to the server or Grafana — must still show. Nothing
+// legitimately starts in the future, so the open end hides nothing and the list stops
+// depending on the reader's clock.
 export const applyTimeWindow = (alerts: Alert[], window: ResolvedTimeWindow): Alert[] => {
 	const from = window.from ? new Date(window.from) : null;
 	const to = window.to ? new Date(window.to) : null;
 	if (!from && !to) return alerts;
 
 	const filterStart = from || new Date(0);
-	const filterEnd = to || new Date();
+	const filterEndMs = to ? to.getTime() : Number.POSITIVE_INFINITY;
 
 	const result = alerts.filter((alert) => {
-		const alertStartDate = new Date(alert.startsAt);
+		const alertStartMs = new Date(alert.startsAt).getTime();
 		const alertEndDate = new Date(alert.updatedAt);
-		return alertStartDate <= filterEnd && alertEndDate >= filterStart;
+		return alertStartMs <= filterEndMs && alertEndDate >= filterStart;
 	});
 
 	return result.map((alert) => {
@@ -337,7 +343,7 @@ export const applyTimeWindow = (alerts: Alert[], window: ResolvedTimeWindow): Al
 		// formats.
 		const candidates = [alert.startsAt, ...(alert.firingTimes ?? [])]
 			.map((iso) => ({ iso, epoch: new Date(iso).getTime() }))
-			.filter(({ epoch }) => !isNaN(epoch) && epoch <= filterEnd.getTime());
+			.filter(({ epoch }) => !isNaN(epoch) && epoch <= filterEndMs);
 		if (candidates.length === 0) return alert;
 		const episodeStart = candidates.reduce((latest, c) => (c.epoch > latest.epoch ? c : latest));
 		return episodeStart.iso === alert.startsAt ? alert : { ...alert, startsAt: episodeStart.iso };
@@ -450,8 +456,6 @@ export const sortAlertsBy = (
 	return decorated.map((d) => d.alert);
 };
 
-// ---------- paging ----------
-
 // ---------- bulk actions (one request mutates every alert in scope) ----------
 
 export type AlertBulkActionType = 'silence' | 'unsilence' | 'resolve' | 'assignOwner' | 'comment';
@@ -555,7 +559,8 @@ export const applyAlertListQuery = (alerts: Alert[], users: AlertOwnerInfo[], qu
 	const to = query.to ? new Date(query.to).getTime() : null;
 	const hasWindow = from !== null || to !== null;
 	const windowStart = from ?? 0;
-	const windowEnd = to ?? Date.now();
+	// Open end when none is given — see applyTimeWindow.
+	const windowEnd = to ?? Number.POSITIVE_INFINITY;
 	const resolved = query.filters ? resolveFilters(sorted, query.filters, users) : [];
 	const search = query.search?.trim().toLowerCase() ?? '';
 	const searchTexts = search ? searchTextColumn(sorted) : null;
@@ -668,15 +673,39 @@ export interface AlertFacetsResult {
 // Faceted filtering, exactly as the sidebar computes it: an alert counts toward a
 // field's facet only if it passes every OTHER active filter (includes and "!field"
 // exclusions). A facet never constrains itself — neither its includes nor its
-// exclusions — so its own options stay fully visible. Computed over the RAW dataset:
-// the sidebar describes what filters WOULD show, so time window and search don't
-// constrain it.
+// exclusions — so its own options stay fully visible. Computed over the RAW dataset
+// inside the time window: the sidebar describes what filters WOULD show under the
+// window the user picked, so search doesn't constrain it but the window does.
+// The time window a facets request carries, as the list query does: the sidebar then
+// counts what the list under that window can show, so "Today" counts agree with the rows.
+export interface AlertFacetsWindow {
+	from?: string | null;
+	to?: string | null;
+}
+
+// The alerts inside a window, by the list's overlap test (started before the end, last
+// updated after the start). A fresh array only when a window is set; the per-array
+// memos below then apply to it. No episode rewrite: counts do not read startsAt.
+const alertsInWindow = (alerts: Alert[], window: AlertFacetsWindow | undefined): Alert[] => {
+	const from = window?.from ? new Date(window.from).getTime() : null;
+	const to = window?.to ? new Date(window.to).getTime() : null;
+	if (from === null && to === null) return alerts;
+	const start = from ?? 0;
+	const end = to ?? Number.POSITIVE_INFINITY;
+	return alerts.filter((alert) => {
+		const times = getAlertTimes(alert);
+		return times.startsAt <= end && times.updatedAt >= start;
+	});
+};
+
 export const computeAlertFacets = (
-	alerts: Alert[],
+	allAlerts: Alert[],
 	filters: AlertListFilters,
 	fields: string[] | undefined,
-	users: AlertOwnerInfo[]
+	users: AlertOwnerInfo[],
+	window?: AlertFacetsWindow
 ): AlertFacetsResult => {
+	const alerts = alertsInWindow(allAlerts, window);
 	let tagKeys = tagKeyInfos.get(alerts);
 	if (!tagKeys) {
 		tagKeys = collectAlertTagKeys(alerts);

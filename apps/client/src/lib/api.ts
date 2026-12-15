@@ -1,5 +1,5 @@
 import { AUTH_TOKEN_STORAGE_KEY } from './auth';
-import { CustomAction } from '@OpsiMate/custom-actions';
+import type { UserInfo } from '@/hooks/queries/users/useUsers';
 import {
 	AiConfig,
 	AiFilterResult,
@@ -19,6 +19,7 @@ import {
 	ActionTestResult,
 	ActionType,
 	AlertHistory,
+	AlertHistoryPage,
 	AlertEnrichment,
 	AlertEnrichmentVersion,
 	MutePolicy,
@@ -31,15 +32,28 @@ import {
 	RetentionResource,
 	RetentionRunResult,
 	RetentionSettings,
-	SilenceResetSettings,
-	UpdateSilenceResetSettings,
+	DailyResetSettings,
+	UpdateDailyResetSettings,
 	Alert as SharedAlert,
 	OncallTeam,
 	Tag,
+	CreateIncidentPayload,
+	Incident,
+	IncidentSummary,
+	UpdateIncidentPayload,
 	UpdateAiConfig,
 	AlertAnalytics,
+	SecretType,
+	SecretMetadata,
+	AlertCallback,
+	AlertCallbackEvent,
+	AlertCallbackMethod,
+	AlertCallbackTestResult,
+	AlertCallbackWithSecret,
+	ViewerFormatting,
 } from '@OpsiMate/shared';
 import { isPlaygroundMode } from './playground';
+import { ROUTES } from './routes';
 
 const logger = new Logger('api');
 const { protocol, hostname, port } = window.location;
@@ -104,9 +118,14 @@ async function apiRequest<T>(
 			if (response.status === 401 && !isPlaygroundMode()) {
 				localStorage.removeItem(AUTH_TOKEN_STORAGE_KEY);
 
-				const authPages = new Set(['/login', '/register', '/forgot-password', '/reset-password']);
+				const authPages = new Set<string>([
+					ROUTES.login,
+					ROUTES.register,
+					ROUTES.forgotPassword,
+					ROUTES.resetPassword,
+				]);
 				if (!authPages.has(window.location.pathname)) {
-					window.location.href = '/login?expired=true';
+					window.location.href = `${ROUTES.login}?expired=true`;
 				}
 			}
 
@@ -255,25 +274,6 @@ export const integrationApi = {
 			};
 		}
 	},
-
-	// Get integration URLs
-	getIntegrationUrls: async (integrationId: number, tags: string[]) => {
-		try {
-			// The server expects a single 'tags' parameter with a comma-separated list
-			// This matches the IntegrationTagsquerySchema in the server
-			const tagsParam = tags.join(',');
-			const response = await apiRequest<{ name: string; url: string }[]>(
-				`/integrations/${integrationId}/urls?tags=${encodeURIComponent(tagsParam)}`
-			);
-			return response;
-		} catch (error) {
-			logger.error('Error getting integration URLs:', error);
-			return {
-				success: false,
-				error: error instanceof Error ? error.message : 'Unknown error occurred',
-			};
-		}
-	},
 };
 
 /**
@@ -325,6 +325,9 @@ export interface AlertFacetsResponse {
 
 export interface AlertFacetsOptions {
 	resolved?: boolean;
+	// The list's coarse time window, so the sidebar counts what the rows under it show.
+	from?: string | null;
+	to?: string | null;
 }
 
 const alertQueryString = (params?: AlertQueryParams): string => {
@@ -422,6 +425,8 @@ export const alertsApi = {
 	): Promise<ApiResponse<AlertFacetsResponse>> {
 		const q = new URLSearchParams();
 		if (Object.keys(filters).length > 0) q.set('filters', JSON.stringify(filters));
+		if (options?.from) q.set('from', options.from);
+		if (options?.to) q.set('to', options.to);
 		const base = options?.resolved ? '/alerts/resolved/facets' : '/alerts/facets';
 		const qs = q.toString();
 		return await apiRequest<AlertFacetsResponse>(`${base}${qs ? `?${qs}` : ''}`);
@@ -458,8 +463,14 @@ export const alertsApi = {
 		return await apiRequest<{ alert: SharedAlert }>(`/alerts/${encodeURIComponent(alertId)}/read`, 'PATCH');
 	},
 
-	getAlertHistory: (alertId: string) => {
-		return apiRequest<AlertHistory>(`/alerts/${encodeURIComponent(alertId)}/history`, 'GET');
+	// One page of an alert's history, newest first (the server's default page without
+	// `page`); `cursor` is the previous page's nextCursor.
+	getAlertHistory: (alertId: string, page?: AlertHistoryPage) => {
+		const q = new URLSearchParams();
+		if (page?.limit) q.set('limit', String(page.limit));
+		if (page?.cursor) q.set('cursor', page.cursor);
+		const qs = q.toString();
+		return apiRequest<AlertHistory>(`/alerts/${encodeURIComponent(alertId)}/history${qs ? `?${qs}` : ''}`, 'GET');
 	},
 
 	// Insights aggregates; from=null means all time, tz buckets days/hours in the
@@ -564,6 +575,23 @@ export const mutePoliciesApi = {
 	deleteMutePolicy: (id: number) => apiRequest<void>(`/mute-policies/${id}`, 'DELETE'),
 };
 
+export interface RemoveIncidentAlertsResult {
+	dissolved: boolean;
+}
+
+export const incidentsApi = {
+	listIncidents: () => apiRequest<IncidentSummary[]>('/incidents'),
+	getIncident: (id: number) => apiRequest<IncidentSummary>(`/incidents/${id}`),
+	createIncident: (payload: CreateIncidentPayload) => apiRequest<IncidentSummary>('/incidents', 'POST', payload),
+	updateIncident: (id: number, payload: UpdateIncidentPayload) =>
+		apiRequest<Incident>(`/incidents/${id}`, 'PATCH', payload),
+	addIncidentAlerts: (id: number, alertIds: string[]) =>
+		apiRequest<IncidentSummary>(`/incidents/${id}/alerts`, 'POST', { alertIds }),
+	removeIncidentAlerts: (id: number, alertIds: string[]) =>
+		apiRequest<RemoveIncidentAlertsResult>(`/incidents/${id}/alerts/remove`, 'POST', { alertIds }),
+	deleteIncident: (id: number) => apiRequest<void>(`/incidents/${id}`, 'DELETE'),
+};
+
 export type OncallTeamPayload = {
 	name: string;
 	rotationIntervalDays: number | null;
@@ -615,17 +643,64 @@ export type ActionPayload = {
 	labelMatcherGroups?: { key: string; value: string }[][];
 };
 
+// The viewer's zone and locale travel with an action so {{startsAt.display}} and friends
+// render the way the alerts table rendered them for this person.
+export const viewerFormatting = (): ViewerFormatting => ({
+	timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+	// The locale Intl actually resolves — what the table's own formatters use — not the UI language.
+	locale: Intl.DateTimeFormat().resolvedOptions().locale,
+});
+
 export const actionsApi = {
 	listActions: () => apiRequest<Action[]>('/actions'),
 	getAction: (id: number) => apiRequest<Action>(`/actions/${id}`),
 	createAction: (payload: ActionPayload) => apiRequest<Action>('/actions', 'POST', payload),
 	updateAction: (id: number, payload: ActionPayload) => apiRequest<Action>(`/actions/${id}`, 'PUT', payload),
 	deleteAction: (id: number) => apiRequest<void>(`/actions/${id}`, 'DELETE'),
-	testAction: (payload: ActionPayload) => apiRequest<ActionTestResult>('/actions/test', 'POST', payload),
+	testAction: (payload: ActionPayload) =>
+		apiRequest<ActionTestResult>('/actions/test', 'POST', { ...payload, viewer: viewerFormatting() }),
 	previewAction: (id: number, alert: SharedAlert) =>
-		apiRequest<ActionPreview>(`/actions/${id}/preview`, 'POST', { alert }),
+		apiRequest<ActionPreview>(`/actions/${id}/preview`, 'POST', { alert, viewer: viewerFormatting() }),
 	runAction: (id: number, alert: SharedAlert, overrides?: ActionOverrides) =>
-		apiRequest<ActionTestResult>(`/actions/${id}/run`, 'POST', { alert, overrides }),
+		apiRequest<ActionTestResult>(`/actions/${id}/run`, 'POST', { alert, overrides, viewer: viewerFormatting() }),
+};
+
+// Alert callbacks (admin only): outbound requests sent after a user changes an alert.
+// (Named Input, not Payload: AlertCallbackPayload in @OpsiMate/shared is what a receiver gets.)
+export interface AlertCallbackInput {
+	name: string;
+	url: string;
+	method: AlertCallbackMethod;
+	headers?: Record<string, string> | null;
+	bodyTemplate?: string | null;
+	events: AlertCallbackEvent[];
+	enabled: boolean;
+	// Omitted on create (the server generates one); sent to rotate it.
+	secret?: string;
+}
+
+// With no secret typed, callbackId has the server sign the test with that callback's
+// saved secret — the page never sees it after creation.
+export interface AlertCallbackTestInput extends Pick<
+	AlertCallbackInput,
+	'url' | 'method' | 'headers' | 'bodyTemplate' | 'secret'
+> {
+	callbackId?: number;
+}
+
+// An update carries the secret back only when this edit rotated it.
+export interface AlertCallbackUpdated extends AlertCallback {
+	secret?: string;
+}
+
+export const callbacksApi = {
+	listCallbacks: () => apiRequest<AlertCallback[]>('/callbacks'),
+	createCallback: (payload: AlertCallbackInput) => apiRequest<AlertCallbackWithSecret>('/callbacks', 'POST', payload),
+	updateCallback: (id: number, payload: Partial<AlertCallbackInput>) =>
+		apiRequest<AlertCallbackUpdated>(`/callbacks/${id}`, 'PUT', payload),
+	deleteCallback: (id: number) => apiRequest<void>(`/callbacks/${id}`, 'DELETE'),
+	testCallback: (payload: AlertCallbackTestInput) =>
+		apiRequest<AlertCallbackTestResult>('/callbacks/test', 'POST', payload),
 };
 
 export const auditApi = {
@@ -646,7 +721,6 @@ export const retentionApi = {
 	runNow: () => apiRequest<RetentionRunResult>('/retention/run', 'POST'),
 };
 
-// Org-wide daily silence reset (admin-only endpoints).
 // AI (BYOK) configuration — Bedrock key/region/model, admin-only. The key is
 // write-only: the server returns hasApiKey, never the key.
 export const aiApi = {
@@ -666,19 +740,11 @@ export const ldapApi = {
 	test: (request: LdapTestRequest) => apiRequest<LdapTestResult>('/ldap/test', 'POST', request),
 };
 
-export const silenceResetApi = {
-	getSettings: () => apiRequest<SilenceResetSettings>('/alerts/silence-reset'),
-	updateSettings: (updates: UpdateSilenceResetSettings) =>
-		apiRequest<SilenceResetSettings>('/alerts/silence-reset', 'PUT', updates),
-};
-
-/**
- * Playground API endpoints
- */
-export const playgroundApi = {
-	bookDemo: async (payload: { email?: string; trackingId: string }) => {
-		return apiRequest<void>('/playground/book-demo', 'POST', payload);
-	},
+// Org-wide daily reset — silences and comments (admin-only endpoints).
+export const dailyResetApi = {
+	getSettings: () => apiRequest<DailyResetSettings>('/alerts/daily-reset'),
+	updateSettings: (updates: UpdateDailyResetSettings) =>
+		apiRequest<DailyResetSettings>('/alerts/daily-reset', 'PUT', updates),
 };
 
 /**
@@ -688,9 +754,7 @@ export const secretsApi = {
 	// Get all secrets
 	getSecrets: async () => {
 		try {
-			const response = await apiRequest<{
-				secrets: Array<{ id: string; name: string; value: string }>;
-			}>('/secrets');
+			const response = await apiRequest<{ secrets: SecretMetadata[] }>('/secrets');
 			return response;
 		} catch (error) {
 			logger.error('Error getting secrets:', error);
@@ -702,7 +766,7 @@ export const secretsApi = {
 	},
 
 	// Create a new secret
-	createSecret: async (displayName: string, file: File, secretType: 'ssh' | 'kubeconfig' = 'ssh') => {
+	createSecret: async (displayName: string, file: File, secretType: SecretType = SecretType.SSH) => {
 		try {
 			const formData = new FormData();
 			formData.append('displayName', displayName);
@@ -722,7 +786,7 @@ export const secretsApi = {
 	},
 
 	// Update a secret
-	updateSecret: async (secretId: number, displayName?: string, file?: File, secretType?: 'ssh' | 'kubeconfig') => {
+	updateSecret: async (secretId: number, displayName?: string, file?: File, secretType?: SecretType) => {
 		try {
 			const formData = new FormData();
 			if (displayName !== undefined) {
@@ -763,47 +827,12 @@ export const secretsApi = {
 };
 
 /**
- * Custom Actions API endpoints
- */
-export const customActionsApi = {
-	getActions: () => {
-		return apiRequest<{ actions: CustomAction[] }>('/custom-actions');
-	},
-
-	getActionById: (actionId: number) => {
-		return apiRequest<CustomAction>(`/custom-actions/${actionId}`);
-	},
-
-	createAction: (action: CustomAction) => {
-		return apiRequest<{ id: number }>('/custom-actions', 'POST', action);
-	},
-
-	updateAction: (actionId: number, action: CustomAction) => {
-		return apiRequest<void>(`/custom-actions/${actionId}`, 'PUT', action);
-	},
-
-	deleteAction: (actionId: number) => {
-		return apiRequest<void>(`/custom-actions/${actionId}`, 'DELETE');
-	},
-
-	runForProvider: (providerId: number, actionId: number) => {
-		return apiRequest<void>(`/custom-actions/run/provider/${providerId}/${actionId}`, 'POST');
-	},
-
-	runForService: (serviceId: number, actionId: number) => {
-		return apiRequest<void>(`/custom-actions/run/service/${serviceId}/${actionId}`, 'POST');
-	},
-};
-
-/**
  * Users API endpoints
  */
 export const usersApi = {
 	// Get all users
 	getAllUsers: () => {
-		return apiRequest<{ id: string; email: string; fullName: string; role: string; phoneNumber?: string | null }[]>(
-			'/users'
-		);
+		return apiRequest<UserInfo[]>('/users');
 	},
 };
 

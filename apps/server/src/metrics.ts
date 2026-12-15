@@ -2,6 +2,7 @@ import type Database from 'better-sqlite3';
 import { NextFunction, Request, Response } from 'express';
 import { performance } from 'node:perf_hooks';
 import { collectDefaultMetrics, Counter, Gauge, Histogram, Registry } from 'prom-client';
+import { MS_PER_SECOND } from './utils/time';
 
 // Prometheus metrics (issue #658). Everything here is deliberately OUTSIDE the hot
 // path: the alert gauges run plain COUNT/GROUP BY prepared statements at SCRAPE time
@@ -15,11 +16,11 @@ export const metricsRegistry = new Registry();
 collectDefaultMetrics({ register: metricsRegistry });
 
 // Event-loop utilization: the fraction of time the loop was actively executing (vs
-// idle in epoll) since the previous scrape. The lag histograms above say when the
-// loop is BLOCKED; this says how BUSY it is — the single-core saturation signal for
-// a Node process. 0.7+ sustained means requests are queueing behind compute and it
-// is time to shed work or add processes. Delta-based so each scrape reads its own
-// interval, whatever the scrape cadence.
+// idle in epoll) since the previous scrape. The default event-loop-lag metrics registered
+// by collectDefaultMetrics say when the loop is BLOCKED; this says how BUSY it is,
+// the single-core saturation signal for a Node process. 0.7+ sustained means requests
+// are queueing behind compute and it is time to shed work or add processes. Delta-based
+// so each scrape reads its own interval, whatever the scrape cadence.
 let lastElu = performance.eventLoopUtilization();
 new Gauge({
 	name: 'opsimate_event_loop_utilization',
@@ -70,10 +71,26 @@ export const alertsUnsilencedTotal = new Counter({
 	registers: [metricsRegistry],
 });
 
+export const alertCommentsClearedTotal = new Counter({
+	name: 'opsimate_alert_comments_cleared_total',
+	help: 'Alert comments deleted by the daily reset',
+	registers: [metricsRegistry],
+});
+
 export const actionsRunTotal = new Counter({
 	name: 'opsimate_actions_run_total',
-	help: 'Actions executed against alerts, by action type and outcome',
+	help: 'Actions executed against alerts, by action type and outcome (success, error, or sent for HTTP actions that do not wait for a response)',
 	labelNames: ['type', 'outcome'] as const,
+	registers: [metricsRegistry],
+});
+
+// One increment per delivery (after retries), so `error` counts receivers that stayed
+// down, not individual attempts; `dropped` counts payloads shed when a callback's
+// backlog was full.
+export const callbacksSentTotal = new Counter({
+	name: 'opsimate_callbacks_sent_total',
+	help: 'Alert callback deliveries by event and final outcome (success, error after retries, or dropped)',
+	labelNames: ['event', 'outcome'] as const,
 	registers: [metricsRegistry],
 });
 
@@ -91,9 +108,6 @@ export const bulkAlertsAffectedTotal = new Counter({
 	registers: [metricsRegistry],
 });
 
-// Visibility into the snapshot cache the whole read path sits on: how often the full
-// alert list is recomputed (enrichments + mute policies + comments + firing times) and
-// how long it takes. Wraps a computation that runs anyway — zero added cost.
 // How many webhooks each ingest flush committed together. Mostly 1 when quiet; the
 // upper buckets filling up is what a burst looks like — and proof the batching works.
 export const ingestBatchSize = new Histogram({
@@ -103,6 +117,9 @@ export const ingestBatchSize = new Histogram({
 	registers: [metricsRegistry],
 });
 
+// Visibility into the snapshot cache the whole read path sits on: how often the full
+// alert list is recomputed (enrichments + mute policies + comments + firing times) and
+// how long it takes. Wraps a computation that runs anyway, with zero added cost.
 export const snapshotComputeDuration = new Histogram({
 	name: 'opsimate_snapshot_compute_duration_seconds',
 	help: 'Duration of full alert-snapshot recomputes, by list',
@@ -236,7 +253,7 @@ new Gauge({
 		if (!oldestFiringStartsAt) return;
 		const row = oldestFiringStartsAt.get() as OldestFiringRow;
 		const started = row.oldest ? Date.parse(row.oldest) : NaN;
-		this.set(Number.isFinite(started) ? Math.max(0, (Date.now() - started) / 1000) : 0);
+		this.set(Number.isFinite(started) ? Math.max(0, (Date.now() - started) / MS_PER_SECOND) : 0);
 	},
 });
 

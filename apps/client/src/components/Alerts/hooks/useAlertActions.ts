@@ -6,6 +6,7 @@ import {
 	useUnsilenceAlert,
 } from '@/hooks/queries/alerts';
 import { useToast } from '@/hooks/use-toast';
+import { pluralize } from '@/lib/text';
 import { Alert } from '@OpsiMate/shared';
 
 // Single-alert actions plus the one bulk action that stays client-fanned (permanent
@@ -52,10 +53,11 @@ export const useAlertActions = () => {
 				title: 'Alert resolved',
 				description: 'The alert was moved to Resolved.',
 			});
-		} catch {
+		} catch (error) {
 			toast({
 				title: 'Error resolving alert',
-				description: 'Failed to resolve alert',
+				// The server's reason when it gave one (an auto-fixed alert, for instance).
+				description: error instanceof Error && error.message ? error.message : 'Failed to resolve alert',
 				variant: 'destructive',
 			});
 		}
@@ -92,12 +94,12 @@ export const useAlertActions = () => {
 			failCount > 0
 				? {
 						title: 'Partial delete',
-						description: `Deleted ${successCount} alert${successCount !== 1 ? 's' : ''}, ${failCount} failed`,
+						description: `Deleted ${successCount} ${pluralize(successCount, 'alert')}, ${failCount} failed`,
 						variant: 'destructive',
 					}
 				: {
 						title: 'Alerts deleted',
-						description: `Permanently deleted ${successCount} alert${successCount !== 1 ? 's' : ''}`,
+						description: `Permanently deleted ${successCount} ${pluralize(successCount, 'alert')}`,
 					}
 		);
 		onComplete();

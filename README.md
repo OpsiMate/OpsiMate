@@ -114,9 +114,14 @@ Each source has a setup guide in the app (Integrations → Add) with the exact w
 curl -fsSL https://raw.githubusercontent.com/OpsiMate/OpsiMate/main/scripts/start-docker.sh | sh
 ```
 
+On first start OpsiMate generates its own private keys, one that signs login sessions and one that encrypts stored credentials (LDAP, AI, integrations), and keeps them in `data/database/` next to the database. Nothing to set up. Back up `data/database/` as a whole: without those files, everyone is signed out and saved credentials must be entered again. Upgrading from a version that used the built-in public keys signs everyone in once more, and stored credentials move to the new key on their own. Rolling back to such a version: keep the current `docker-compose.yml`, which passes both keys to the backend and the worker (older ones do not), change only the image tags (`opsimate/backend:<old version>`), and put the two files' contents in `.env` as `ENCRYPTION_KEY=` and `JWT_SECRET=`. The older version then still reads the moved credentials and keeps everyone signed in.
+
 **Access the application:**
+
 - **Backend:** [http://localhost:3001](http://localhost:3001)
 - **Client:** [http://localhost:8080](http://localhost:8080)
+- **API reference:** [http://localhost:3001/api/docs](http://localhost:3001/api/docs) — Swagger UI with "Try it out"; the OpenAPI document is at `/api/openapi.json` (set `API_DOCS_ENABLED=false` to turn both off)
+- **AI assistants (MCP):** `http://localhost:3100/mcp` — the `mcp` container, a read-only [MCP](https://modelcontextprotocol.io) server for Claude Code, Claude Desktop, Cursor and other assistants: dashboards, alerts, comments, root causes and analytics through seven tools, read from the backend with each caller's own token. Connect with `claude mcp add --transport http opsimate http://localhost:3100/mcp --header "x-api-token: <token>"`; Settings → AI has snippets for other clients. Don't want it? Remove the `mcp` service Existing installs: fetch the latest `docker-compose.yml` first — `scripts/start-docker.sh` keeps the one you have, and older files have no `mcp` service.
 
 The first account you register becomes the admin.
 
@@ -126,11 +131,11 @@ A Helm chart lives in [`infrastructure/helm`](infrastructure/helm); Terraform fo
 
 ### Volume Mounts (optional but recommended)
 
-| Volume | Purpose | Required For |
-|--------|---------|--------------|
-| `/app/data/database` | SQLite database persistence | Backend + Worker |
+| Volume                   | Purpose                             | Required For     |
+| ------------------------ | ----------------------------------- | ---------------- |
+| `/app/data/database`     | SQLite database persistence         | Backend + Worker |
 | `/app/data/private-keys` | SSH private keys for authentication | Backend + Worker |
-| `/app/config/config.yml` | Custom configuration | Backend + Worker |
+| `/app/config/config.yml` | Custom configuration                | Backend + Worker |
 
 ### Configuration
 
@@ -147,9 +152,15 @@ security:
   # Machine-to-machine token: your monitoring tools send it as X-API-Token
   # when pushing alerts and root causes. Change it.
   api_token: "change-me"
+
+alerts:
+  # Resolved alerts from the last N days stay in the hot cache the Resolved tab and
+  # its counts read; older ones are still kept and shown under a wider time range.
+  # 0 keeps every resolved alert hot. Env ALERTS_RESOLVED_WINDOW_DAYS overrides.
+  resolved_window_days: 30
 ```
 
-Set `ENCRYPTION_KEY` (credentials at rest — the server warns at startup if it's missing) and `JWT_SECRET` (session signing) in the environment for anything beyond a laptop.
+`JWT_SECRET` (session signing) and `ENCRYPTION_KEY` (credentials at rest) are optional: unset, the server generates both on first start and keeps them as `jwt-secret` and `encryption-key` next to the database. Set them yourself (`openssl rand -hex 32`; `JWT_SECRET` must be at least 32 bytes) to keep them in a secret store, or when several backends do not share the database directory. Keep them out of source control and the same across restarts: a new `JWT_SECRET` signs everyone out. Moving from the generated encryption key to an `ENCRYPTION_KEY` of your own is safe (saved credentials move to it on start; keep the old `encryption-key` file until the log says `Credential key check finished: every stored credential is on the current encryption key`; with Docker Compose, use a `docker-compose.yml` that passes `ENCRYPTION_KEY` to both services, as the current one does), but replacing one `ENCRYPTION_KEY` with another makes saved credentials unreadable. A small `schema.lock` file sits next to them: the backend and the worker take turns through it when they prepare the database schema at start. It holds nothing and needs no backup.
 
 ## Contributing
 
@@ -167,12 +178,14 @@ Bigger areas where help is welcome: new alert sources, the incident-management w
 ## Roadmap
 
 **Recently shipped**
+
 - 📈 Alert Insights — MTTR / MTTA / volume trends, hourly on short windows
 - 🧠 Root cause analysis via API, with operator ratings fed back to the sender
 - 🤖 AI-powered alert search
 - ⚡ Server-side query engine — the queue stays fast at 10K+ alerts
 
 **Next**
+
 - 🤖 **Built-in investigation agent** — one-click root cause that actually looks at your cluster, logs and metrics ([HolmesGPT](https://holmesgpt.dev) integration, in design)
 - 🔄 **Incidents** — group related alerts into a named incident with a timeline and postmortem
 - 📣 **Alert routing** — escalation to Slack / on-call by severity and team

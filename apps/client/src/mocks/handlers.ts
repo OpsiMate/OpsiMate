@@ -1,27 +1,42 @@
 import {
 	Alert,
 	AlertBulkActionRequest,
+	AlertCallback,
+	AlertCallbackWithSecret,
 	AlertEnrichment,
 	AlertEnrichmentVersion,
 	ROOT_CAUSE_RATING_COMMENT_MAX,
 	UpdateAiConfig,
 	LdapSettings,
-	UpdateLdapSettings,
+	LdapTestRequestSchema,
+	UpdateLdapSettingsSchema,
 	AlertHistoryData,
 	AlertHistoryEventType,
 	AlertStatus,
+	HttpActionConfig,
+	JiraActionConfig,
 	OncallTeam,
+	SlackActionConfig,
+	TeamsActionConfig,
 	applyAlertListQuery,
 	computeAlertAnalytics,
+	AlertFacetsWindow,
 	computeAlertFacets,
 	computeAlertGroupSummaries,
 	EpisodeRow,
 	UserEventRow,
+	AUTO_FIX_RESOLVE_REFUSED,
+	isAutoFixed,
 } from '@OpsiMate/shared';
 import { http, HttpResponse } from 'msw';
 import { getPlaygroundUser, OncallTeamState, playgroundState, randomId } from './state';
 
 const API_BASE = '*/api/v1';
+
+// The preview handler reads whichever template fields the action's type carries; a
+// Partial over every config shape types that lookup without narrowing the union.
+type AnyActionConfig = Partial<SlackActionConfig & TeamsActionConfig & JiraActionConfig & HttpActionConfig>;
+
 const nowIso = () => new Date().toISOString();
 
 const PLAYGROUND_ACTOR = getPlaygroundUser().fullName;
@@ -200,7 +215,8 @@ const toOncallTeam = (team: OncallTeamState): OncallTeam => {
 		return {
 			userId,
 			fullName: user?.fullName ?? `user #${userId}`,
-			email: user?.email ?? '',
+			username: user?.username ?? `user${userId}`,
+			email: user?.email ?? null,
 			phoneNumber: user?.phoneNumber ?? null,
 			priority: ((position - shift + count) % count) + 1,
 		};
@@ -226,12 +242,19 @@ const withLastComment = <T extends { id: string }>(alert: T): T & { lastComment:
 
 // Mirrors the server's facets param contract: malformed JSON is a 400, and an explicit
 // fields list is honored, so the playground can't drift from production behavior.
-const parseFacetsParams = (url: URL): { filters: Record<string, string[]>; fields?: string[] } | null => {
+interface FacetsParams {
+	filters: Record<string, string[]>;
+	fields?: string[];
+	window: AlertFacetsWindow;
+}
+
+const parseFacetsParams = (url: URL): FacetsParams | null => {
 	try {
 		const filters = JSON.parse(url.searchParams.get('filters') ?? '{}') as Record<string, string[]>;
 		const rawFields = url.searchParams.get('fields');
 		const fields = rawFields ? (JSON.parse(rawFields) as string[]) : undefined;
-		return { filters, fields };
+		const window = { from: url.searchParams.get('from'), to: url.searchParams.get('to') };
+		return { filters, fields, window };
 	} catch {
 		return null;
 	}
@@ -326,6 +349,18 @@ const assignPlaygroundAlertOwner = (alertId: string, ownerId: string | null) => 
 	return alert;
 };
 
+// The playground's user is a person: like the server, it refuses to resolve an alert its
+// source fixes on its own — the whole request, 409, naming the alerts.
+const autoFixRefusal = (alertIds: string[]) => {
+	const ids = new Set(alertIds);
+	const autoFixed = playgroundState.alerts.filter((a) => ids.has(a.id) && isAutoFixed(a)).map((a) => a.id);
+	if (autoFixed.length === 0) return null;
+	return HttpResponse.json(
+		{ success: false, error: AUTO_FIX_RESOLVE_REFUSED, autoFixedAlertIds: autoFixed },
+		{ status: 409 }
+	);
+};
+
 const resolvePlaygroundAlert = (alertId: string, comment?: string): boolean => {
 	const alertIndex = playgroundState.alerts.findIndex((a) => a.id === alertId);
 	if (alertIndex === -1) return false;
@@ -417,7 +452,8 @@ const ldapSettingsState: LdapSettings = {
 	bindDn: '',
 	hasBindPassword: false,
 	searchBase: '',
-	searchFilter: '(mail={{email}})',
+	searchFilter: '(|(uid={{login}})(mail={{login}}))',
+	usernameAttribute: 'uid',
 	emailAttribute: 'mail',
 	nameAttribute: 'displayName',
 	groupsAttribute: 'memberOf',
@@ -521,27 +557,37 @@ export const handlers = [
 		return HttpResponse.json({ success: true, data: ldapSettingsState });
 	}),
 
+	// Validated like the server does, so the page's field-level errors can be seen here.
 	http.put(`${API_BASE}/ldap/settings`, async ({ request }) => {
-		const body = (await request.json().catch(() => ({}))) as UpdateLdapSettings;
-		const { bindPassword, ...rest } = body;
+		const parsed = UpdateLdapSettingsSchema.safeParse(await request.json().catch(() => ({})));
+		if (!parsed.success) {
+			return HttpResponse.json(
+				{ success: false, error: 'Validation error', details: parsed.error.issues },
+				{ status: 400 }
+			);
+		}
+		const { bindPassword, ...rest } = parsed.data;
 		Object.assign(ldapSettingsState, rest);
 		if (bindPassword !== undefined) ldapSettingsState.hasBindPassword = bindPassword !== null;
 		ldapSettingsState.updatedAt = nowIso();
 		return HttpResponse.json({ success: true, data: ldapSettingsState });
 	}),
 
-	http.post(`${API_BASE}/ldap/test`, () => {
-		return HttpResponse.json({
-			success: true,
-			data: {
-				ok: false,
-				latencyMs: 0,
-				steps: [
-					{ step: 'connect', ok: false, message: 'The playground has no directory server to connect to.' },
-				],
-				user: null,
-			},
-		});
+	http.post(`${API_BASE}/ldap/test`, async ({ request }) => {
+		const parsed = LdapTestRequestSchema.safeParse(await request.json().catch(() => ({})));
+		if (!parsed.success) {
+			return HttpResponse.json(
+				{ success: false, error: 'Validation error', details: parsed.error.issues },
+				{ status: 400 }
+			);
+		}
+		// Unsaved edits are tested as the server would: laid over what is stored.
+		const tested = { ...ldapSettingsState, ...parsed.data.settings };
+		const step =
+			!tested.url || !tested.searchBase
+				? { step: 'connect', ok: false, message: 'Enter a server URL and a search base first.' }
+				: { step: 'connect', ok: false, message: 'The playground has no directory server to connect to.' };
+		return HttpResponse.json({ success: true, data: { ok: false, latencyMs: 0, steps: [step], user: null } });
 	}),
 
 	// ==================== ALERTS ====================
@@ -577,7 +623,7 @@ export const handlers = [
 		const alerts = playgroundState.alerts.map(withAppliedEnrichments).map(withLastComment);
 		return HttpResponse.json({
 			success: true,
-			data: computeAlertFacets(alerts, params.filters, params.fields, playgroundState.users),
+			data: computeAlertFacets(alerts, params.filters, params.fields, playgroundState.users, params.window),
 		});
 	}),
 
@@ -588,7 +634,7 @@ export const handlers = [
 		const alerts = playgroundState.resolvedAlerts.map(withLastComment);
 		return HttpResponse.json({
 			success: true,
-			data: computeAlertFacets(alerts, params.filters, params.fields, playgroundState.users),
+			data: computeAlertFacets(alerts, params.filters, params.fields, playgroundState.users, params.window),
 		});
 	}),
 
@@ -716,10 +762,12 @@ export const handlers = [
 	http.delete(`${API_BASE}/alerts/:alertId`, async ({ params, request }) => {
 		// Optional resolve note in the body (mirrors the server: stored as a comment).
 		const body = (await request.json().catch(() => null)) as { comment?: string } | null;
+		const refused = autoFixRefusal([params.alertId as string]);
+		if (refused) return refused;
 		if (!resolvePlaygroundAlert(params.alertId as string, body?.comment)) {
 			return HttpResponse.json({ success: true, message: 'Alert not found, nothing to resolve' });
 		}
-		return HttpResponse.json({ success: true, message: 'Alert deleted successfully' });
+		return HttpResponse.json({ success: true, message: 'Alert resolved successfully' });
 	}),
 
 	// One request over many alerts — by explicit ids or by a query resolved against the
@@ -750,6 +798,10 @@ export const handlers = [
 				search: body.query?.search,
 			});
 			targetIds = items.map((a) => a.id);
+		}
+		if (body.action === 'resolve') {
+			const refused = autoFixRefusal(targetIds);
+			if (refused) return refused;
 		}
 		let succeeded = 0;
 		for (const id of targetIds) {
@@ -895,64 +947,6 @@ export const handlers = [
 		return HttpResponse.json({ success: true, message: 'Comment deleted successfully' });
 	}),
 
-	// ==================== PROVIDERS ====================
-	http.get(`${API_BASE}/providers`, () => {
-		return HttpResponse.json({
-			success: true,
-			data: { providers: playgroundState.providers },
-		});
-	}),
-
-	http.post(`${API_BASE}/providers`, async ({ request }) => {
-		const body = (await request.json()) as Partial<(typeof playgroundState.providers)[0]>;
-		const newProvider = {
-			...body,
-			id: randomId(),
-			createdAt: nowIso(),
-		} as (typeof playgroundState.providers)[0];
-
-		playgroundState.providers.push(newProvider);
-		return HttpResponse.json({ success: true, data: { provider: newProvider } });
-	}),
-
-	http.put(`${API_BASE}/providers/:id`, async ({ params, request }) => {
-		const id = Number(params.id);
-		const body = (await request.json()) as Partial<(typeof playgroundState.providers)[0]>;
-		const provider = playgroundState.providers.find((p) => p.id === id);
-
-		if (!provider) {
-			return HttpResponse.json({ success: false, error: 'Provider not found' }, { status: 404 });
-		}
-
-		Object.assign(provider, body);
-		return HttpResponse.json({ success: true, data: { provider } });
-	}),
-
-	http.delete(`${API_BASE}/providers/:id`, ({ params }) => {
-		const id = Number(params.id);
-		playgroundState.providers = playgroundState.providers.filter((p) => p.id !== id);
-		return HttpResponse.json({ success: true });
-	}),
-
-	// ==================== SERVICES ====================
-	http.get(`${API_BASE}/services`, () => {
-		return HttpResponse.json({
-			success: true,
-			data: playgroundState.services,
-		});
-	}),
-
-	http.get(`${API_BASE}/services/:id`, ({ params }) => {
-		const id = Number(params.id);
-		const service = playgroundState.services.find((s) => s.id === id);
-
-		if (!service) {
-			return HttpResponse.json({ success: false, error: 'Service not found' }, { status: 404 });
-		}
-
-		return HttpResponse.json({ success: true, data: { service } });
-	}),
-
 	// ==================== TAGS ====================
 	http.get(`${API_BASE}/tags`, () => {
 		return HttpResponse.json({
@@ -1026,14 +1020,11 @@ export const handlers = [
 		const dashboardIndex = playgroundState.dashboards.findIndex((d) => d.id === id);
 
 		if (dashboardIndex === -1) {
-			return HttpResponse.json(
-				{ success: false, error: 'dashboard not found or could not be deleted' },
-				{ status: 404 }
-			);
+			return HttpResponse.json({ success: false, error: 'Dashboard not found' }, { status: 404 });
 		}
 
 		playgroundState.dashboards.splice(dashboardIndex, 1);
-		return HttpResponse.json({ success: true, message: 'dashboards deleted successfully' });
+		return HttpResponse.json({ success: true, message: 'Dashboard deleted successfully' });
 	}),
 
 	// Dashboard Tags
@@ -1255,52 +1246,19 @@ export const handlers = [
 	}),
 
 	// ==================== AUDIT ====================
-	http.get(`${API_BASE}/audit`, () => {
+	http.get(`${API_BASE}/audit`, ({ request }) => {
+		const url = new URL(request.url);
+		const page = Number(url.searchParams.get('page') || 1);
+		const pageSize = Number(url.searchParams.get('pageSize') || 10);
+		const start = (page - 1) * pageSize;
+		const sliced = playgroundState.auditLogs.slice(start, start + pageSize);
 		return HttpResponse.json({
 			success: true,
 			data: {
-				logs: playgroundState.auditLogs,
+				logs: sliced,
 				total: playgroundState.auditLogs.length,
 			},
 		});
-	}),
-
-	// ==================== CUSTOM ACTIONS ====================
-	http.get(`${API_BASE}/custom-actions`, () => {
-		return HttpResponse.json({
-			success: true,
-			data: { actions: playgroundState.customActions },
-		});
-	}),
-
-	http.post(`${API_BASE}/custom-actions`, async ({ request }) => {
-		const body = (await request.json()) as (typeof playgroundState.customActions)[0];
-		const newAction = { ...body, id: randomId() };
-		playgroundState.customActions.push(newAction);
-		return HttpResponse.json({ success: true, data: { id: newAction.id } });
-	}),
-
-	http.put(`${API_BASE}/custom-actions/:id`, async ({ params, request }) => {
-		const id = Number(params.id);
-		const body = (await request.json()) as Partial<(typeof playgroundState.customActions)[0]>;
-		const action = playgroundState.customActions.find((a) => a.id === id);
-
-		if (!action) {
-			return HttpResponse.json({ success: false, error: 'Action not found' }, { status: 404 });
-		}
-
-		Object.assign(action, body);
-		return HttpResponse.json({ success: true });
-	}),
-
-	http.delete(`${API_BASE}/custom-actions/:id`, ({ params }) => {
-		const id = Number(params.id);
-		playgroundState.customActions = playgroundState.customActions.filter((a) => a.id !== id);
-		return HttpResponse.json({ success: true });
-	}),
-
-	http.post(`${API_BASE}/custom-actions/run`, () => {
-		return HttpResponse.json({ success: true });
 	}),
 
 	// ==================== SECRETS (stub) ====================
@@ -1366,7 +1324,7 @@ export const handlers = [
 		if (!action) {
 			return HttpResponse.json({ success: false, error: 'Action not found' }, { status: 404 });
 		}
-		const cfg = action.config as Record<string, string>;
+		const cfg: AnyActionConfig = action.config;
 		const preview =
 			action.type === 'slack'
 				? {
@@ -1443,6 +1401,67 @@ export const handlers = [
 		const id = Number(params.id);
 		playgroundState.actions = playgroundState.actions.filter((a) => a.id !== id);
 		return HttpResponse.json({ success: true, message: 'Action deleted' });
+	}),
+
+	// ==================== CALLBACKS ====================
+	// Configuration only: the sandbox has no server to send from, so nothing is delivered.
+	http.get(`${API_BASE}/callbacks`, () => {
+		return HttpResponse.json({ success: true, data: playgroundState.callbacks });
+	}),
+
+	// Like the server, the secret is returned on create and on a rotation only.
+	http.post(`${API_BASE}/callbacks`, async ({ request }) => {
+		const body = (await request.json()) as Partial<AlertCallbackWithSecret>;
+		const callback: AlertCallback = {
+			id: randomId(),
+			name: body.name ?? 'Callback',
+			url: body.url ?? '',
+			method: body.method ?? 'POST',
+			headers: body.headers ?? null,
+			bodyTemplate: body.bodyTemplate ?? null,
+			events: body.events ?? [],
+			enabled: body.enabled ?? false,
+			lastStatus: null,
+			lastError: null,
+			lastSentAt: null,
+			createdAt: new Date().toISOString(),
+			updatedAt: new Date().toISOString(),
+		};
+		playgroundState.callbacks = [callback, ...playgroundState.callbacks];
+		const created: AlertCallbackWithSecret = {
+			...callback,
+			secret: body.secret ?? `playground-secret-${randomId()}`,
+		};
+		return HttpResponse.json({ success: true, data: created, message: 'Callback created' }, { status: 201 });
+	}),
+
+	http.post(`${API_BASE}/callbacks/test`, () => {
+		return HttpResponse.json({
+			success: true,
+			data: { ok: true, statusCode: 200, message: 'Test sent (playground — no real request made).' },
+		});
+	}),
+
+	http.put(`${API_BASE}/callbacks/:id`, async ({ params, request }) => {
+		const id = Number(params.id);
+		const existing = playgroundState.callbacks.find((c) => c.id === id);
+		if (!existing) {
+			return HttpResponse.json({ success: false, error: 'Callback not found' }, { status: 404 });
+		}
+		const { secret, ...body } = (await request.json()) as Partial<AlertCallbackWithSecret>;
+		const updated: AlertCallback = { ...existing, ...body, updatedAt: new Date().toISOString() };
+		playgroundState.callbacks = playgroundState.callbacks.map((c) => (c.id === id ? updated : c));
+		return HttpResponse.json({
+			success: true,
+			data: secret !== undefined ? { ...updated, secret } : updated,
+			message: 'Callback updated',
+		});
+	}),
+
+	http.delete(`${API_BASE}/callbacks/:id`, ({ params }) => {
+		const id = Number(params.id);
+		playgroundState.callbacks = playgroundState.callbacks.filter((c) => c.id !== id);
+		return HttpResponse.json({ success: true, message: 'Callback deleted' });
 	}),
 
 	// ==================== ENRICHMENTS ====================

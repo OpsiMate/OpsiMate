@@ -1,18 +1,29 @@
-import { AlertRepository, IngestAlert } from '../../dal/alertRepository';
+import { WebhookOwnerResolver } from './webhookOwnerResolver';
+import { AlertRepository, IngestAlert, IngestRowResult } from '../../dal/alertRepository';
+import { IncidentRepository } from '../../dal/incidentRepository';
 import { IngestQueue } from './ingestQueue';
 import { HistoryStatusRow, ResolvedAlertRepository } from '../../dal/resolvedAlertRepository';
 import {
 	Alert,
+	AlertCallbackActor,
+	AlertCallbackDetails,
+	AlertCallbackEvent,
 	AlertComment,
 	AlertHistory,
+	AlertHistoryPage,
+	decodeAlertHistoryCursor,
+	encodeAlertHistoryCursor,
 	AlertHistoryData,
 	AlertHistoryEventType,
 	AlertStatus,
 	AlertType,
+	AUTO_FIX_RESOLVE_REFUSED,
+	isAutoFixed,
 	Logger,
 	normalizeAlertSeverity,
-	SilenceResetSettings,
-	UpdateSilenceResetSettings,
+	DailyResetSettings,
+	DailyResetTarget,
+	UpdateDailyResetSettings,
 	AlertAnalytics,
 } from '@OpsiMate/shared';
 import { AlertCommentsRepository } from '../../dal/alertCommentsRepository.ts';
@@ -22,18 +33,21 @@ import {
 	alertsResolvedTotal,
 	alertsSilencedTotal,
 	alertsUnsilencedTotal,
+	alertCommentsClearedTotal,
 	bulkActionsTotal,
 	bulkAlertsAffectedTotal,
 	snapshotComputeDuration,
 	ingestBatchSize,
 } from '../../metrics';
 import { UserRepository } from '../../dal/userRepository';
+import { CallbackDispatcher } from '../callbacks/callbackDispatcher';
 import { toIsoUtc } from '../../utils/time';
+import { getAlertsConfig } from '../../config/config';
 import { computeAlertAnalytics } from '../analytics/computeAlertAnalytics';
 import { EnrichmentBL } from '../enrichments/enrichment.bl';
 import { MutePolicyBL } from '../mute-policies/mutePolicy.bl';
 import { Snapshot, SnapshotCache } from './snapshotCache';
-import { ActiveListBuild, ActiveListBuilder, alertListFingerprint, noRules } from './activeListBuilder';
+import { ActiveListBuild, ActiveListBuilder, alertListFingerprint, noMembership, noRules } from './activeListBuilder';
 import { resolveWorkerScript, SnapshotWorkerClient } from './snapshotWorkerClient';
 import { QueryResultCache, stableQueryKey } from './queryResultCache';
 import {
@@ -45,13 +59,14 @@ import {
 	AlertListQuery,
 	AlertOwnerInfo,
 	applyAlertListQuery,
+	AlertFacetsWindow,
 	computeAlertFacets,
 	computeAlertGroupSummaries,
 	alertMatchesFilters,
 	searchAlerts,
 } from '@OpsiMate/shared';
 
-const logger = new Logger('bl/alert.bl');
+const logger = new Logger('bl/alerts/alert.bl');
 
 // Also the staleness bound for writes made by the worker process, which this cache
 // never hears about. Kept well under the client's 5s poll. Tests set 0 to disable —
@@ -97,6 +112,62 @@ const resolvedSnapshotTtlMs = () =>
 // defaults to "now": with unchanged inputs the episode content is identical, but the
 // dense time axis can grow a new empty trailing bucket as now advances — the TTL
 // bounds how long that bucket can lag. Tests inherit 0 and bypass the cache.
+// Days of resolved alerts the hot resolved list holds (0 = all). Config/env, see
+// getAlertsConfig; read per rebuild so a test can change it without a restart.
+const resolvedWindowDays = () => getAlertsConfig().resolvedWindowDays;
+
+// The daily reset's most recent occurrence: today at `hour` (server-local), or yesterday's
+// if today's is still ahead. Yesterday is built from the calendar date and the configured
+// hour, not by stepping today's occurrence back a day: on a DST day a missing hour (02:00
+// on the spring-forward day) normalizes to 03:00, and stepping that back would move
+// yesterday's boundary to 03:00 as well.
+const latestOccurrence = (hour: number): Date => {
+	const now = new Date();
+	const today = new Date(now.getFullYear(), now.getMonth(), now.getDate(), hour, 0, 0, 0);
+	if (today.getTime() <= now.getTime()) return today;
+	return new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1, hour, 0, 0, 0);
+};
+const DAY_MS = 24 * 60 * 60 * 1000;
+// A manual resolve's RESOLVED event and the trigger's status row for the same resolve
+// land within this of each other; the timeline shows one entry for the pair.
+const MANUAL_RESOLVE_WINDOW_MS = 10_000;
+
+interface HistoryPageCut {
+	data: AlertHistoryData[];
+	nextCursor: string | null;
+}
+
+// One page of a newest-first timeline. The cursor names the oldest instant the previous
+// page returned and how many entries AT that instant earlier pages already returned, so
+// the next page continues inside a run of same-millisecond entries instead of skipping
+// the rest of the run (see AlertHistoryCursor). A malformed cursor was rejected at the
+// API; an unknown one here (null) reads from the top.
+const cutHistoryPage = (data: AlertHistoryData[], limit: number, cursorText: string | undefined): HistoryPageCut => {
+	const cursor = cursorText ? decodeAlertHistoryCursor(cursorText) : null;
+	let start = 0;
+	if (cursor) {
+		const beforeMs = new Date(cursor.before).getTime();
+		// Past everything newer than the cursor instant, then past the entries at the
+		// instant that earlier pages already returned.
+		while (start < data.length && new Date(data[start].date).getTime() > beforeMs) start++;
+		let atInstant = 0;
+		while (start < data.length && atInstant < cursor.skip && new Date(data[start].date).getTime() === beforeMs) {
+			start++;
+			atInstant++;
+		}
+	}
+	const items = data.slice(start, start + limit);
+	if (items.length === 0 || start + items.length >= data.length) return { data: items, nextCursor: null };
+	const last = items[items.length - 1];
+	const lastMs = new Date(last.date).getTime();
+	// Entries at the last instant returned so far: this page's, plus the previous
+	// pages' when the page started inside the same instant.
+	let skip = 0;
+	for (let i = items.length - 1; i >= 0 && new Date(items[i].date).getTime() === lastMs; i--) skip++;
+	if (cursor && new Date(cursor.before).getTime() === lastMs) skip += cursor.skip;
+	return { data: items, nextCursor: encodeAlertHistoryCursor({ before: last.date, skip }) };
+};
+
 const analyticsCacheTtlMs = () =>
 	Number(process.env.ALERTS_ANALYTICS_CACHE_TTL_MS ?? process.env.ALERTS_SNAPSHOT_TTL_MS ?? 15_000);
 
@@ -126,13 +197,55 @@ const listFingerprints = new WeakMap<Alert[], string>();
 const activeListFingerprint = (alerts: Alert[]): string => listFingerprints.get(alerts) ?? alertListFingerprint(alerts);
 
 // An alert as a webhook hands it in: severity still free-form (see normalizeIncoming).
-export type IncomingAlert = Omit<Alert, 'createdAt' | 'isSilenced' | 'severity'> & { severity?: string };
+export type IncomingAlert = Omit<Alert, 'createdAt' | 'isSilenced' | 'severity'> & {
+	severity?: string;
+	// Who the source says owns this alert: an email, or a bare name the default login
+	// domain completes. The generic webhook's top-level `owner`; every source also reads
+	// an `owner` tag. A name fills an empty owner only; sent empty ("" or null) it removes
+	// the owner; absent, the owner is left alone (see applyWebhookOwner / applyWebhookUnassign).
+	owner?: string | null;
+};
+
+// What became of a webhook's `owner`, reported back to the sender.
+export type WebhookOwnerOutcome = 'assigned' | 'kept' | 'not_found' | 'unassigned';
 
 // What a webhook knows about an alert it reports as resolved (see resolveFromSource).
 export interface SourceResolvedEpisode {
 	alert: IncomingAlert;
 	// When the source says the alert ended; now when absent.
 	endsAt?: string;
+}
+
+// How an active alert is being resolved (see AlertBL.resolveActive).
+interface ResolveActiveOptions {
+	// A user's manual resolve: recorded in the history, and the user takes ownership.
+	manualActor?: ManualResolveActor;
+	comment?: string;
+	// The alert as the source described it in its resolve (see applySourceMetadata).
+	sourceAlert?: IncomingAlert;
+	// False keeps a manual resolve from firing the `resolved` callback (see ManualResolveOptions).
+	fireCallback?: boolean;
+}
+
+export interface ManualResolveOptions {
+	// False for a resolve that is really a source reporting recovery through the manual
+	// route (a webhook sender calling DELETE /alerts/:id with the API token): it is
+	// recorded as before, but fires no callback, like any source-reported recovery.
+	fireCallback?: boolean;
+}
+
+interface ManualResolveActor {
+	id: string | null;
+	name: string | null;
+}
+
+// A person tried to resolve an alert (or a set holding one) that its source fixes on its
+// own. Only the source's recovery resolves such an alert; the request is refused whole.
+export class AutoFixResolveError extends Error {
+	constructor(public readonly alertIds: string[]) {
+		super(AUTO_FIX_RESOLVE_REFUSED);
+		this.name = 'AutoFixResolveError';
+	}
 }
 
 export interface SourceResolveResult {
@@ -142,15 +255,65 @@ export interface SourceResolveResult {
 	created: boolean;
 }
 
+export interface AlertLookup {
+	alert: Alert;
+	// Which list it came from: false for a firing alert, true for one in resolved history.
+	resolved: boolean;
+}
+
 export class AlertBL {
 	private mutePolicyBL: MutePolicyBL | null = null;
 	private enrichmentBL: EnrichmentBL | null = null;
+	private incidentRepo: IncidentRepository | null = null;
 	// Notified when an alert is deleted for good (resolve is NOT deletion — an alert's
-	// root cause must survive it). Wired in app.ts to drop per-alert satellite rows.
-	private onAlertPermanentlyDeleted: ((alertId: string) => Promise<void>) | null = null;
+	// root cause and incident membership must survive it). Wired in app.ts by every
+	// subsystem that keeps per-alert satellite rows; each listener is best-effort.
+	private permanentDeletionListeners: Array<(alertId: string) => Promise<void>> = [];
 
-	setOnAlertPermanentlyDeleted(callback: (alertId: string) => Promise<void>): void {
-		this.onAlertPermanentlyDeleted = callback;
+	onAlertPermanentlyDeleted(listener: (alertId: string) => Promise<void>): void {
+		this.permanentDeletionListeners.push(listener);
+	}
+
+	// Notified after an alert's owner is removed (single or bulk path, either table).
+	// Incidents drop the alert from its group on this — see IncidentBL.handleAlertUnassigned.
+	private unassignListeners: Array<(alertId: string, actor: AlertCallbackActor) => Promise<void>> = [];
+
+	onAlertUnassigned(listener: (alertId: string, actor: AlertCallbackActor) => Promise<void>): void {
+		this.unassignListeners.push(listener);
+	}
+
+	// Called with the ids of resolved alerts an ingest batch made fire again (new episodes).
+	private onAlertsRefired: ((alertIds: string[]) => Promise<void>) | null = null;
+
+	setOnAlertsRefired(callback: (alertIds: string[]) => Promise<void>): void {
+		this.onAlertsRefired = callback;
+	}
+
+	// Outbound callbacks for user-made changes (see CallbackDispatcher). Every emit below
+	// sits AFTER the change and its history entry are committed, and emit itself only
+	// queues: the request that made the change never waits for a receiver.
+	private callbackDispatcher: CallbackDispatcher | null = null;
+
+	setCallbackDispatcher(dispatcher: CallbackDispatcher): void {
+		this.callbackDispatcher = dispatcher;
+	}
+
+	// `alert` may be a loader, for the paths that don't already hold the alert (a comment
+	// only knows its id): it is called only when some enabled callback wants the event.
+	private async emitCallback(
+		event: AlertCallbackEvent,
+		alert: Alert | null | (() => Promise<Alert | null>),
+		actor: AlertCallbackActor,
+		details?: AlertCallbackDetails
+	): Promise<void> {
+		const dispatcher = this.callbackDispatcher;
+		if (!dispatcher?.wants(event)) return;
+		try {
+			const resolved = typeof alert === 'function' ? await alert() : alert;
+			if (resolved) dispatcher.emit({ event, alert: resolved, actor, details });
+		} catch (error) {
+			logger.error(`Failed to emit ${event} callback`, error);
+		}
 	}
 
 	// One compute per TTL window serves every poller in it; every write path below calls
@@ -162,8 +325,23 @@ export class AlertBL {
 		snapshotRefreshMs(),
 		{ fingerprint: activeListFingerprint }
 	);
+	// The hot resolved list: the last resolvedWindowDays of resolved alerts, which is what
+	// the Resolved tab's windows, its counts and every click-driven rebuild read. Bounded
+	// by age so the cost of a rebuild stops growing with the installation's history.
 	private readonly resolvedSnapshot = new SnapshotCache<Alert[]>(
-		() => this.computeAllResolvedAlerts(),
+		() => this.computeResolvedAlerts(this.resolvedCutoff()),
+		resolvedSnapshotTtlMs(),
+		snapshotRefreshMs()
+	);
+	// Every resolved alert, for reads whose window reaches past the hot cutoff ("All
+	// time" on the Resolved tab, the parameterless snapshot, analytics, facets without a
+	// window). Dropped only by a write that moves an alert into or out of the resolved
+	// set (invalidateResolved); every other write marks it stale, so it rebuilds in the
+	// background at most once per refresh window and no click waits on it. Unused while
+	// the window is 0 — resolvedArchive() then hands out the hot list, which already
+	// holds everything.
+	private readonly resolvedArchiveSnapshot = new SnapshotCache<Alert[]>(
+		() => this.computeResolvedAlerts(null),
 		resolvedSnapshotTtlMs(),
 		snapshotRefreshMs()
 	);
@@ -205,6 +383,8 @@ export class AlertBL {
 	private readonly inlineBuilder: ActiveListBuilder;
 	private snapshotWorker: SnapshotWorkerClient | null = null;
 
+	private webhookOwnerResolver: WebhookOwnerResolver | null = null;
+
 	constructor(
 		private alertRepo: AlertRepository,
 		private resolvedAlertRepo: ResolvedAlertRepository,
@@ -217,7 +397,8 @@ export class AlertBL {
 			alertCommentsRepo,
 			alertHistoryRepo,
 			() => (this.enrichmentBL ? this.enrichmentBL.prepareEnricher() : noRules()),
-			() => (this.mutePolicyBL ? this.mutePolicyBL.prepareMuter() : noRules())
+			() => (this.mutePolicyBL ? this.mutePolicyBL.prepareMuter() : noRules()),
+			() => (this.incidentRepo ? this.incidentRepo.getMembershipMap() : noMembership())
 		);
 	}
 
@@ -249,10 +430,63 @@ export class AlertBL {
 		this.ownersSnapshot.invalidate();
 	}
 
+	// Every user write below calls the narrowest of these, so a click only pays for the
+	// list it changed: silencing an active alert must not rebuild the resolved list, the
+	// expensive one. The analytics inputs are marked stale rather than dropped — Insights
+	// tolerates a refresh-window lag, and dropping them made every click re-read the whole
+	// history. invalidateSnapshots is the everything-at-once form.
+	invalidateActive(): void {
+		this.activeSnapshot.invalidate();
+		this.markHistoryStale();
+	}
+
+	// A write that moves an alert into or out of the resolved set (resolve, unresolve,
+	// delete): both resolved lists drop, so an "All time" Resolved tab sees the move on
+	// its immediate refetch exactly like a windowed one does.
+	invalidateResolved(): void {
+		this.resolvedSnapshot.invalidate();
+		this.resolvedArchiveSnapshot.invalidate();
+		this.markHistoryStale();
+	}
+
+	// A write that changed a field on a resolved alert that is already there (owner,
+	// comment): the hot list drops, the archive is only marked stale. It rebuilds in the
+	// background within the refresh window, and no click waits on the whole history.
+	invalidateResolvedRow(): void {
+		this.resolvedSnapshot.invalidate();
+		this.resolvedArchiveSnapshot.markStale();
+		this.markHistoryStale();
+	}
+
+	// For a write that touched one alert wherever it lives: the list holding it is
+	// dropped, the other one is left alone.
+	private async invalidateListHolding(alertId: string): Promise<void> {
+		if (await this.alertRepo.getAlert(alertId)) this.invalidateActive();
+		else this.invalidateResolvedRow();
+	}
+
+	// Incident membership is stamped on both lists. Members are nearly always active, so
+	// the active list is dropped and the resolved ones are only marked stale: a resolved
+	// member's folder shows up on the Resolved tab within the refresh window. Membership
+	// changes also write history events (Insights reads those), hence the stale mark.
+	invalidateMemberships(): void {
+		this.activeSnapshot.invalidate();
+		this.resolvedSnapshot.markStale();
+		this.resolvedArchiveSnapshot.markStale();
+		this.markHistoryStale();
+	}
+
+	private markHistoryStale(): void {
+		this.historyRowsSnapshot.markStale();
+		this.eventTimesSnapshot.markStale();
+	}
+
+	// Everything at once: rule edits (what every alert looks like) and the ingest drain.
 	invalidateSnapshots(): void {
 		this.ingestedSinceInvalidate = false;
 		this.activeSnapshot.invalidate();
 		this.resolvedSnapshot.invalidate();
+		this.resolvedArchiveSnapshot.markStale();
 		this.historyRowsSnapshot.invalidate();
 		this.eventTimesSnapshot.invalidate();
 	}
@@ -271,6 +505,7 @@ export class AlertBL {
 		this.ingestedSinceInvalidate = true;
 		this.activeSnapshot.markStale();
 		this.resolvedSnapshot.markStale();
+		this.resolvedArchiveSnapshot.markStale();
 		this.historyRowsSnapshot.markStale();
 		this.eventTimesSnapshot.markStale();
 	}
@@ -280,7 +515,42 @@ export class AlertBL {
 	}
 
 	async getResolvedAlertsSnapshot(): Promise<Snapshot<Alert[]>> {
-		return this.resolvedSnapshot.get();
+		return this.resolvedArchive().get();
+	}
+
+	// Start of the hot resolved window; null when the window is 0 (everything is hot).
+	private resolvedCutoff(): Date | null {
+		const days = resolvedWindowDays();
+		return days > 0 ? new Date(Date.now() - days * DAY_MS) : null;
+	}
+
+	private resolvedArchive(): SnapshotCache<Alert[]> {
+		return this.resolvedCutoff() === null ? this.resolvedSnapshot : this.resolvedArchiveSnapshot;
+	}
+
+	// Which resolved list answers a query: the hot one when the window starts inside it,
+	// the archive when it starts earlier or has no start. A resolved alert's archived_at
+	// is never earlier than the updatedAt the window test reads, so the hot list holds
+	// every match of a window that starts after the cutoff.
+	private resolvedSnapshotFor(query: Pick<AlertListQuery, 'from'>): SnapshotCache<Alert[]> {
+		const cutoff = this.resolvedCutoff();
+		if (cutoff === null) return this.resolvedSnapshot;
+		const from = query.from ? Date.parse(query.from) : Number.NaN;
+		return Number.isFinite(from) && from >= cutoff.getTime() ? this.resolvedSnapshot : this.resolvedArchiveSnapshot;
+	}
+
+	// One alert by id, read off the same cached lists the list endpoints serve — so it
+	// carries the fetch-time fields (isMuted, lastComment, appliedEnrichments) the row
+	// repositories know nothing about. The active list is checked first: an id present
+	// in both is an alert that fired again, and the live copy is the one that matters.
+	async findAlertById(alertId: string): Promise<AlertLookup | null> {
+		const active = (await this.activeSnapshot.get()).value.find((alert) => alert.id === alertId);
+		if (active) return { alert: active, resolved: false };
+		const recent = (await this.resolvedSnapshot.get()).value.find((alert) => alert.id === alertId);
+		if (recent) return { alert: recent, resolved: true };
+		if (this.resolvedCutoff() === null) return null;
+		const archived = (await this.resolvedArchiveSnapshot.get()).value.find((alert) => alert.id === alertId);
+		return archived ? { alert: archived, resolved: true } : null;
 	}
 
 	// Owner ids are numeric in the DB but string-typed on alerts; the engine compares
@@ -288,6 +558,11 @@ export class AlertBL {
 	private async getOwnerInfos(): Promise<AlertOwnerInfo[]> {
 		const users = await this.userRepo.getAllUsers();
 		return users.map((u) => ({ id: String(u.id), fullName: u.fullName }));
+	}
+
+	// The cached owner list the query engine resolves owner ids against.
+	async getOwners(): Promise<AlertOwnerInfo[]> {
+		return (await this.ownersSnapshot.get()).value;
 	}
 
 	// Server-side execution of the client's own query engine over the cached snapshot:
@@ -304,7 +579,10 @@ export class AlertBL {
 	}
 
 	async queryResolvedAlerts(query: AlertListQuery): Promise<AlertListPage> {
-		const [snapshot, owners] = await Promise.all([this.resolvedSnapshot.get(), this.ownersSnapshot.get()]);
+		const [snapshot, owners] = await Promise.all([
+			this.resolvedSnapshotFor(query).get(),
+			this.ownersSnapshot.get(),
+		]);
 		const key = `${snapshot.etag}|${owners.etag}|${stableQueryKey(query)}`;
 		const cached = this.listQueryCache.get(key);
 		if (cached) return cached;
@@ -315,22 +593,35 @@ export class AlertBL {
 
 	// Facets for the filter sidebar, computed over the RAW list (the sidebar describes
 	// what filters WOULD show — see computeAlertFacets).
-	async getAlertFacets(filters: Record<string, string[]>, fields?: string[]): Promise<AlertFacetsResult> {
+	async getAlertFacets(
+		filters: Record<string, string[]>,
+		fields?: string[],
+		window?: AlertFacetsWindow
+	): Promise<AlertFacetsResult> {
 		const [snapshot, owners] = await Promise.all([this.activeSnapshot.get(), this.ownersSnapshot.get()]);
-		const key = `${snapshot.etag}|${owners.etag}|${stableQueryKey({ filters, fields })}`;
+		const key = `${snapshot.etag}|${owners.etag}|${stableQueryKey({ filters, fields, window })}`;
 		const cached = this.facetsCache.get(key);
 		if (cached) return cached;
-		const result = computeAlertFacets(snapshot.value, filters, fields, owners.value);
+		const result = computeAlertFacets(snapshot.value, filters, fields, owners.value, window);
 		this.facetsCache.set(key, result);
 		return result;
 	}
 
-	async getResolvedAlertFacets(filters: Record<string, string[]>, fields?: string[]): Promise<AlertFacetsResult> {
-		const [snapshot, owners] = await Promise.all([this.resolvedSnapshot.get(), this.ownersSnapshot.get()]);
-		const key = `${snapshot.etag}|${owners.etag}|${stableQueryKey({ filters, fields })}`;
+	// Resolved facets follow the request's window like the list does: a window inside the
+	// hot cutoff (or none) is counted over the hot list, an older one over the archive.
+	async getResolvedAlertFacets(
+		filters: Record<string, string[]>,
+		fields?: string[],
+		window?: AlertFacetsWindow
+	): Promise<AlertFacetsResult> {
+		const [snapshot, owners] = await Promise.all([
+			this.resolvedSnapshotFor({ from: window?.from ?? undefined }).get(),
+			this.ownersSnapshot.get(),
+		]);
+		const key = `${snapshot.etag}|${owners.etag}|${stableQueryKey({ filters, fields, window })}`;
 		const cached = this.facetsCache.get(key);
 		if (cached) return cached;
-		const result = computeAlertFacets(snapshot.value, filters, fields, owners.value);
+		const result = computeAlertFacets(snapshot.value, filters, fields, owners.value, window);
 		this.facetsCache.set(key, result);
 		return result;
 	}
@@ -363,7 +654,10 @@ export class AlertBL {
 		groupBy: string[],
 		timeZone?: string
 	): Promise<AlertGroupSummaryNode[]> {
-		const [snapshot, owners] = await Promise.all([this.resolvedSnapshot.get(), this.ownersSnapshot.get()]);
+		const [snapshot, owners] = await Promise.all([
+			this.resolvedSnapshotFor(query).get(),
+			this.ownersSnapshot.get(),
+		]);
 		const key = `${snapshot.etag}|${owners.etag}|${stableQueryKey({ query, groupBy, timeZone })}`;
 		const cached = this.groupsCache.get(key);
 		if (cached) return cached;
@@ -401,50 +695,67 @@ export class AlertBL {
 			});
 			targetIds = items.map((alert) => alert.id);
 		}
+		// A person resolving: an auto-fixed alert among the targets refuses the whole
+		// action — not a partial resolve that quietly skips some (see AutoFixResolveError).
+		if (input.action === 'resolve' && actor.id != null) {
+			const targets = new Set(targetIds);
+			const snapshot = await this.activeSnapshot.get();
+			const autoFixed = snapshot.value.filter((alert) => targets.has(alert.id) && isAutoFixed(alert));
+			if (autoFixed.length > 0) throw new AutoFixResolveError(autoFixed.map((alert) => alert.id));
+		}
 
 		let succeeded = 0;
 		let failed = 0;
-		for (const id of targetIds) {
-			try {
-				// The single-alert methods signal "no such alert" by returning null/false
-				// rather than throwing — count that as failed too: succeeded must mean the
-				// action actually took effect.
-				let applied = true;
-				switch (input.action) {
-					case 'silence':
-						applied =
-							(await this.silenceAlert(id, actor, input.silencedUntil ?? null, input.comment)) != null;
-						break;
-					case 'unsilence':
-						applied = (await this.unsilenceAlert(id, actor.name)) != null;
-						break;
-					case 'resolve':
-						applied = await this.resolveAlert(id, actor, input.comment);
-						break;
-					case 'assignOwner':
-						applied = (await this.setAlertOwner(id, input.ownerId ?? null, false, actor.name)) != null;
-						break;
-					case 'comment':
-						// Schema and controller guarantee a body and an acting user here. The
-						// comments table deliberately has no FK on alert_id (comments outlive
-						// resolve), so existence is checked explicitly — an unknown id must
-						// count as failed, not insert an orphan row.
-						applied = (await this.alertRepo.getAlert(id)) != null;
-						if (applied) {
-							await this.createComment(
-								{ alertId: id, userId: actor.id as string, comment: input.comment as string },
-								actor.name
-							);
-						}
-						break;
+		// Inside `batched`, the per-alert callbacks the loop emits are collapsed into one
+		// request per event (300 silences = one "silenced" callback, not 300).
+		const applyAll = async (): Promise<void> => {
+			for (const id of targetIds) {
+				try {
+					// The single-alert methods signal "no such alert" by returning null/false
+					// rather than throwing — count that as failed too: succeeded must mean the
+					// action actually took effect.
+					let applied = true;
+					switch (input.action) {
+						case 'silence':
+							applied =
+								(await this.silenceAlert(id, actor, input.silencedUntil ?? null, input.comment)) !=
+								null;
+							break;
+						case 'unsilence':
+							applied = (await this.unsilenceAlert(id, actor.name, actor.id)) != null;
+							break;
+						case 'resolve':
+							applied = await this.resolveAlert(id, actor, input.comment);
+							break;
+						case 'assignOwner':
+							applied =
+								(await this.setAlertOwner(id, input.ownerId ?? null, false, actor.name, actor.id)) !=
+								null;
+							break;
+						case 'comment':
+							// Schema and controller guarantee a body and an acting user here. The
+							// comments table deliberately has no FK on alert_id (comments outlive
+							// resolve), so existence is checked explicitly — an unknown id must
+							// count as failed, not insert an orphan row.
+							applied = (await this.alertRepo.getAlert(id)) != null;
+							if (applied) {
+								await this.createComment(
+									{ alertId: id, userId: actor.id as string, comment: input.comment as string },
+									actor.name
+								);
+							}
+							break;
+					}
+					if (applied) succeeded++;
+					else failed++;
+				} catch (error) {
+					logger.error(`Bulk ${input.action} failed for alert ${id}`, error);
+					failed++;
 				}
-				if (applied) succeeded++;
-				else failed++;
-			} catch (error) {
-				logger.error(`Bulk ${input.action} failed for alert ${id}`, error);
-				failed++;
 			}
-		}
+		};
+		if (this.callbackDispatcher) await this.callbackDispatcher.batched(applyAll);
+		else await applyAll();
 		logger.info(`Bulk ${input.action}: ${succeeded}/${targetIds.length} succeeded`);
 		bulkActionsTotal.inc({ action: input.action });
 		if (succeeded > 0) bulkAlertsAffectedTotal.inc({ action: input.action }, succeeded);
@@ -462,23 +773,14 @@ export class AlertBL {
 		try {
 			await this.alertHistoryRepo.recordEvent({ alertId, eventType, actorName, description });
 			// Only the events table changed; the analytics MTTA/responder numbers read it
-			// through this snapshot, so it must drop even when no alert-list write follows
-			// (e.g. an action run records an event without touching either alert table).
-			this.eventTimesSnapshot.invalidate();
+			// through this snapshot, so it is marked stale here too, for the writes that
+			// record an event without touching either alert table (e.g. an action run).
+			// Stale, not dropped: Insights tolerates a refresh-window lag, and a hard drop
+			// made every click re-read the whole events table (see invalidateActive).
+			this.eventTimesSnapshot.markStale();
 		} catch (error) {
 			logger.error(`Failed to record alert history event (${eventType}) for ${alertId}`, error);
 		}
-	}
-
-	// Public hook so other modules (e.g. running an action against an alert) can append to the
-	// alert's history timeline without depending on the history repository directly.
-	async recordActionRun(alertId: string, actionName: string, actorName?: string | null): Promise<void> {
-		await this.recordHistoryEvent(
-			alertId,
-			AlertHistoryEventType.ACTION_RUN,
-			`Ran action "${actionName}"`,
-			actorName
-		);
 	}
 
 	setMutePolicyBL(mutePolicyBL: MutePolicyBL): void {
@@ -487,6 +789,24 @@ export class AlertBL {
 
 	setEnrichmentBL(enrichmentBL: EnrichmentBL): void {
 		this.enrichmentBL = enrichmentBL;
+	}
+
+	setIncidentRepo(incidentRepo: IncidentRepository): void {
+		this.incidentRepo = incidentRepo;
+	}
+
+	// Stamps each resolved alert with the incident it belongs to, in one pass over the
+	// membership table: membership follows the alert id, so a resolved member still folds
+	// under its incident in the Resolved/All views. (The active list gets the same stamp
+	// inside ActiveListBuilder, where it is part of the per-alert change detection.)
+	private async attachIncidentIds(alerts: Alert[]): Promise<Alert[]> {
+		if (!this.incidentRepo) return alerts;
+		const membership = await this.incidentRepo.getMembershipMap();
+		if (membership.size === 0) return alerts;
+		return alerts.map((alert) => {
+			const incidentId = membership.get(alert.id);
+			return incidentId !== undefined ? { ...alert, incidentId } : alert;
+		});
 	}
 
 	// region active
@@ -505,10 +825,12 @@ export class AlertBL {
 		// otherwise none. Unlike severity there is no fixed scale — any name is kept.
 		const team = alert.team?.trim() || alert.tags?.['team'] || null;
 		const tags = { ...(alert.tags ?? {}), severity };
-		return { ...alert, tags, severity, team };
+		// `owner` is a request handled after the row is committed, not a column.
+		const { owner: _owner, ...row } = alert;
+		return { ...row, tags, severity, team };
 	}
 
-	async insertOrUpdateAlert(alert: IncomingAlert): Promise<{ changes: number }> {
+	async insertOrUpdateAlert(alert: IncomingAlert): Promise<{ changes: number; owner?: WebhookOwnerOutcome }> {
 		try {
 			// debug, not info: at thousands of webhooks a second a per-alert info line is
 			// itself a measurable cost (synchronous console writes) and floods the log; the
@@ -519,18 +841,108 @@ export class AlertBL {
 			// right after the POST still sees the alert). The repository atomically drops
 			// any resolved copy of this id — a re-firing alert must never show as both
 			// firing and resolved.
-			return await this.ingestQueue.enqueue(this.normalizeIncoming(alert));
+			const result = await this.ingestQueue.enqueue(this.normalizeIncoming(alert));
+			// The field beats the tag; either one PRESENT is an instruction, absent is silence.
+			const sent = alert.owner !== undefined ? alert.owner : alert.tags?.['owner'];
+			if (sent === undefined) return result;
+			const requested = sent?.trim() ?? '';
+			const decide =
+				requested === ''
+					? () => this.applyWebhookUnassign(alert)
+					: () => this.applyWebhookOwner(alert, requested);
+			return { ...result, owner: await this.serializeOwnerDecision(alert.id, decide) };
 		} catch (error) {
 			logger.error('Error inserting alert', error);
 			throw error;
 		}
 	}
 
+	// Webhook owner decisions for one alert run in arrival order. The resolver can take a
+	// while (a directory lookup), and a later "owner removed" must not be overtaken by an
+	// earlier assignment that finishes after it — the last message wins, as the sender
+	// expects. Keyed by alert id; an entry is dropped once its chain has drained.
+	private ownerDecisions = new Map<string, Promise<unknown>>();
+
+	private serializeOwnerDecision<T>(alertId: string, decide: () => Promise<T>): Promise<T> {
+		const previous = this.ownerDecisions.get(alertId) ?? Promise.resolve();
+		const next = previous.then(decide, decide);
+		this.ownerDecisions.set(alertId, next);
+		const drop = () => {
+			if (this.ownerDecisions.get(alertId) === next) this.ownerDecisions.delete(alertId);
+		};
+		void next.then(drop, drop);
+		return next;
+	}
+
+	// The owner a webhook named, applied once the row is committed. A default, not an
+	// authority: it fills an empty owner and never replaces one — a person's manual
+	// assignment survives every re-fire, and a changed value unassigns nobody (an EMPTY
+	// value does: applyWebhookUnassign). Writes the history line the UI shows; fires no
+	// owner_assigned callback (that is for a person's decision — and the receiver is often
+	// the monitor that sent this).
+	private async applyWebhookOwner(alert: IncomingAlert, requested: string): Promise<WebhookOwnerOutcome> {
+		if (!this.webhookOwnerResolver) return 'not_found';
+		try {
+			const current = await this.alertRepo.getAlert(alert.id);
+			if (current?.ownerId) return 'kept';
+			const { user, failure } = await this.webhookOwnerResolver.lookup(requested);
+			if (!user) {
+				// Left unassigned either way; the log says whether that is a verdict or not.
+				const why = failure
+					? `could not be resolved (${failure}); the next webhook retries`
+					: 'matches no user';
+				logger.warn(`Alert ${alert.id}: owner "${requested}" from the ${alert.type} webhook ${why}`);
+				return 'not_found';
+			}
+			await this.alertRepo.updateAlertOwner(alert.id, Number(user.id));
+			this.markSnapshotsStale();
+			await this.recordHistoryEvent(
+				alert.id,
+				AlertHistoryEventType.OWNER_ASSIGNED,
+				`Assigned to ${user.fullName} from the ${alert.type} webhook`,
+				`${alert.type} webhook`
+			);
+			return 'assigned';
+		} catch (error) {
+			logger.error(`Alert ${alert.id}: applying the webhook owner failed`, error);
+			return 'not_found';
+		}
+	}
+
+	// The webhook sent `owner` empty ("" or null): the source says nobody owns this now.
+	// Goes through setAlertOwner like a person's unassign, so the alert leaves its incident,
+	// the history says who did it, and owner_unassigned fires — an incident left without an
+	// owner is something downstream wants to hear about. Idempotent on an unowned alert.
+	private async applyWebhookUnassign(alert: IncomingAlert): Promise<WebhookOwnerOutcome> {
+		try {
+			const current = await this.alertRepo.getAlert(alert.id);
+			if (!current?.ownerId) return 'unassigned';
+			await this.setAlertOwner(alert.id, null, false, `${alert.type} webhook`, null);
+			return 'unassigned';
+		} catch (error) {
+			logger.error(`Alert ${alert.id}: removing the owner for the webhook failed`, error);
+			return 'kept';
+		}
+	}
+
+	setWebhookOwnerResolver(resolver: WebhookOwnerResolver): void {
+		this.webhookOwnerResolver = resolver;
+	}
+
 	// One transaction and ONE snapshot invalidation per batch — the two per-webhook
 	// costs that pinned the single core under a burst.
-	private async flushIngestBatch(batch: IngestAlert[]): Promise<{ changes: number }[]> {
+	private async flushIngestBatch(batch: IngestAlert[]): Promise<IngestRowResult[]> {
 		const results = await this.alertRepo.insertOrUpdateAlerts(batch);
 		this.markSnapshotsStale();
+		const refiredIds = batch.filter((_, i) => results[i]?.refired).map((alert) => alert.id);
+		// Best-effort, like the deletion cleanup: the alerts are committed either way.
+		if (refiredIds.length > 0) {
+			try {
+				await this.onAlertsRefired?.(refiredIds);
+			} catch (refireError) {
+				logger.error(`Satellite update failed for ${refiredIds.length} re-fired alert(s)`, refireError);
+			}
+		}
 		ingestBatchSize.observe(batch.length);
 		// In-memory increment; this is the single funnel every webhook source flows
 		// through, so one counter covers all of them.
@@ -558,46 +970,46 @@ export class AlertBL {
 	// has passed back to unsilenced, with a history entry so the timeline explains the flip.
 	private async expireSilences(): Promise<void> {
 		const expiredIds = await this.alertRepo.clearExpiredSilences(new Date().toISOString());
-		if (expiredIds.length > 0) this.invalidateSnapshots();
+		if (expiredIds.length > 0) this.invalidateActive();
 		if (expiredIds.length > 0) alertsUnsilencedTotal.inc(expiredIds.length);
 		await Promise.all(
 			expiredIds.map((id) =>
 				this.recordHistoryEvent(id, AlertHistoryEventType.UNSILENCED, 'Silence expired', null)
 			)
 		);
-		await this.runDailySilenceReset();
+		await this.runDailyReset();
 	}
 
-	// Org-wide daily reset (opt-in): once the configured hour passes, every silence clears —
-	// whatever its remaining window — so the whole board alerts again. Piggybacks on the same
-	// lazy sweep as timed expiry, so it needs no scheduler; the marker records which daily
-	// occurrence was already applied, letting silences created after the hour survive until
-	// the next day's occurrence.
-	private async runDailySilenceReset(): Promise<void> {
-		const settings = await this.alertRepo.getSilenceResetSettings();
-		if (!settings.enabled) return;
+	// Org-wide daily reset (opt-in per target): once the configured hour passes, each enabled
+	// target is reset — every silence clears whatever its remaining window, and/or every
+	// comment made up to that hour is deleted — so the whole board starts the day clean.
+	// Piggybacks on the same lazy sweep as timed expiry, so it needs no scheduler; a marker
+	// per target records which daily occurrence was already applied, letting silences and
+	// comments created after the hour survive until the next day's occurrence.
+	private async runDailyReset(): Promise<void> {
+		const settings = await this.alertRepo.getDailyResetSettings();
+		if (!settings.silences.enabled && !settings.comments.enabled) return;
 
-		// Latest occurrence of the configured hour that is not in the future (server-local).
-		const occurrence = new Date();
-		occurrence.setHours(settings.hour, 0, 0, 0);
-		if (occurrence.getTime() > Date.now()) {
-			occurrence.setDate(occurrence.getDate() - 1);
-		}
+		const occurrence = latestOccurrence(settings.hour);
+		const due = (target: DailyResetTarget) =>
+			target.enabled &&
+			!(target.lastClearedAt && new Date(target.lastClearedAt).getTime() >= occurrence.getTime());
 
-		if (settings.lastClearedAt && new Date(settings.lastClearedAt).getTime() >= occurrence.getTime()) {
-			return;
-		}
+		if (due(settings.silences)) await this.resetSilences(occurrence);
+		if (due(settings.comments)) await this.resetComments(occurrence);
+	}
 
-		// Mark first: if history writes fail the reset is not retried in a loop, and the sweep
-		// itself is transactional either way. The occurrence is also the clearing cutoff, so a
-		// late sweep (nothing listed alerts for a while) leaves silences created after the
-		// hour alone — they belong to the next day's reset.
-		await this.alertRepo.markSilenceResetCleared(occurrence.toISOString());
+	// Mark first: if history writes fail the reset is not retried in a loop, and the sweep
+	// itself is transactional either way. The occurrence is also the clearing cutoff, so a
+	// late sweep (nothing listed alerts for a while) leaves silences created after the
+	// hour alone — they belong to the next day's reset.
+	private async resetSilences(occurrence: Date): Promise<void> {
+		await this.alertRepo.markDailyResetCleared('silences', occurrence.toISOString());
 		const clearedIds = await this.alertRepo.clearSilencesEstablishedBy(occurrence.toISOString());
-		if (clearedIds.length > 0) this.invalidateSnapshots();
+		if (clearedIds.length > 0) this.invalidateActive();
 		if (clearedIds.length > 0) alertsUnsilencedTotal.inc(clearedIds.length);
 		if (clearedIds.length > 0) {
-			logger.info(`Daily silence reset cleared ${clearedIds.length} silence(s)`);
+			logger.info(`Daily reset cleared ${clearedIds.length} silence(s)`);
 		}
 		await Promise.all(
 			clearedIds.map((id) =>
@@ -606,15 +1018,55 @@ export class AlertBL {
 		);
 	}
 
-	async getSilenceResetSettings(): Promise<SilenceResetSettings> {
-		return this.alertRepo.getSilenceResetSettings();
+	// Same shape for comments: every comment made before the occurrence goes, on active
+	// and resolved alerts alike. The comments themselves are not recoverable, so each
+	// affected alert gets one COMMENTS_CLEARED entry in its timeline (the original
+	// COMMENT_ADDED entries stay — the timeline still shows that a discussion happened).
+	// lastComment rides both alert lists: the active and hot resolved lists drop, the
+	// resolved archive is only marked stale (a field changed on rows already there — the
+	// same rule as a single comment, see invalidateResolvedRow). Marker first here too:
+	// should the delete fail, the comments survive until the next occurrence — the
+	// harmless failure mode — instead of every listing retrying (and failing) the sweep.
+	private async resetComments(occurrence: Date): Promise<void> {
+		await this.alertRepo.markDailyResetCleared('comments', occurrence.toISOString());
+		const { alertIds, deleted } = await this.alertCommentsRepo.deleteCommentsCreatedBefore(
+			occurrence.toISOString()
+		);
+		if (deleted === 0) return;
+		this.invalidateActive();
+		this.invalidateResolvedRow();
+		alertCommentsClearedTotal.inc(deleted);
+		logger.info(`Daily reset deleted ${deleted} comment(s) on ${alertIds.length} alert(s)`);
+		await Promise.all(
+			alertIds.map((id) =>
+				this.recordHistoryEvent(
+					id,
+					AlertHistoryEventType.COMMENTS_CLEARED,
+					'Comments cleared by daily reset',
+					null
+				)
+			)
+		);
 	}
 
-	async updateSilenceResetSettings(updates: UpdateSilenceResetSettings): Promise<SilenceResetSettings> {
-		const settings = await this.alertRepo.updateSilenceResetSettings(updates);
+	async getDailyResetSettings(): Promise<DailyResetSettings> {
+		return this.alertRepo.getDailyResetSettings();
+	}
+
+	async updateDailyResetSettings(updates: UpdateDailyResetSettings): Promise<DailyResetSettings> {
+		// Turning comment deletion on, or moving its hour, arms it for the NEXT occurrence of
+		// the hour in force (the repository writes the marker in the same transaction as the
+		// settings). Without this, an hour that has already passed today would make the very
+		// next listing delete every comment older than that hour — the whole history, with no
+		// way back — while the setting reads "every day at HH:00". Silences keep their
+		// immediate first run: a cleared silence is recoverable, and the clean-board-now
+		// effect is the point.
+		const settings = await this.alertRepo.updateDailyResetSettings(updates, (hour) =>
+			latestOccurrence(hour).toISOString()
+		);
 		// The next compute may run the daily reset under the new settings (e.g. a reset
 		// hour that has already passed today) — don't leave that behind a fresh snapshot.
-		this.invalidateSnapshots();
+		this.invalidateActive();
 		return settings;
 	}
 
@@ -683,7 +1135,7 @@ export class AlertBL {
 			return await this.snapshotWorker.build();
 		} catch (error) {
 			// The worker is replaced on the next build; this one must still answer.
-			logger.warn('snapshot worker build failed, building the alerts list inline', error);
+			logger.warn('snapshot worker build failed, building the alerts list inline', { extraArgs: { err: error } });
 			return this.inlineBuilder.build();
 		}
 	}
@@ -703,16 +1155,17 @@ export class AlertBL {
 			// which is only correct when every stored value shares the same ISO-UTC format.
 			const normalizedSilencedUntil = silencedUntil ? toIsoUtc(silencedUntil) : null;
 			let alert = await this.alertRepo.silenceAlert(id, normalizedSilencedUntil);
-			this.invalidateSnapshots();
+			this.invalidateActive();
 			if (alert) {
 				alertsSilencedTotal.inc();
 				const description = normalizedSilencedUntil
 					? `Alert silenced until ${normalizedSilencedUntil}`
 					: 'Alert silenced';
 				await this.recordHistoryEvent(id, AlertHistoryEventType.SILENCED, description, actor.name);
+				await this.emitCallback('silenced', alert, actor, { silencedUntil: normalizedSilencedUntil, comment });
 				if (actor.id != null && Number.isFinite(Number(actor.id))) {
 					// setAlertOwner also records the "Assigned to …" history event.
-					alert = (await this.setAlertOwner(id, actor.id, false, actor.name)) ?? alert;
+					alert = (await this.setAlertOwner(id, actor.id, false, actor.name, actor.id)) ?? alert;
 				}
 				if (comment && actor.id != null) {
 					await this.createComment({ alertId: id, userId: actor.id, comment }, actor.name);
@@ -729,7 +1182,7 @@ export class AlertBL {
 		try {
 			logger.info(`Marking alert as read: ${id}`);
 			const updated = await this.alertRepo.markAlertRead(id);
-			this.invalidateSnapshots();
+			this.invalidateActive();
 			return updated;
 		} catch (error) {
 			logger.error('Error marking alert as read', error);
@@ -737,18 +1190,19 @@ export class AlertBL {
 		}
 	}
 
-	async unsilenceAlert(id: string, actorName?: string | null): Promise<Alert | null> {
+	async unsilenceAlert(id: string, actorName?: string | null, actorId?: string | null): Promise<Alert | null> {
 		try {
-			logger.info(`Unsilenceing alert with id: ${id}`);
+			logger.info(`Unsilencing alert with id: ${id}`);
 			const alert = await this.alertRepo.unsilenceAlert(id);
-			this.invalidateSnapshots();
+			this.invalidateActive();
 			if (alert) {
 				alertsUnsilencedTotal.inc();
 				await this.recordHistoryEvent(id, AlertHistoryEventType.UNSILENCED, 'Alert unsilenced', actorName);
+				await this.emitCallback('unsilenced', alert, { id: actorId ?? null, name: actorName ?? null });
 			}
 			return alert;
 		} catch (error) {
-			logger.error('Error unsilenceing alert', error);
+			logger.error('Error unsilencing alert', error);
 			throw error;
 		}
 	}
@@ -756,14 +1210,19 @@ export class AlertBL {
 
 	// region resolved
 	async getAllResolvedAlerts(): Promise<Alert[]> {
-		return (await this.resolvedSnapshot.get()).value;
+		return (await this.resolvedArchive().get()).value;
 	}
 
-	private async computeAllResolvedAlerts(): Promise<Alert[]> {
-		const endTimer = snapshotComputeDuration.startTimer({ list: 'resolved' });
+	// `cutoff` null builds the archive (every resolved alert), a date the hot list.
+	private async computeResolvedAlerts(cutoff: Date | null): Promise<Alert[]> {
+		const endTimer = snapshotComputeDuration.startTimer({ list: cutoff ? 'resolved' : 'resolved_archive' });
 		try {
-			logger.info('Fetching all resolved alerts');
-			let alerts = await this.resolvedAlertRepo.getAllResolvedAlerts();
+			logger.info(
+				cutoff ? `Fetching resolved alerts since ${cutoff.toISOString()}` : 'Fetching all resolved alerts'
+			);
+			let alerts = cutoff
+				? await this.resolvedAlertRepo.getResolvedAlertsSince(cutoff)
+				: await this.resolvedAlertRepo.getAllResolvedAlerts();
 			// Resolved alerts are enriched exactly like active ones. The added tags, links,
 			// summary and severity are how an alert is DESCRIBED, and that description
 			// shouldn't change the instant it resolves: the Resolved view would show raw
@@ -775,7 +1234,7 @@ export class AlertBL {
 			if (this.enrichmentBL) {
 				alerts = await this.enrichmentBL.applyEnrichments(alerts);
 			}
-			return await this.attachLastComments(await this.attachFiringTimes(alerts));
+			return await this.attachIncidentIds(await this.attachLastComments(await this.attachFiringTimes(alerts)));
 		} catch (error) {
 			logger.error('Error fetching resolved alerts', error);
 			throw error;
@@ -795,10 +1254,12 @@ export class AlertBL {
 	// the resolve moment when it sent none), resolved at its endsAt (or now) — so the
 	// incident is not silently lost. An id-only resolve, or one for an alert already
 	// resolved, changes nothing: retries must stay harmless.
+	// A firing alert resolved by a full payload takes that payload's metadata with it
+	// (see applySourceMetadata), so the resolved record shows what the source last said.
 	async resolveFromSource(alertId: string, episode?: SourceResolvedEpisode): Promise<SourceResolveResult> {
 		await this.drainIngest();
 		if (await this.alertRepo.getAlert(alertId)) {
-			return { resolved: await this.resolveAlert(alertId), created: false };
+			return { resolved: await this.resolveActive(alertId, { sourceAlert: episode?.alert }), created: false };
 		}
 		if (!episode || (await this.resolvedAlertRepo.getResolvedAlert(alertId))) {
 			logger.warn(`Resolve for ${alertId} with no firing alert; nothing recorded`);
@@ -825,9 +1286,11 @@ export class AlertBL {
 			resolvedAt
 		);
 		// A firing committed between the check above and the insert: resolve it normally.
-		if (outcome === 'active') return { resolved: await this.resolveAlert(alertId), created: false };
+		if (outcome === 'active') {
+			return { resolved: await this.resolveActive(alertId, { sourceAlert: episode.alert }), created: false };
+		}
 		if (outcome === 'exists') return { resolved: false, created: false };
-		this.invalidateSnapshots();
+		this.invalidateResolved();
 		alertsResolvedTotal.inc({ mode: 'resolve_only' });
 		logger.info(`Recorded resolve-only episode for ${alertId} (${startsAt} → ${resolvedAt})`);
 		return { resolved: false, created: true };
@@ -835,9 +1298,42 @@ export class AlertBL {
 
 	async resolveAlert(
 		activeAlertId: string,
-		manualActor?: { id: string | null; name: string | null },
-		comment?: string
+		manualActor?: ManualResolveActor,
+		comment?: string,
+		options: ManualResolveOptions = {}
 	): Promise<boolean> {
+		return this.resolveActive(activeAlertId, { manualActor, comment, fireCallback: options.fireCallback });
+	}
+
+	// What a source sent along with its resolve, applied over the firing alert: the same
+	// fields a firing update rewrites (never startsAt, owner or the silence/dismiss
+	// state). Fields the payload left out keep their stored value, so a lean resolve
+	// can't blank a summary or reset severity to the default. Tags are replaced, as on
+	// a firing update; a full payload always carries them. The tags that carry a field
+	// (fix, team) follow the field: kept unless the resolve sent one.
+	private applySourceMetadata(stored: Alert, incoming: IncomingAlert): Alert {
+		const sent = this.normalizeIncoming(incoming);
+		const severitySent = Boolean(incoming.severity?.trim() || incoming.tags?.['severity']);
+		const teamSent = Boolean(incoming.team?.trim() || incoming.tags?.['team']);
+		const severity = severitySent ? sent.severity : stored.severity;
+		const tags: Record<string, string> = { ...sent.tags, severity };
+		if (!('fix' in tags) && stored.tags.fix !== undefined) tags.fix = stored.tags.fix;
+		if (!teamSent && stored.tags.team !== undefined) tags.team = stored.tags.team;
+		return {
+			...stored,
+			severity,
+			team: teamSent ? sent.team : stored.team,
+			tags,
+			alertName: sent.alertName || stored.alertName,
+			alertUrl: sent.alertUrl || stored.alertUrl,
+			summary: sent.summary || stored.summary,
+			runbookUrl: sent.runbookUrl || stored.runbookUrl,
+			links: sent.links?.length ? sent.links : stored.links,
+		};
+	}
+
+	private async resolveActive(activeAlertId: string, options: ResolveActiveOptions): Promise<boolean> {
+		const { manualActor, comment, sourceAlert, fireCallback = true } = options;
 		await this.drainIngest();
 		try {
 			logger.info(`Resolving alert with id: ${activeAlertId}`);
@@ -848,13 +1344,24 @@ export class AlertBL {
 				logger.warn(`Alert with id ${activeAlertId} not found, nothing to resolve`);
 				return false;
 			}
+			// A signed-in person (an actor with an id) cannot resolve an auto-fixed alert; a
+			// source reporting recovery — webhooks, the API token — has no user and can. The
+			// fix tag is read as the user sees it: enrichment rules may add or replace it,
+			// and the snapshot, the UI and the bulk preflight all judge the enriched value.
+			if (manualActor?.id != null) {
+				const effective = this.enrichmentBL ? (await this.enrichmentBL.applyEnrichments([alert]))[0] : alert;
+				if (isAutoFixed(effective)) throw new AutoFixResolveError([alert.id]);
+			}
 
 			// Insert into resolved table
-			await this.resolvedAlertRepo.insertResolvedAlert(alert);
+			await this.resolvedAlertRepo.insertResolvedAlert(
+				sourceAlert ? this.applySourceMetadata(alert, sourceAlert) : alert
+			);
 
 			// Remove from active table
 			await this.alertRepo.deleteAlert(activeAlertId);
-			this.invalidateSnapshots();
+			this.invalidateActive();
+			this.invalidateResolved();
 			alertsResolvedTotal.inc({ mode: manualActor !== undefined ? 'manual' : 'auto' });
 
 			if (manualActor !== undefined) {
@@ -866,9 +1373,26 @@ export class AlertBL {
 				);
 
 				// Whoever resolved the alert takes ownership of it.
-				if (manualActor.id != null && Number.isFinite(Number(manualActor.id))) {
+				const takesOwnership = manualActor.id != null && Number.isFinite(Number(manualActor.id));
+				if (takesOwnership) {
 					await this.resolvedAlertRepo.updateResolvedAlertOwner(activeAlertId, Number(manualActor.id));
-					this.invalidateSnapshots();
+					this.invalidateResolvedRow();
+				}
+
+				// The alert as it now sits in the resolved table.
+				if (fireCallback) {
+					await this.emitCallback(
+						'resolved',
+						{
+							...alert,
+							status: AlertStatus.RESOLVED,
+							isSilenced: false,
+							isResolved: true,
+							ownerId: takesOwnership ? manualActor.id : alert.ownerId,
+						},
+						manualActor,
+						{ comment: comment ?? null }
+					);
 				}
 
 				if (comment && manualActor.id != null) {
@@ -903,7 +1427,8 @@ export class AlertBL {
 
 			// Delete alerts from active table
 			await this.alertRepo.deleteAlertsNotInIds(activeAlertIds, alertType);
-			this.invalidateSnapshots();
+			this.invalidateActive();
+			this.invalidateResolved();
 			if (alertsToResolve.length > 0) alertsResolvedTotal.inc({ mode: 'auto' }, alertsToResolve.length);
 
 			logger.info(`Resolved ${alertsToResolve.length} alerts`);
@@ -914,7 +1439,7 @@ export class AlertBL {
 	}
 
 	// Moves a resolved alert back to the active table as firing — the reverse of resolveAlert.
-	async unresolveAlert(alertId: string, actorName?: string | null): Promise<Alert | null> {
+	async unresolveAlert(alertId: string, actorName?: string | null, actorId?: string | null): Promise<Alert | null> {
 		await this.drainIngest();
 		try {
 			logger.info(`Unresolving alert with id: ${alertId}`);
@@ -945,13 +1470,15 @@ export class AlertBL {
 
 			await this.alertRepo.restoreAlert(alert);
 			await this.resolvedAlertRepo.deleteResolvedAlert(alertId);
-			this.invalidateSnapshots();
+			this.invalidateActive();
+			this.invalidateResolved();
 			await this.recordHistoryEvent(
 				alertId,
 				AlertHistoryEventType.UNRESOLVED,
 				'Alert moved back to firing',
 				actorName
 			);
+			await this.emitCallback('unresolved', alert, { id: actorId ?? null, name: actorName ?? null });
 
 			logger.info(`Unresolved alert ${alertId}`);
 			return alert;
@@ -961,25 +1488,40 @@ export class AlertBL {
 		}
 	}
 
-	async deleteResolvedAlert(alertId: string): Promise<void> {
+	/**
+	 * Permanently deletes a resolved alert. Returns whether a row actually left
+	 * the resolved table — an id naming an unknown or still-active alert deletes
+	 * nothing, so callers can answer 404 instead of a 200 that changed nothing.
+	 */
+	async deleteResolvedAlert(alertId: string, actor?: AlertCallbackActor): Promise<boolean> {
 		await this.drainIngest();
 		try {
 			logger.info(`Permanently deleting resolved alert with id: ${alertId}`);
+			// The row is gone after the delete, so the callback's snapshot is read first —
+			// only when a callback actually listens.
+			const snapshot = this.callbackDispatcher?.wants('deleted')
+				? await this.resolvedAlertRepo.getResolvedAlert(alertId)
+				: null;
 			const deleted = await this.resolvedAlertRepo.deleteResolvedAlert(alertId);
 			// Only a row that actually left the resolved table counts as permanent
 			// deletion — an id naming a still-active alert must not shed its satellites.
 			// Satellite cleanup is BEST-EFFORT: the alert row is already gone, so a
 			// cleanup failure must not fail the request or — worse — skip the snapshot
 			// invalidation below and keep serving the deleted alert from cache. A row
-			// orphaned by a failed cleanup is bounded by the retention policy.
+			// orphaned by a failed cleanup is bounded by the retention policy. One
+			// listener failing must not starve the others.
 			if (deleted > 0) {
-				try {
-					await this.onAlertPermanentlyDeleted?.(alertId);
-				} catch (cleanupError) {
-					logger.error(`Satellite cleanup failed for deleted alert ${alertId}`, cleanupError);
+				for (const listener of this.permanentDeletionListeners) {
+					try {
+						await listener(alertId);
+					} catch (cleanupError) {
+						logger.error(`Satellite cleanup failed for deleted alert ${alertId}`, cleanupError);
+					}
 				}
+				await this.emitCallback('deleted', snapshot, actor ?? { id: null, name: null });
 			}
-			this.invalidateSnapshots();
+			this.invalidateResolved();
+			return deleted > 0;
 		} catch (error) {
 			logger.error('Error deleting resolved alert', error);
 			throw error;
@@ -1003,7 +1545,7 @@ export class AlertBL {
 		const to = query.to ?? new Date().toISOString();
 		const [activeSnapshot, resolvedSnapshot, historySnapshot, eventsSnapshot, ownersSnapshot] = await Promise.all([
 			this.activeSnapshot.get(),
-			this.resolvedSnapshot.get(),
+			this.resolvedArchive().get(),
 			this.historyRowsSnapshot.get(),
 			this.eventTimesSnapshot.get(),
 			this.ownersSnapshot.get(),
@@ -1075,7 +1617,10 @@ export class AlertBL {
 	}
 
 	// region history
-	async getAlertHistory(alertId: string): Promise<AlertHistory> {
+	// The full merged timeline, or one page of it (`page`): the merge still reads every
+	// row of this one alert (two indexed lookups, cheap even for thousands), then cuts the
+	// page, so a page is always a slice of the same ordering a full read would give.
+	async getAlertHistory(alertId: string, page?: AlertHistoryPage): Promise<AlertHistory> {
 		// Merge two sources: automatic status transitions (trigger-populated) and user-driven
 		// events (ownership, silencings, actions, comments), newest first.
 		const [statusHistory, events] = await Promise.all([
@@ -1096,12 +1641,26 @@ export class AlertBL {
 		// for manual resolves, without one for API/source-driven resolution. (Unresolve needs
 		// no counterpart: restoreAlert deletes the trigger's re-insert row, leaving the
 		// UNRESOLVED event as the transition's single record.)
-		const manualResolveTimes = eventEntries
-			.filter((e) => e.eventType === AlertHistoryEventType.RESOLVED)
-			.map((e) => new Date(e.date).getTime());
-		const coveredByManualResolve = (entry: { date: string; status?: AlertStatus }): boolean =>
-			entry.status !== AlertStatus.FIRING &&
-			manualResolveTimes.some((t) => Math.abs(t - new Date(toIsoUtc(entry.date)).getTime()) < 10_000);
+		// Manual-resolve instants bucketed by MANUAL_RESOLVE_WINDOW_MS, so each status row
+		// checks three buckets instead of every manual resolve (a flapping alert has
+		// thousands of each; the pairwise form was quadratic).
+		const manualResolveBuckets = new Map<number, number[]>();
+		for (const e of eventEntries) {
+			if (e.eventType !== AlertHistoryEventType.RESOLVED) continue;
+			const t = new Date(e.date).getTime();
+			const bucket = Math.floor(t / MANUAL_RESOLVE_WINDOW_MS);
+			(manualResolveBuckets.get(bucket) ?? manualResolveBuckets.set(bucket, []).get(bucket))?.push(t);
+		}
+		const coveredByManualResolve = (entry: { date: string; status?: AlertStatus }): boolean => {
+			if (entry.status === AlertStatus.FIRING || manualResolveBuckets.size === 0) return false;
+			const t = new Date(toIsoUtc(entry.date)).getTime();
+			const bucket = Math.floor(t / MANUAL_RESOLVE_WINDOW_MS);
+			for (const b of [bucket - 1, bucket, bucket + 1]) {
+				const times = manualResolveBuckets.get(b);
+				if (times && times.some((m) => Math.abs(m - t) < MANUAL_RESOLVE_WINDOW_MS)) return true;
+			}
+			return false;
+		};
 
 		// Exact-duplicate transitions collapse to one entry: unresolve re-inserts used to
 		// stamp the trigger row with the ORIGINAL starts_at, so older alerts carry several
@@ -1152,16 +1711,33 @@ export class AlertBL {
 		// Array.prototype.sort is stable.
 		data.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
 
-		return { alertId, data };
+		if (!page?.limit) return { alertId, data, total: data.length, nextCursor: null };
+		return { alertId, ...cutHistoryPage(data, page.limit, page.cursor), total: data.length };
 	}
 	// endregion
 
 	// region owner
+	// Assign `actor` to each listed alert that has no owner yet, in whichever table it
+	// lives; owned alerts are left alone. Grouping into an incident uses this to make
+	// the creator responsible for the members nobody had picked up. A tokenless actor
+	// (API token) has no user to assign, so nothing happens.
+	async claimUnownedAlerts(alertIds: string[], actor: { id: number | null; name: string | null }): Promise<void> {
+		if (actor.id === null) return;
+		const ownerId = String(actor.id);
+		for (const alertId of alertIds) {
+			const active = await this.alertRepo.getAlert(alertId);
+			const alert = active ?? (await this.resolvedAlertRepo.getResolvedAlert(alertId));
+			if (!alert || alert.ownerId) continue;
+			await this.setAlertOwner(alertId, ownerId, active === null, actor.name, ownerId);
+		}
+	}
+
 	async setAlertOwner(
 		alertId: string,
 		ownerId: string | null,
 		isResolved: boolean,
-		actorName?: string | null
+		actorName?: string | null,
+		actorId?: string | null
 	): Promise<Alert | null> {
 		try {
 			logger.info(`Setting owner ${ownerId} for alert: ${alertId} is Resolved ${isResolved}`);
@@ -1170,7 +1746,8 @@ export class AlertBL {
 			const updated = isResolved
 				? await this.resolvedAlertRepo.updateResolvedAlertOwner(alertId, numericOwnerId)
 				: await this.alertRepo.updateAlertOwner(alertId, numericOwnerId);
-			this.invalidateSnapshots();
+			if (isResolved) this.invalidateResolvedRow();
+			else this.invalidateActive();
 
 			if (updated) {
 				if (numericOwnerId !== null) {
@@ -1182,6 +1759,12 @@ export class AlertBL {
 						`Assigned to ${ownerName}`,
 						actorName
 					);
+					await this.emitCallback(
+						'owner_assigned',
+						updated,
+						{ id: actorId ?? null, name: actorName ?? null },
+						{ ownerId: String(numericOwnerId), ownerName }
+					);
 				} else {
 					await this.recordHistoryEvent(
 						alertId,
@@ -1189,6 +1772,22 @@ export class AlertBL {
 						'Owner removed',
 						actorName
 					);
+					await this.emitCallback(
+						'owner_unassigned',
+						updated,
+						{ id: actorId ?? null, name: actorName ?? null },
+						{
+							ownerId: null,
+							ownerName: null,
+						}
+					);
+					for (const listener of this.unassignListeners) {
+						try {
+							await listener(alertId, { id: actorId ?? null, name: actorName ?? null });
+						} catch (listenerError) {
+							logger.error(`Unassign listener failed for alert ${alertId}`, listenerError);
+						}
+					}
 				}
 			}
 			return updated;
@@ -1208,25 +1807,35 @@ export class AlertBL {
 		actorName?: string | null
 	): Promise<AlertComment> {
 		const created = await this.alertCommentsRepo.createComment(comment);
-		this.invalidateSnapshots();
+		await this.invalidateListHolding(comment.alertId);
 		await this.recordHistoryEvent(
 			comment.alertId,
 			AlertHistoryEventType.COMMENT_ADDED,
 			'Comment added',
 			actorName ?? null
 		);
+		await this.emitCallback(
+			'comment_added',
+			async () =>
+				(await this.alertRepo.getAlert(comment.alertId)) ??
+				(await this.resolvedAlertRepo.getResolvedAlert(comment.alertId)),
+			{ id: comment.userId, name: actorName ?? null },
+			{ comment: comment.comment }
+		);
 		return created;
 	}
 
 	async updateComment(id: string, userId: string, comment: string): Promise<AlertComment | null> {
 		const updated = await this.alertCommentsRepo.updateComment(id, userId, comment);
-		this.invalidateSnapshots();
+		if (updated) await this.invalidateListHolding(updated.alertId);
 		return updated;
 	}
 
 	async deleteComment(id: string, userId: string): Promise<void> {
 		await this.alertCommentsRepo.deleteComment(id, userId);
-		this.invalidateSnapshots();
+		// The comment is gone, so the alert it belonged to is unknown here: both lists.
+		this.invalidateActive();
+		this.invalidateResolvedRow();
 	}
 
 	async getCommentsByAlertId(alertId: string): Promise<AlertComment[]> {

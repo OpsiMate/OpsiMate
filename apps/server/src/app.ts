@@ -1,3 +1,6 @@
+import { getLoginDefaultEmailDomain } from './config/config';
+import { Logger } from '@OpsiMate/shared';
+import { WebhookOwnerResolver } from './bl/alerts/webhookOwnerResolver';
 import Database from 'better-sqlite3';
 import cors from 'cors';
 import compression from 'compression';
@@ -7,6 +10,7 @@ import { ActionController } from './api/v1/actions/controller';
 import { AlertController } from './api/v1/alerts/controller';
 import { RootCauseBL } from './bl/rootCause/rootCause.bl';
 import { RootCauseRepository } from './dal/rootCauseRepository';
+import { withSchemaLock } from './dal/db';
 import { AuditController } from './api/v1/audit/controller';
 import { RetentionController } from './api/v1/retention/controller';
 import { CustomFieldsController } from './api/v1/custom-fields/controller';
@@ -15,6 +19,7 @@ import { IntegrationController } from './api/v1/integrations/controller';
 import { PlaygroundController } from './api/v1/playground/controller';
 import { SecretsController } from './api/v1/secrets/controller';
 import { EnrichmentController } from './api/v1/enrichments/controller';
+import { IncidentController } from './api/v1/incidents/controller';
 import { MutePolicyController } from './api/v1/mute-policies/controller';
 import { OncallController } from './api/v1/oncall/controller';
 import { TagController } from './api/v1/tags/controller';
@@ -28,6 +33,7 @@ import { DashboardBL } from './bl/dashboards/dashboard.bl.ts';
 import { IntegrationBL } from './bl/integrations/integration.bl';
 import { SecretsMetadataBL } from './bl/secrets/secretsMetadata.bl';
 import { EnrichmentBL } from './bl/enrichments/enrichment.bl';
+import { IncidentBL, toIncidentActor } from './bl/incidents/incident.bl';
 import { MutePolicyBL } from './bl/mute-policies/mutePolicy.bl';
 import { OncallBL } from './bl/oncall/oncall.bl';
 import { TagBL } from './bl/tags/tag.bl';
@@ -35,6 +41,7 @@ import { UserBL } from './bl/users/user.bl';
 import { LdapSettingsBL } from './bl/ldap/ldapSettings.bl';
 import { LdapConfigRepository } from './dal/ldapConfigRepository';
 import { LdapController } from './api/v1/ldap/controller';
+import { apiDocsEnabled, createApiDocsRouter } from './api/openapi/serve';
 import { ActionRepository } from './dal/actionRepository';
 import { AlertCommentsRepository } from './dal/alertCommentsRepository.ts';
 import { AlertHistoryRepository } from './dal/alertHistoryRepository';
@@ -49,6 +56,7 @@ import { PasswordResetsRepository } from './dal/passwordResetsRepository';
 import { SecretsMetadataRepository } from './dal/secretsMetadataRepository';
 import { ServiceCustomFieldRepository } from './dal/serviceCustomFieldRepository';
 import { EnrichmentRepository } from './dal/enrichmentRepository';
+import { IncidentRepository } from './dal/incidentRepository';
 import { MutePolicyRepository } from './dal/mutePolicyRepository';
 import { OncallRepository } from './dal/oncallRepository';
 import { TagRepository } from './dal/tagRepository';
@@ -61,6 +69,12 @@ import { initMetrics, metricsHandler, metricsMiddleware } from './metrics';
 import { AiBL } from './bl/ai/ai.bl';
 import { AiConfigRepository } from './dal/aiConfigRepository';
 import { AiController } from './api/v1/ai/controller';
+import { AlertCallbackRepository } from './dal/alertCallbackRepository';
+import { CallbackDispatcher } from './bl/callbacks/callbackDispatcher';
+import { CallbackBL } from './bl/callbacks/callback.bl';
+import { CallbackController } from './api/v1/callbacks/controller';
+
+const logger = new Logger('app');
 
 export enum AppMode {
 	SERVER = 'SERVER',
@@ -82,18 +96,21 @@ export async function createApp(db: Database.Database, mode: AppMode): Promise<e
 	// available in WORKER mode where AlertBL is used.
 	const userRepo = new UserRepository(db);
 
-	// Init tables (needed by both)
-	await Promise.all([
-		integrationRepo.initIntegrationsTable(),
-		resolvedAlertRepo.initResolvedAlertsTable(), // this should be prior to alertRepo.initAlertsTable
-		alertRepo.initAlertsTable(),
-		alertCommentsRepo.initAlertCommentsTable(),
-		alertHistoryRepo.initAlertHistoryEventsTable(),
-		rootCauseRepo.initRootCausesTable(),
-		auditLogRepo.initAuditLogsTable(),
-		secretsMetadataRepo.initSecretsMetadataTable(),
-		retentionRepo.initRetentionTables(),
-	]);
+	// Init tables (needed by both). Under the schema lock: the backend and the worker
+	// start together and both run this (see withSchemaLock).
+	await withSchemaLock(db, () =>
+		Promise.all([
+			integrationRepo.initIntegrationsTable(),
+			resolvedAlertRepo.initResolvedAlertsTable(), // this should be prior to alertRepo.initAlertsTable
+			alertRepo.initAlertsTable(),
+			alertCommentsRepo.initAlertCommentsTable(),
+			alertHistoryRepo.initAlertHistoryEventsTable(),
+			rootCauseRepo.initRootCausesTable(),
+			auditLogRepo.initAuditLogsTable(),
+			secretsMetadataRepo.initSecretsMetadataTable(),
+			retentionRepo.initRetentionTables(),
+		])
+	);
 
 	// BL (needed by both)
 	const auditBL = new AuditBL(auditLogRepo);
@@ -108,8 +125,23 @@ export async function createApp(db: Database.Database, mode: AppMode): Promise<e
 		async (alertId) =>
 			!!(await alertRepo.getAlert(alertId)) || !!(await resolvedAlertRepo.getResolvedAlert(alertId))
 	);
-	// Resolve keeps the root cause; only permanent deletion drops it.
-	alertBL.setOnAlertPermanentlyDeleted((alertId) => rootCauseBL.deleteForAlert(alertId));
+	// Resolve (and unresolve) keeps the root cause; a re-fire hides it until a new one is
+	// pushed; permanent deletion drops it.
+	alertBL.onAlertPermanentlyDeleted((alertId) => rootCauseBL.deleteForAlert(alertId));
+	// Re-fired alerts: the root cause hides until a new one is pushed, and a member leaves
+	// its incident (a re-fire is a new episode). Wired as one callback; incidentBL is
+	// constructed below, so the second half binds lazily.
+	let onIncidentMembersRefired: (alertIds: string[]) => Promise<void> = () => Promise.resolve();
+	alertBL.setOnAlertsRefired(async (alertIds) => {
+		// Independent: a root-cause write failure must not keep the members in their incident.
+		const outcomes = await Promise.allSettled([
+			rootCauseBL.hideForRefiredAlerts(alertIds),
+			onIncidentMembersRefired(alertIds),
+		]);
+		for (const outcome of outcomes) {
+			if (outcome.status === 'rejected') logger.error('Re-fire follow-up failed', outcome.reason);
+		}
+	});
 	const retentionBL = new RetentionBL(retentionRepo);
 
 	if (mode === AppMode.WORKER) {
@@ -169,39 +201,48 @@ export async function createApp(db: Database.Database, mode: AppMode): Promise<e
 	const passwordResetsRepo = new PasswordResetsRepository(db);
 	const playgroundRepo = new PlaygroundRepository(db);
 	const mutePolicyRepo = new MutePolicyRepository(db);
+	const incidentRepo = new IncidentRepository(db);
 	const oncallRepo = new OncallRepository(db);
 	const enrichmentRepo = new EnrichmentRepository(db);
 	const actionRepo = new ActionRepository(db);
 	const aiConfigRepo = new AiConfigRepository(db);
 	const ldapConfigRepo = new LdapConfigRepository(db);
+	const alertCallbackRepo = new AlertCallbackRepository(db);
 
 	// Initialize Mail Service
 	const mailClient = new MailClient();
 	await mailClient.initialize();
 
-	// Init additional tables (only for SERVER)
-	await Promise.all([
-		dashboardRepository.initDashboardTable(),
-		tagRepo.initTagsTables(),
-		userRepo.initUsersTable(),
-		serviceCustomFieldRepo.initServiceCustomFieldTable(),
-		passwordResetsRepo.initPasswordResetsTable(),
-		playgroundRepo.initPlaygroundTable(),
-		mutePolicyRepo.initMutePoliciesTable(),
-		oncallRepo.initOncallTables(),
-		enrichmentRepo.initEnrichmentsTable(),
-		actionRepo.initActionsTable(),
-		aiConfigRepo.initAiConfigTable(),
-		ldapConfigRepo.initLdapConfigTable(),
-	]);
+	// Init additional tables (only for SERVER). Under the lock as well: a second backend
+	// (dev server next to a container, a rolling update) prepares the same database.
+	await withSchemaLock(db, () =>
+		Promise.all([
+			dashboardRepository.initDashboardTable(),
+			tagRepo.initTagsTables(),
+			userRepo.initUsersTable(),
+			serviceCustomFieldRepo.initServiceCustomFieldTable(),
+			passwordResetsRepo.initPasswordResetsTable(),
+			playgroundRepo.initPlaygroundTable(),
+			mutePolicyRepo.initMutePoliciesTable(),
+			incidentRepo.initIncidentsTables(),
+			oncallRepo.initOncallTables(),
+			enrichmentRepo.initEnrichmentsTable(),
+			actionRepo.initActionsTable(),
+			aiConfigRepo.initAiConfigTable(),
+			ldapConfigRepo.initLdapConfigTable(),
+			alertCallbackRepo.initAlertCallbacksTable(),
+		])
+	);
 
 	// Every table the metric gauges count now exists.
 	initMetrics(db);
 
 	// BL
-	const userBL = new UserBL(userRepo, mailClient, passwordResetsRepo, auditBL);
-	// Directory login, when configured (config.yml `ldap:` or LDAP_* env). Local
-	// accounts keep signing in locally either way.
+	const userBL = new UserBL(userRepo, mailClient, passwordResetsRepo, auditBL, getLoginDefaultEmailDomain());
+	// A webhook's `owner` becomes an assignment: local users, and directory users through
+	// whatever LDAP setup is active (none → local users only).
+	const webhookOwnerResolver = new WebhookOwnerResolver(userBL, getLoginDefaultEmailDomain);
+	alertBL.setWebhookOwnerResolver(webhookOwnerResolver);
 	// Directory login: config.yml `ldap:` / LDAP_* env when present, otherwise the
 	// settings saved on the Settings page. Local accounts keep signing in locally either way.
 	const ldapSettingsBL = new LdapSettingsBL(ldapConfigRepo, userBL, auditBL);
@@ -226,8 +267,38 @@ export async function createApp(db: Database.Database, mode: AppMode): Promise<e
 	mutePolicyBL.setOnRulesChanged(() => alertBL.invalidateSnapshots());
 	enrichmentBL.setOnRulesChanged(() => alertBL.invalidateSnapshots());
 	// User renames/creates/deletes change owner names in columns, sort and facets.
-	userBL.setOnUsersChanged(() => alertBL.invalidateOwners());
-	const actionBL = new ActionBL(actionRepo, auditBL, alertHistoryRepo);
+	userBL.setOnUsersChanged(() => {
+		alertBL.invalidateOwners();
+		webhookOwnerResolver.clear();
+	});
+	// LDAP switched on/off or repointed: an owner nobody could find may be findable now.
+	userBL.setOnDirectoryChanged(() => webhookOwnerResolver.clear());
+	// Outbound callbacks for user-made alert changes. Fired by AlertBL / ActionBL after a
+	// change is committed, delivered off the request path (see CallbackDispatcher).
+	const callbackDispatcher = new CallbackDispatcher(alertCallbackRepo);
+	await callbackDispatcher.reload();
+	alertBL.setCallbackDispatcher(callbackDispatcher);
+	const callbackBL = new CallbackBL(alertCallbackRepo, auditBL, callbackDispatcher);
+	const actionBL = new ActionBL(actionRepo, auditBL, alertHistoryRepo, {
+		dispatcher: callbackDispatcher,
+		// An action can run against an alert in either table.
+		lookupAlert: async (alertId) =>
+			(await alertRepo.getAlert(alertId)) ?? (await resolvedAlertRepo.getResolvedAlert(alertId)) ?? null,
+	});
+	const incidentBL = new IncidentBL(incidentRepo, alertHistoryRepo, {
+		invalidateSnapshots: () => alertBL.invalidateMemberships(),
+		claimUnowned: (alertIds, actor) => alertBL.claimUnownedAlerts(alertIds, actor),
+	});
+	alertBL.setIncidentRepo(incidentRepo);
+	// Permanent deletion (delete-forever) must not leave dangling incident memberships.
+	alertBL.onAlertPermanentlyDeleted((alertId) => incidentBL.handleAlertsDeleted([alertId]));
+	onIncidentMembersRefired = async (alertIds) => {
+		await incidentBL.handleAlertsRefired(alertIds);
+	};
+	// Removing an alert's owner takes it out of its incident (see IncidentBL).
+	alertBL.onAlertUnassigned((alertId, actor) =>
+		incidentBL.handleAlertUnassigned(alertId, toIncidentActor(actor.id, actor.name))
+	);
 	const aiBL = new AiBL(aiConfigRepo, auditBL, () => alertBL.getAlertFacets({}));
 
 	// Controllers (only for SERVER)
@@ -245,10 +316,14 @@ export async function createApp(db: Database.Database, mode: AppMode): Promise<e
 	const enrichmentController = new EnrichmentController(enrichmentBL);
 	const actionController = new ActionController(actionBL);
 	const retentionController = new RetentionController(retentionBL);
+	const incidentController = new IncidentController(incidentBL);
 	const aiController = new AiController(aiBL);
+	const callbackController = new CallbackController(callbackBL);
 
 	// Routes (only for SERVER)
 	app.use('/', healthRouter);
+	// API reference: /api/docs (Swagger UI) and /api/openapi.json.
+	if (apiDocsEnabled()) app.use(createApiDocsRouter(process.env.APP_VERSION?.trim() || 'dev'));
 	app.use(
 		'/api/v1',
 		createV1Router(
@@ -266,8 +341,10 @@ export async function createApp(db: Database.Database, mode: AppMode): Promise<e
 			actionController,
 			retentionController,
 			oncallController,
+			incidentController,
 			aiController,
-			new LdapController(ldapSettingsBL)
+			new LdapController(ldapSettingsBL),
+			callbackController
 		)
 	);
 

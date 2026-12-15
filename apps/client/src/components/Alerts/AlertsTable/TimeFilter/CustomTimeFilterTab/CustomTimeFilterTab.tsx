@@ -1,9 +1,11 @@
+import { isQuickTimePreset, resolveQuickPreset } from '@OpsiMate/shared';
 import { Button } from '@/components/ui/button';
 import { Calendar } from '@/components/ui/calendar';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { CalendarIcon } from 'lucide-react';
+import { formatDate } from '@/lib/datetime';
 import { useId, useState } from 'react';
 import {
 	APPLY_BUTTON_LABEL,
@@ -15,7 +17,7 @@ import {
 	TO_LABEL,
 } from './CustomTimeFilterTab.constants';
 import { TimeRange } from '../TimeFilter.types';
-import { resolveTimeRange } from '../TimeFilter.utils';
+import { ResolvedTimeRange } from '../TimeFilter.utils';
 
 interface CustomTimeFilterTabProps {
 	value: TimeRange;
@@ -25,11 +27,14 @@ interface CustomTimeFilterTabProps {
 
 export const CustomTimeFilterTab = ({ value, onApply, onClear }: CustomTimeFilterTabProps) => {
 	const id = useId();
-	// Prefill from the resolved window so switching from a quick preset (stored without
+	// Prefill from the concrete window so switching from a quick preset (stored without
 	// dates) starts the pickers at the preset's current from/to instead of empty — the
 	// time inputs included, or applying "Custom" right after "Last 1 hour" would silently
-	// widen the range to the full day.
-	const initial = resolveTimeRange(value);
+	// widen the range to the full day. resolveQuickPreset, not resolveTimeRange: the
+	// filter window of a preset has no end, but a picker needs a date to start from.
+	const initial: ResolvedTimeRange = isQuickTimePreset(value.preset)
+		? resolveQuickPreset(value.preset)
+		: { from: value.from, to: value.to };
 	const toTimeInput = (date: Date): string =>
 		`${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
 	const [customFrom, setCustomFrom] = useState<Date | undefined>(initial.from ?? undefined);
@@ -79,7 +84,7 @@ export const CustomTimeFilterTab = ({ value, onApply, onClear }: CustomTimeFilte
 									className="h-7 flex-1 justify-start text-xs font-normal"
 								>
 									<CalendarIcon className="h-3 w-3 mr-1.5" />
-									{customFrom?.toLocaleDateString() || PICK_DATE_PLACEHOLDER}
+									{formatDate(customFrom, PICK_DATE_PLACEHOLDER)}
 								</Button>
 							</PopoverTrigger>
 							<PopoverContent className="w-auto p-0" align="start">
@@ -120,7 +125,7 @@ export const CustomTimeFilterTab = ({ value, onApply, onClear }: CustomTimeFilte
 									className="h-7 flex-1 justify-start text-xs font-normal"
 								>
 									<CalendarIcon className="h-3 w-3 mr-1.5" />
-									{customTo?.toLocaleDateString() || PICK_DATE_PLACEHOLDER}
+									{formatDate(customTo, PICK_DATE_PLACEHOLDER)}
 								</Button>
 							</PopoverTrigger>
 							<PopoverContent className="w-auto p-0" align="start">

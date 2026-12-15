@@ -1,4 +1,5 @@
 import { EditSecretDialog } from '@/components/EditSecretDialog';
+import { BULK_ROLE_CHANGE_LABEL, USER_ROLE_LABEL_PREFIX } from './Settings.constants';
 import {
 	Dialog,
 	DialogContent,
@@ -14,9 +15,10 @@ import { Label } from '@/components/ui/label';
 import { useToast } from '@/hooks/use-toast';
 import { formatDateTime, formatLongDateTime, formatRelativeTime, parseUTCDate } from '@/lib/datetime';
 import { createSecretOnServer, deleteSecretOnServer, getSecretsFromServer } from '@/lib/sslKeys';
-import { AuditLog, Logger, SecretMetadata } from '@OpsiMate/shared';
+import { pluralize } from '@/lib/text';
+import { Logger, SecretMetadata, SecretType } from '@OpsiMate/shared';
 import {
-	BellOff,
+	CalendarClock,
 	Check,
 	DatabaseBackup,
 	Edit,
@@ -26,14 +28,18 @@ import {
 	Sparkle,
 	Trash2,
 	Users,
+	Webhook,
 	X,
 } from 'lucide-react';
 import { RetentionSettings } from '../components/Settings/RetentionSettings';
-import { SilenceResetSettings } from '../components/Settings/SilenceResetSettings';
+import { DailyResetSettings } from '../components/Settings/DailyResetSettings';
 import { AiSettings } from '../components/Settings/AiSettings';
+import { CallbackSettings } from '../components/Settings/CallbackSettings';
 import { LdapSettings } from '../components/Settings/LdapSettings';
 import { RootCauseGuide } from '../components/Settings/AiSettings/RootCauseGuide';
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { McpGuide } from '../components/Settings/AiSettings/McpGuide';
+import { SettingsSectionHeader } from '../components/Settings/SettingsSectionHeader';
+import React, { useCallback, useEffect, useId, useMemo, useState } from 'react';
 import { AddUserModal } from '../components/AddUserModal';
 import { CustomFieldsTable } from '../components/CustomFieldsTable';
 import { DashboardLayout } from '../components/DashboardLayout';
@@ -51,16 +57,64 @@ import {
 	AlertDialogTitle,
 	AlertDialogTrigger,
 } from '../components/ui/alert-dialog';
-import { Badge } from '../components/ui/badge';
+import { Badge, type BadgeProps } from '../components/ui/badge';
 import { Button } from '../components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/card';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../components/ui/select';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../components/ui/table';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../components/ui/tabs';
 import { useFormErrors } from '../hooks/useFormErrors';
-import { apiRequest, auditApi } from '../lib/api';
+import { useAuditLogs } from '@/hooks/queries/audit/useAuditLogs';
+import { apiRequest } from '../lib/api';
 import { getCurrentUser } from '../lib/auth';
 import { Role, User } from '../types';
+
+// URL hash → tab, so a link like /settings#callbacks opens that tab (#ldap lives in Users,
+// #mcp in AI).
+const SETTINGS_TAB_BY_HASH: Record<string, string> = {
+	Users: 'users',
+	Audit_Log: 'audit',
+	retention: 'retention',
+	'daily-reset': 'daily-reset',
+	// Old links to the silence-only version of the tab.
+	silences: 'daily-reset',
+	ai: 'ai',
+	mcp: 'ai',
+	callbacks: 'callbacks',
+	ldap: 'users',
+	secrets: 'secrets',
+	'custom-fields': 'custom-fields',
+};
+
+// Tabs only an admin gets; for anyone else their hash falls back to Users.
+const ADMIN_ONLY_TABS = new Set(['callbacks']);
+
+// Own keys only: a hash like #constructor must not pick up an Object.prototype member.
+const tabForHash = (hash: string, isAdmin: boolean): string => {
+	const tab = Object.prototype.hasOwnProperty.call(SETTINGS_TAB_BY_HASH, hash) ? SETTINGS_TAB_BY_HASH[hash] : 'users';
+	return !isAdmin && ADMIN_ONLY_TABS.has(tab) ? 'users' : tab;
+};
+
+interface AdminOnlyTabProps {
+	isAdmin: boolean;
+}
+
+// The Callbacks tab exists only for admins (the API is admin-only); the gating lives
+// here so the page component does not grow another branch per admin-only tab.
+const CallbacksTabTrigger = ({ isAdmin }: AdminOnlyTabProps) =>
+	isAdmin ? (
+		<TabsTrigger value="callbacks" className="justify-start gap-2">
+			<Webhook className="h-4 w-4" />
+			Callbacks
+		</TabsTrigger>
+	) : null;
+
+const CallbacksTabContent = ({ isAdmin }: AdminOnlyTabProps) =>
+	isAdmin ? (
+		<TabsContent value="callbacks" className="space-y-6">
+			<CallbackSettings />
+		</TabsContent>
+	) : null;
 
 const logger = new Logger('Settings');
 const PAGE_SIZE = 20;
@@ -72,6 +126,10 @@ const Settings: React.FC = () => {
 	const [showAddUserModal, setShowAddUserModal] = useState(false);
 	const { generalError, clearErrors, handleApiResponse } = useFormErrors();
 	const currentUser = getCurrentUser();
+	// The API hands ids back as strings while the token (and the playground's) carries a
+	// number: the same account, compared as text.
+	const isCurrentUser = (id: number | string | undefined) =>
+		id !== undefined && currentUser !== null && String(id) === String(currentUser.id);
 	const [userToDelete, setUserToDelete] = useState<User | null>(null);
 	const [deleting, setDeleting] = useState(false);
 	const [searchQuery, setSearchQuery] = useState('');
@@ -104,16 +162,16 @@ const Settings: React.FC = () => {
 		fetchUsers();
 	}, [fetchUsers]);
 
-	const handleRoleUpdate = async (email: string, newRole: Role) => {
-		setUpdatingUser(email);
+	const handleRoleUpdate = async (username: string, newRole: Role) => {
+		setUpdatingUser(username);
 		clearErrors();
 
 		try {
-			const response = await apiRequest('/users/role', 'PATCH', { email, newRole });
+			const response = await apiRequest('/users/role', 'PATCH', { username, newRole });
 			if (response.success) {
 				// Update the local state
 				setUsers((prevUsers) =>
-					prevUsers.map((user) => (user.email === email ? { ...user, role: newRole as Role } : user))
+					prevUsers.map((user) => (user.username === username ? { ...user, role: newRole as Role } : user))
 				);
 			} else {
 				handleApiResponse(response);
@@ -150,15 +208,16 @@ const Settings: React.FC = () => {
 	const filteredUsers = users.filter(
 		(user) =>
 			user.fullName.toLowerCase().includes(searchQuery.toLowerCase()) ||
-			user.email.toLowerCase().includes(searchQuery.toLowerCase())
+			user.username.toLowerCase().includes(searchQuery.toLowerCase()) ||
+			(user.email ?? '').toLowerCase().includes(searchQuery.toLowerCase())
 	);
 
 	// Handle bulk role update
 	const handleBulkRoleUpdate = async (newRole: Role) => {
 		for (const userId of selectedUsers) {
 			const user = users.find((u) => u.id === userId);
-			if (user && user.email !== currentUser?.email) {
-				await handleRoleUpdate(user.email, newRole);
+			if (user && !isCurrentUser(user.id)) {
+				await handleRoleUpdate(user.username, newRole);
 			}
 		}
 		setSelectedUsers([]);
@@ -167,7 +226,7 @@ const Settings: React.FC = () => {
 	// Handle bulk delete
 	const handleBulkDelete = async () => {
 		for (const userId of selectedUsers) {
-			if (users.find((u) => u.id === userId)?.email !== currentUser?.email) {
+			if (!isCurrentUser(userId)) {
 				await handleDeleteUser(userId);
 			}
 		}
@@ -223,25 +282,15 @@ const Settings: React.FC = () => {
 						{generalError && <ErrorAlert message={generalError} className="mb-6" />}
 
 						<Tabs
-							defaultValue={(function () {
-								const h = (location.hash || '').replace('#', '');
-								if (h === 'Users') return 'users';
-								if (h === 'Audit_Log') return 'audit';
-								if (h === 'retention') return 'retention';
-								if (h === 'silences') return 'silences';
-								if (h === 'ai') return 'ai';
-								if (h === 'ldap') return 'users';
-								if (h === 'secrets') return 'secrets';
-								if (h === 'custom-fields') return 'custom-fields';
-								return 'users';
-							})()}
+							defaultValue={tabForHash((location.hash || '').replace('#', ''), isAdmin)}
 							onValueChange={(v) => {
 								const map: Record<string, string> = {
 									users: 'Users',
 									audit: 'Audit_Log',
 									retention: 'retention',
-									silences: 'silences',
+									'daily-reset': 'daily-reset',
 									ai: 'ai',
+									callbacks: 'callbacks',
 									secrets: 'secrets',
 									'custom-fields': 'custom-fields',
 								};
@@ -265,26 +314,25 @@ const Settings: React.FC = () => {
 											<DatabaseBackup className="h-4 w-4" />
 											Data Retention
 										</TabsTrigger>
-										<TabsTrigger value="silences" className="justify-start gap-2">
-											<BellOff className="h-4 w-4" />
-											Alert Silences
+										<TabsTrigger value="daily-reset" className="justify-start gap-2">
+											<CalendarClock className="h-4 w-4" />
+											Daily Reset
 										</TabsTrigger>
 										<TabsTrigger value="ai" className="justify-start gap-2">
 											<Sparkle className="h-4 w-4" />
 											AI (Beta)
 										</TabsTrigger>
+										<CallbacksTabTrigger isAdmin={isAdmin} />
 									</TabsList>
 								</div>
 								<div className="flex-1">
 									<TabsContent value="users" className="space-y-6">
 										<div className="flex justify-between items-center gap-4">
 											<div className="flex-1">
-												<h2 className="text-2xl font-semibold text-foreground">
-													User Management
-												</h2>
-												<p className="text-muted-foreground">
-													Manage user access and permissions for your Service instance.
-												</p>
+												<SettingsSectionHeader
+													title="User Management"
+													description="Manage user access and permissions for your Service instance."
+												/>
 											</div>
 											<div className="flex gap-2">
 												{selectedUsers.length > 0 && (
@@ -295,7 +343,10 @@ const Settings: React.FC = () => {
 																handleBulkRoleUpdate(newRole as Role)
 															}
 														>
-															<SelectTrigger className="w-40">
+															<SelectTrigger
+																className="w-40"
+																aria-label={BULK_ROLE_CHANGE_LABEL}
+															>
 																<SelectValue placeholder="Bulk Role Change" />
 															</SelectTrigger>
 															<SelectContent>
@@ -397,13 +448,13 @@ const Settings: React.FC = () => {
 																				);
 																			}
 																		}}
-																		disabled={user.email === currentUser?.email}
+																		disabled={isCurrentUser(user.id)}
 																		className="cursor-pointer"
 																	/>
 																</TableCell>
 																<TableCell className="font-medium">
 																	{user.fullName}
-																	{user.email === currentUser?.email && (
+																	{isCurrentUser(user.id) && (
 																		<Badge
 																			variant="outline"
 																			className="ml-2 text-xs"
@@ -411,8 +462,11 @@ const Settings: React.FC = () => {
 																			(me)
 																		</Badge>
 																	)}
+																	<div className="text-xs font-normal text-muted-foreground">
+																		{user.username}
+																	</div>
 																</TableCell>
-																<TableCell>{user.email}</TableCell>
+																<TableCell>{user.email ?? '—'}</TableCell>
 																<TableCell>
 																	<Badge variant={getRoleBadgeVariant(user.role)}>
 																		{user.role}
@@ -444,16 +498,19 @@ const Settings: React.FC = () => {
 																			value={user.role}
 																			onValueChange={(newRole) =>
 																				handleRoleUpdate(
-																					user.email,
+																					user.username,
 																					newRole as Role
 																				)
 																			}
 																			disabled={
-																				updatingUser === user.email ||
-																				user.email === currentUser?.email
+																				updatingUser === user.username ||
+																				isCurrentUser(user.id)
 																			}
 																		>
-																			<SelectTrigger className="w-32">
+																			<SelectTrigger
+																				className="w-32"
+																				aria-label={`${USER_ROLE_LABEL_PREFIX}${user.username}`}
+																			>
 																				<SelectValue />
 																			</SelectTrigger>
 																			<SelectContent>
@@ -471,102 +528,100 @@ const Settings: React.FC = () => {
 																				</SelectItem>
 																			</SelectContent>
 																		</Select>
-																		{isAdmin &&
-																			user.email !== currentUser?.email && (
-																				<>
+																		{isAdmin && !isCurrentUser(user.id) && (
+																			<>
+																				<Button
+																					variant="ghost"
+																					size="icon"
+																					onClick={() => {
+																						setUserToEdit(user);
+																						setShowEditModal(true);
+																					}}
+																					title="Edit user"
+																					className="hover:bg-muted hover:text-foreground"
+																				>
+																					<Edit className="h-4 w-4" />
+																				</Button>
+																				{user.authSource !== 'ldap' && (
 																					<Button
 																						variant="ghost"
 																						size="icon"
 																						onClick={() => {
-																							setUserToEdit(user);
-																							setShowEditModal(true);
+																							setUserToResetPassword(
+																								user
+																							);
+																							setShowResetPasswordModal(
+																								true
+																							);
 																						}}
-																						title="Edit user"
+																						title="Reset password"
 																						className="hover:bg-muted hover:text-foreground"
 																					>
-																						<Edit className="h-4 w-4" />
+																						<KeyRound className="h-4 w-4" />
 																					</Button>
-																					{user.authSource !== 'ldap' && (
+																				)}
+																				<AlertDialog>
+																					<AlertDialogTrigger asChild>
 																						<Button
 																							variant="ghost"
 																							size="icon"
-																							onClick={() => {
-																								setUserToResetPassword(
-																									user
-																								);
-																								setShowResetPasswordModal(
-																									true
-																								);
-																							}}
-																							title="Reset password"
-																							className="hover:bg-muted hover:text-foreground"
+																							className="hover:bg-muted hover:text-destructive"
+																							title="Delete user"
+																							onClick={() =>
+																								setUserToDelete(user)
+																							}
 																						>
-																							<KeyRound className="h-4 w-4" />
+																							<Trash2 className="h-4 w-4" />
 																						</Button>
-																					)}
-																					<AlertDialog>
-																						<AlertDialogTrigger asChild>
-																							<Button
-																								variant="ghost"
-																								size="icon"
-																								className="hover:bg-muted hover:text-destructive"
-																								title="Delete user"
+																					</AlertDialogTrigger>
+																					<AlertDialogContent>
+																						<AlertDialogHeader>
+																							<AlertDialogTitle>
+																								Delete User
+																							</AlertDialogTitle>
+																							<AlertDialogDescription>
+																								Are you sure you want to
+																								delete{' '}
+																								<b>
+																									{
+																										userToDelete?.fullName
+																									}
+																								</b>{' '}
+																								(
+																								{userToDelete?.username}
+																								)? This action cannot be
+																								undone.
+																							</AlertDialogDescription>
+																						</AlertDialogHeader>
+																						<AlertDialogFooter>
+																							<AlertDialogCancel
+																								disabled={deleting}
 																								onClick={() =>
 																									setUserToDelete(
-																										user
+																										null
 																									)
 																								}
 																							>
-																								<Trash2 className="h-4 w-4" />
-																							</Button>
-																						</AlertDialogTrigger>
-																						<AlertDialogContent>
-																							<AlertDialogHeader>
-																								<AlertDialogTitle>
-																									Delete User
-																								</AlertDialogTitle>
-																								<AlertDialogDescription>
-																									Are you sure you
-																									want to delete{' '}
-																									<b>
-																										{
-																											userToDelete?.fullName
-																										}
-																									</b>
-																									? This action cannot
-																									be undone.
-																								</AlertDialogDescription>
-																							</AlertDialogHeader>
-																							<AlertDialogFooter>
-																								<AlertDialogCancel
-																									disabled={deleting}
-																									onClick={() =>
-																										setUserToDelete(
-																											null
-																										)
-																									}
-																								>
-																									Cancel
-																								</AlertDialogCancel>
-																								<AlertDialogAction
-																									className="bg-red-600 hover:bg-red-700 focus:ring-red-400"
-																									disabled={deleting}
-																									onClick={() =>
-																										handleDeleteUser(
-																											userToDelete!
-																												.id
-																										)
-																									}
-																								>
-																									{deleting
-																										? 'Deleting...'
-																										: 'Delete'}
-																								</AlertDialogAction>
-																							</AlertDialogFooter>
-																						</AlertDialogContent>
-																					</AlertDialog>
-																				</>
-																			)}
+																								Cancel
+																							</AlertDialogCancel>
+																							<AlertDialogAction
+																								className="bg-red-600 hover:bg-red-700 focus:ring-red-400"
+																								disabled={deleting}
+																								onClick={() =>
+																									handleDeleteUser(
+																										userToDelete!.id
+																									)
+																								}
+																							>
+																								{deleting
+																									? 'Deleting...'
+																									: 'Delete'}
+																							</AlertDialogAction>
+																						</AlertDialogFooter>
+																					</AlertDialogContent>
+																				</AlertDialog>
+																			</>
+																		)}
 																	</div>
 																</TableCell>
 															</TableRow>
@@ -580,12 +635,10 @@ const Settings: React.FC = () => {
 									</TabsContent>
 
 									<TabsContent value="audit" className="space-y-6">
-										<div>
-											<h2 className="text-2xl font-semibold text-foreground">Audit Log</h2>
-											<p className="text-muted-foreground">
-												View activity logs for all dashboard operations and user actions.
-											</p>
-										</div>
+										<SettingsSectionHeader
+											title="Audit Log"
+											description="View activity logs for all dashboard operations and user actions."
+										/>
 										<Card>
 											<CardHeader>
 												<CardTitle>Activity Logs</CardTitle>
@@ -600,14 +653,19 @@ const Settings: React.FC = () => {
 										<RetentionSettings />
 									</TabsContent>
 
-									<TabsContent value="silences" className="space-y-6">
-										<SilenceResetSettings />
+									<TabsContent value="daily-reset" className="space-y-6">
+										<DailyResetSettings />
 									</TabsContent>
 
-									<TabsContent value="ai" className="space-y-6">
+									<TabsContent value="ai" className="space-y-4">
 										<AiSettings />
-										<RootCauseGuide />
+										<div className="space-y-2 pt-2 border-t">
+											<RootCauseGuide />
+											<McpGuide />
+										</div>
 									</TabsContent>
+
+									<CallbacksTabContent isAdmin={isAdmin} />
 
 									<TabsContent value="secrets" className="space-y-6">
 										<div className="flex justify-between items-center">
@@ -689,14 +747,14 @@ const Settings: React.FC = () => {
 					<AlertDialogHeader>
 						<AlertDialogTitle>Delete Multiple Users</AlertDialogTitle>
 						<AlertDialogDescription>
-							Are you sure you want to delete {selectedUsers.length} user
-							{selectedUsers.length !== 1 ? 's' : ''}? This action cannot be undone.
+							Are you sure you want to delete {selectedUsers.length}{' '}
+							{pluralize(selectedUsers.length, 'user')}? This action cannot be undone.
 						</AlertDialogDescription>
 					</AlertDialogHeader>
 					<AlertDialogFooter>
 						<AlertDialogCancel>Cancel</AlertDialogCancel>
 						<AlertDialogAction className="bg-red-600 hover:bg-red-700" onClick={handleBulkDelete}>
-							Delete {selectedUsers.length} user{selectedUsers.length !== 1 ? 's' : ''}
+							Delete {selectedUsers.length} {pluralize(selectedUsers.length, 'user')}
 						</AlertDialogAction>
 					</AlertDialogFooter>
 				</AlertDialogContent>
@@ -707,39 +765,22 @@ const Settings: React.FC = () => {
 
 export default Settings;
 
-const AuditLogTable: React.FC = () => {
-	const [logs, setLogs] = useState<AuditLog[]>([]);
-	const [total, setTotal] = useState(0);
+interface ActionBadgeProps {
+	variant: BadgeProps['variant'];
+	className: string;
+}
+
+export const AuditLogTable: React.FC = () => {
+	const pageSizeId = useId();
 	const [page, setPage] = useState(1);
 	const [pageSize, setPageSize] = useState(10);
-	const [loading, setLoading] = useState(true);
-	const [error, setError] = useState<string | null>(null);
-
-	useEffect(() => {
-		let mounted = true;
-		setLoading(true);
-
-		auditApi.getAuditLogs(page, pageSize).then((res) => {
-			if (mounted) {
-				if (res?.success && res.data && Array.isArray(res.data.logs)) {
-					setLogs(res.data.logs);
-					setTotal(res.data.total || 0);
-					setError(null);
-				} else {
-					setError(res?.error || 'Failed to fetch audit logs');
-				}
-				setLoading(false);
-			}
-		});
-
-		return () => {
-			mounted = false;
-		};
-	}, [page, pageSize]);
+	const { data, isLoading, error } = useAuditLogs(page, pageSize);
+	const logs = data?.logs ?? [];
+	const total = data?.total ?? 0;
 
 	const totalPages = Math.ceil(total / pageSize);
 
-	const getActionBadgeProps = (action: string) => {
+	const getActionBadgeProps = (action: string): ActionBadgeProps => {
 		switch (action) {
 			case 'CREATE':
 				return { variant: 'secondary', className: 'bg-green-100 text-green-800 border-green-200' };
@@ -795,8 +836,11 @@ const AuditLogTable: React.FC = () => {
 		<div>
 			<div className="flex justify-end items-center mb-4">
 				<div className="flex items-center gap-2">
-					<label className="text-sm text-muted-foreground">Items per page:</label>
+					<label htmlFor={pageSizeId} className="text-sm text-muted-foreground">
+						Items per page:
+					</label>
 					<select
+						id={pageSizeId}
 						value={pageSize}
 						onChange={(e) => handlePageSizeChange(Number(e.target.value))}
 						className="border rounded px-3 py-1 text-sm"
@@ -810,10 +854,10 @@ const AuditLogTable: React.FC = () => {
 				</div>
 			</div>
 
-			{loading ? (
+			{isLoading ? (
 				<div className="py-8 text-center">Loading audit logs...</div>
 			) : error ? (
-				<ErrorAlert message={error} className="mb-4" />
+				<ErrorAlert message={error.message} className="mb-4" />
 			) : (
 				<>
 					{logs.length === 0 ? (
@@ -840,13 +884,7 @@ const AuditLogTable: React.FC = () => {
 												</span>
 											</TableCell>
 											<TableCell>
-												<Badge
-													variant={
-														actionProps.variant as
-															'default' | 'destructive' | 'outline' | 'secondary'
-													}
-													className={actionProps.className}
-												>
+												<Badge variant={actionProps.variant} className={actionProps.className}>
 													{log.actionType}
 												</Badge>
 											</TableCell>
@@ -893,7 +931,7 @@ const AuditLogTable: React.FC = () => {
 
 interface AddSecretButtonProps {
 	triggerText?: string;
-	secretType?: 'ssh' | 'kubeconfig';
+	secretType?: SecretType;
 	onSecretCreated?: (secretId?: number) => void;
 	children?: React.ReactNode;
 	className?: string;
@@ -901,16 +939,17 @@ interface AddSecretButtonProps {
 
 export const AddSecretButton: React.FC<AddSecretButtonProps> = ({
 	triggerText = 'Add Secret',
-	secretType: defaultSecretType = 'ssh',
+	secretType: defaultSecretType = SecretType.SSH,
 	onSecretCreated,
 	children,
 	className,
 }) => {
+	const secretTypeId = useId();
 	const [open, setOpen] = useState(false);
 	const [uploading, setUploading] = useState(false);
 	const [fileName, setFileName] = useState<string | null>(null);
 	const [displayName, setDisplayName] = useState<string>('');
-	const [secretType, setSecretType] = useState<'ssh' | 'kubeconfig'>(defaultSecretType);
+	const [secretType, setSecretType] = useState<SecretType>(defaultSecretType);
 	const [selectedFile, setSelectedFile] = useState<File | null>(null);
 	const [isFileValid, setIsFileValid] = useState<boolean | null>(null);
 	const { toast } = useToast();
@@ -1005,17 +1044,14 @@ export const AddSecretButton: React.FC<AddSecretButtonProps> = ({
 						/>
 					</div>
 					<div className="space-y-2">
-						<Label htmlFor="secret-type">Type</Label>
-						<Select
-							value={secretType}
-							onValueChange={(value: 'ssh' | 'kubeconfig') => setSecretType(value)}
-						>
-							<SelectTrigger>
+						<Label htmlFor={secretTypeId}>Type</Label>
+						<Select value={secretType} onValueChange={(value) => setSecretType(value as SecretType)}>
+							<SelectTrigger id={secretTypeId}>
 								<SelectValue placeholder="Select type" />
 							</SelectTrigger>
 							<SelectContent>
-								<SelectItem value="ssh">SSH Key</SelectItem>
-								<SelectItem value="kubeconfig">Kubeconfig</SelectItem>
+								<SelectItem value={SecretType.SSH}>SSH Key</SelectItem>
+								<SelectItem value={SecretType.KUBECONFIG}>Kubeconfig</SelectItem>
 							</SelectContent>
 						</Select>
 					</div>

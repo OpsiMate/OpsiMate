@@ -8,11 +8,13 @@ import { Input } from '../components/ui/input';
 import { useFormErrors } from '../hooks/useFormErrors';
 import { apiRequest, EMAIL_STATUS_URL } from '../lib/api';
 import { isPlaygroundMode } from '../lib/playground';
+import { ROUTES } from '@/lib/routes';
 
 const logger = new Logger('Login');
 
 const Login: React.FC = () => {
-	const [email, setEmail] = useState('');
+	// A username or an email; "@" tells them apart, server-side.
+	const [identifier, setIdentifier] = useState('');
 	const [password, setPassword] = useState('');
 	const [loading, setLoading] = useState(false);
 	const [emailEnabled, setEmailEnabled] = useState(false);
@@ -21,8 +23,8 @@ const Login: React.FC = () => {
 	});
 
 	useEffect(() => {
-		if (localStorage.getItem(AUTH_TOKEN_STORAGE_KEY) && window.location.pathname === '/login') {
-			window.location.href = '/';
+		if (localStorage.getItem(AUTH_TOKEN_STORAGE_KEY) && window.location.pathname === ROUTES.login) {
+			window.location.href = ROUTES.home;
 		}
 
 		if (isPlaygroundMode()) {
@@ -59,13 +61,13 @@ const Login: React.FC = () => {
 				token: string;
 				data: { user: { id: string; email: string; name: string } };
 				error?: string;
-			}>('/users/login', 'POST', { email, password });
+			}>('/users/login', 'POST', { identifier, password });
 
 			if (res.success) {
-				const token = (res.data && res.data.token) || res.token;
+				const token = (res.data && res.data.token) || (typeof res.token === 'string' ? res.token : undefined);
 				if (token) {
 					localStorage.setItem(AUTH_TOKEN_STORAGE_KEY, token);
-					window.location.href = '/';
+					window.location.href = ROUTES.home;
 				} else {
 					logger.error('Login successful but no token received');
 					handleApiResponse({
@@ -76,7 +78,7 @@ const Login: React.FC = () => {
 			} else {
 				handleApiResponse(res);
 			}
-		} catch (err) {
+		} catch {
 			handleApiResponse({
 				success: false,
 				error: 'Network error. Please check your connection and try again.',
@@ -95,10 +97,12 @@ const Login: React.FC = () => {
 				<h2 className="text-2xl font-bold mb-6 text-center text-foreground">Login</h2>
 				<div className="mb-4">
 					<Input
-						type="email"
-						placeholder="Email"
-						value={email}
-						onChange={(e) => setEmail(e.target.value)}
+						type="text"
+						placeholder="Username or email"
+						aria-label="Username or email"
+						autoComplete="username"
+						value={identifier}
+						onChange={(e) => setIdentifier(e.target.value)}
 						required
 					/>
 				</div>
@@ -117,7 +121,7 @@ const Login: React.FC = () => {
 				</Button>
 				<div className="mt-4 text-center">
 					{emailEnabled && (
-						<Link to="/forgot-password" className="text-primary hover:underline text-sm">
+						<Link to={ROUTES.forgotPassword} className="text-primary hover:underline text-sm">
 							Forgot password?
 						</Link>
 					)}
