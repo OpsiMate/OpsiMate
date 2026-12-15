@@ -25,12 +25,16 @@ interface EditUserFormProps {
 }
 
 // The form mounts with the dialog and is keyed by user, so its fields start from the user being edited.
-// Saving stays here, so a save still in flight keeps Save disabled when the dialog is reopened.
+// The dialog stays open while a save is in flight, so the form that sent it is there for its result.
 export const EditUserModal: React.FC<EditUserModalProps> = ({ user, isOpen, onClose, onUserUpdated }) => {
 	const [saving, setSaving] = useState(false);
 
+	const handleOpenChange = () => {
+		if (!saving) onClose();
+	};
+
 	return (
-		<Dialog open={isOpen} onOpenChange={onClose}>
+		<Dialog open={isOpen} onOpenChange={handleOpenChange}>
 			<DialogContent>
 				<EditUserForm
 					key={user?.id ?? 'none'}

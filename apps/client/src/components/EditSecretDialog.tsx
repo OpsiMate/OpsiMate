@@ -27,12 +27,16 @@ interface EditSecretFormProps {
 }
 
 // The form mounts with the dialog and is keyed by secret, so its fields start from the secret being edited.
-// Updating stays here, so an update still in flight keeps the buttons disabled when the dialog is reopened.
+// The dialog stays open while an update is in flight, so the form that sent it is there for its result.
 export const EditSecretDialog = ({ secret, open, onClose, onSuccess }: EditSecretDialogProps) => {
 	const [updating, setUpdating] = useState(false);
 
+	const handleOpenChange = () => {
+		if (!updating) onClose();
+	};
+
 	return (
-		<Dialog open={open} onOpenChange={onClose}>
+		<Dialog open={open} onOpenChange={handleOpenChange}>
 			<DialogContent className="sm:max-w-[425px]">
 				<EditSecretForm
 					key={secret.id}
