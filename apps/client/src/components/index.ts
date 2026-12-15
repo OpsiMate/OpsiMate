@@ -17,7 +17,7 @@ export { default as ForgotPasswordForm } from './ForgotPasswordForm';
 export { default as ForgotPasswordSuccess } from './ForgotPasswordSuccess';
 export { LeftSidebar } from './LeftSidebar';
 export { MobileWebOverlay } from './MobileWebOverlay';
-export { ProfileButton } from './ProfileButton';
+export { UserMenu } from './UserMenu';
 export { default as ResetPasswordByEmailForm } from './ResetPasswordByEmailForm';
 export { default as ResetPasswordByEmailInvalid } from './ResetPasswordByEmailInvalid';
 export { default as ResetPasswordByEmailSuccess } from './ResetPasswordByEmailSuccess';
