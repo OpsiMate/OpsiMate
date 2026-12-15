@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import {
+	getQuickTimePresetConfig,
 	isQuickTimePreset,
 	QUICK_TIME_PRESETS,
 	QuickTimePreset,
@@ -180,5 +181,21 @@ describe('resolveDashboardTimeRange', () => {
 		expect(resolveDashboardTimeRange({ from: null, to: null, preset: null })).toEqual({ from: null, to: null });
 		expect(resolveDashboardTimeRange(null)).toEqual({ from: null, to: null });
 		expect(resolveDashboardTimeRange(undefined)).toEqual({ from: null, to: null });
+	});
+});
+
+describe('getQuickTimePresetConfig', () => {
+	test.each(expectations)('$preset resolves to its table entry', ({ preset, label, minutesBack }) => {
+		expect(getQuickTimePresetConfig(preset)).toEqual({
+			value: preset,
+			label,
+			durationMs: minutesBack === null ? null : minutesBack * 60_000,
+		});
+	});
+
+	test('throws for an id that is not in the table', () => {
+		expect(() => getQuickTimePresetConfig('last99h' as QuickTimePreset)).toThrow(
+			'Unknown quick time preset: last99h'
+		);
 	});
 });
