@@ -119,8 +119,18 @@ describe('knownFilterValues', () => {
 	});
 
 	test('a field with both returns each value once, static values first', () => {
-		// Critical and Warning are in the facets and in the static enum; Info is static only.
-		expect(knownFilterValues('severity', facets)).toEqual(['Critical', 'Warning', 'Info']);
+		const severityFacets: AlertFacetsResult = {
+			...facets,
+			facets: { ...facets.facets, severity: { Warning: 2, Critical: 1, Custom: 3 } },
+		};
+		// Static values come first in enum order, duplicates are dropped, and the
+		// facet-only Custom value is retained after them.
+		expect(knownFilterValues('severity', severityFacets)).toEqual([
+			'Critical',
+			'Warning',
+			'Info',
+			'Custom',
+		]);
 		expect(knownFilterValues('status', facets)).toEqual(['Firing', 'Muted', 'Silenced', 'Resolved']);
 	});
 
