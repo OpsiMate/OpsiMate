@@ -1077,22 +1077,28 @@ const Alerts = () => {
 		() => alertsByIdPreferringActive(alerts, resolvedAlerts),
 		[alerts, resolvedAlerts]
 	);
-	// "Select all N matching" answers with a server-side count, and a CSV can only carry the
-	// rows this browser has loaded. When the two disagree the file is a subset of what was
-	// asked for, so the button and the toast both say so: an export that silently drops
-	// 3,000 rows still reads as the complete set, and somebody acts on it.
-	const exportCoversSelection = !(allMatchingSelected && (bulkMatchCount ?? 0) > selectedAlerts.length);
-	const exportScopeNote = exportCoversSelection
+	// "Select all N matching" is answered by a server-side count, and a CSV can only carry the
+	// rows this browser has loaded, so the note is about MEMBERSHIP and not about the counts:
+	// armed at 1,001 matches with 1,000 loaded, the count can drop to 1,000 (another client
+	// resolved one) while the file still omits the row this browser never fetched. Equal
+	// numbers are not equal membership, so for as long as the scope is "all matching" both
+	// the tooltip and the toast say the loaded rows are what was written, and name the count
+	// when there is one.
+	const exportScopeNote = !allMatchingSelected
 		? ''
-		: ` Saved ${selectedAlerts.length} of ${bulkMatchCount} matching ${pluralize(bulkMatchCount ?? 0, 'alert')} — only the loaded rows were written.`;
+		: bulkMatchCount !== undefined
+			? ` Saved ${selectedAlerts.length} of ${bulkMatchCount} matching ${pluralize(bulkMatchCount, 'alert')} — only the loaded rows were written.`
+			: ` Saved the ${selectedAlerts.length} loaded ${pluralize(selectedAlerts.length, 'alert')} — only the loaded rows were written.`;
 	// The tooltip says the same thing before the click, so the limit is not learned from a
 	// file that looks complete.
 	const exportTooltip =
 		selectedAlerts.length === 0
 			? `Export the ${shownAlerts.length} loaded ${pluralize(shownAlerts.length, 'alert')} in this view to CSV`
-			: exportCoversSelection
+			: !allMatchingSelected
 				? `Export the ${selectedAlerts.length} selected ${pluralize(selectedAlerts.length, 'alert')} to CSV`
-				: `Export the ${selectedAlerts.length} loaded of ${bulkMatchCount} matching ${pluralize(bulkMatchCount ?? 0, 'alert')} to CSV — only the loaded rows can be written`;
+				: bulkMatchCount !== undefined
+					? `Export the ${selectedAlerts.length} loaded of ${bulkMatchCount} matching ${pluralize(bulkMatchCount, 'alert')} to CSV — only the loaded rows can be written`
+					: `Export the ${selectedAlerts.length} loaded ${pluralize(selectedAlerts.length, 'alert')} of every match — only the loaded rows can be written`;
 
 	const handleExportCsv = () => {
 		// The selection is resolved against the rows loaded now, so an alert edited since it
