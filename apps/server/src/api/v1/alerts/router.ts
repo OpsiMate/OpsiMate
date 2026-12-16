@@ -1,9 +1,14 @@
 import { Router } from 'express';
 import { AlertController } from './controller';
+import { AlertCommentsController } from './commentsController';
 import { AlertWebhookController } from './webhookController';
 import { requireAdmin } from '../../../middleware/auth';
 
-export default function createAlertRouter(controller: AlertController, webhookController: AlertWebhookController) {
+export default function createAlertRouter(
+	controller: AlertController,
+	webhookController: AlertWebhookController,
+	commentsController: AlertCommentsController
+) {
 	const router = Router();
 
 	// CRUD
@@ -45,10 +50,10 @@ export default function createAlertRouter(controller: AlertController, webhookCo
 	router.patch('/:id/owner', controller.setAlertOwner.bind(controller));
 
 	// Alert Comments
-	router.get('/:alertId/comments', controller.getCommentsByAlertId.bind(controller));
-	router.post('/:alertId/comments', controller.createComment.bind(controller));
-	router.patch('/comments/:commentId', controller.updateComment.bind(controller));
-	router.delete('/comments/:commentId', controller.deleteComment.bind(controller));
+	router.get('/:alertId/comments', commentsController.getCommentsByAlertId.bind(commentsController));
+	router.post('/:alertId/comments', commentsController.createComment.bind(commentsController));
+	router.patch('/comments/:commentId', commentsController.updateComment.bind(commentsController));
+	router.delete('/comments/:commentId', commentsController.deleteComment.bind(commentsController));
 
 	// Alert History
 	router.get('/:alertId/history', controller.getAlertHistory.bind(controller));

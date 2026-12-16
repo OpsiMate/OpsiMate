@@ -8,6 +8,7 @@ import express from 'express';
 import healthRouter from './api/health';
 import { ActionController } from './api/v1/actions/controller';
 import { AlertController } from './api/v1/alerts/controller';
+import { AlertCommentsController } from './api/v1/alerts/commentsController';
 import { AlertWebhookController } from './api/v1/alerts/webhookController';
 import { RootCauseBL } from './bl/rootCause/rootCause.bl';
 import { RootCauseRepository } from './dal/rootCauseRepository';
@@ -308,6 +309,7 @@ export async function createApp(db: Database.Database, mode: AppMode): Promise<e
 	const integrationController = new IntegrationController(integrationBL);
 	const alertController = new AlertController(alertBL, rootCauseBL);
 	const alertWebhookController = new AlertWebhookController(alertBL);
+	const alertCommentsController = new AlertCommentsController(alertBL);
 	const usersController = new UsersController(userBL);
 	const auditController = new AuditController(auditBL);
 	const secretController = new SecretsController(secretMetadataBL);
@@ -334,6 +336,7 @@ export async function createApp(db: Database.Database, mode: AppMode): Promise<e
 			integrationController,
 			alertController,
 			alertWebhookController,
+			alertCommentsController,
 			usersController,
 			auditController,
 			secretController,
