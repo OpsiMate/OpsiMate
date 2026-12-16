@@ -117,7 +117,6 @@ const CallbacksTabContent = ({ isAdmin }: AdminOnlyTabProps) =>
 	) : null;
 
 const logger = new Logger('Settings');
-const PAGE_SIZE = 20;
 
 const Settings: React.FC = () => {
 	const [users, setUsers] = useState<User[]>([]);

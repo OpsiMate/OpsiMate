@@ -31,12 +31,3 @@ export const recordOwnerEvent = (ownerId: string | null): AlertHistoryData => ({
 	actorName: PLAYGROUND_ACTOR,
 	description: ownerId ? `Assigned to ${ownerNameById(ownerId)}` : 'Owner removed',
 });
-
-export const isPlaygroundModeFromEnv = (): boolean => {
-	if (typeof window === 'undefined') return false;
-	return import.meta.env.VITE_PLAYGROUND_MODE === 'true';
-};
-
-export const shouldBlockWriteOperation = (): boolean => {
-	return isPlaygroundModeFromEnv();
-};
