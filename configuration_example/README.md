@@ -129,7 +129,7 @@ auth:
   session_ttl: 7h # or AUTH_SESSION_TTL=7h; <number><s|m|h|d>, or a bare number of seconds
 ```
 
-The environment variable wins over the file. An unusable value (`0`, `soon`, `1.5h`) is logged once and the default is used. The new length applies to the next login; sessions already issued keep the length they were given.
+The environment variable wins over the file. An unusable value (`0`, `soon`, `1.5h`) is logged once and the default is used. The configuration is read when the server starts, so restart it after a change; logins from then on get the new length, and sessions already issued keep the length they were given.
 
 ### Login with a Short Name (deprecated)
 

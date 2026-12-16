@@ -35,8 +35,9 @@ import { getJwtSecret } from '../../../utils/jwtSecret';
 const logger = new Logger('api/v1/users/controller');
 
 // The login token handed out on register, login and a password change. Its lifetime is
-// auth.session_ttl (7h by default, one shift), read at each signing so a config change
-// applies to the next login without a restart.
+// auth.session_ttl (7h by default, one shift). The file is read once at boot, so a change
+// there needs a restart; it then applies to new logins — tokens already issued keep the
+// lifetime they were given.
 const signSessionToken = (user: User): string =>
 	jwt.sign(user, getJwtSecret(), { expiresIn: getSessionTtl() as SignOptions['expiresIn'] });
 

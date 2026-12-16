@@ -26,9 +26,20 @@ describe('login session lifetime', () => {
 	let app: SuperTest<Test>;
 	const ttlBefore = process.env.AUTH_SESSION_TTL;
 
+	// The account every test logs in with, created here so each test also runs alone.
+	// Registration is open only for the first account, so its token is kept for the test
+	// that asserts on it.
+	let registrationToken: string;
+
 	beforeAll(async () => {
 		db = await setupDB();
 		app = await setupExpressApp(db);
+		delete process.env.AUTH_SESSION_TTL;
+		const registered = await app
+			.post('/api/v1/users/register')
+			.send({ username: 'shift1', fullName: 'Shift One', password: 'shift-password' });
+		if (registered.status !== 201) throw new Error(`setup registration failed: ${registered.status}`);
+		registrationToken = registered.body.token as string;
 	});
 
 	afterEach(() => {
@@ -42,11 +53,7 @@ describe('login session lifetime', () => {
 
 	test('register and login tokens expire 7 hours after they are issued', async () => {
 		delete process.env.AUTH_SESSION_TTL;
-		const registered = await app
-			.post('/api/v1/users/register')
-			.send({ username: 'shift1', fullName: 'Shift One', password: 'shift-password' });
-		expect(registered.status).toBe(201);
-		expect(lifetimeOf(registered.body.token)).toBe(7 * HOUR);
+		expect(lifetimeOf(registrationToken)).toBe(7 * HOUR);
 
 		const login = await app.post('/api/v1/users/login').send({ identifier: 'shift1', password: 'shift-password' });
 		expect(login.status).toBe(200);

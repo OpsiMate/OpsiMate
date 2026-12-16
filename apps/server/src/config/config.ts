@@ -241,8 +241,13 @@ export function getMailerConfig() {
 
 export const DEFAULT_SESSION_TTL = '7h';
 // <number><unit>, unit s/m/h/d — the subset of jsonwebtoken's expiresIn strings that
-// reads the same to everyone. A bare number is seconds.
-const SESSION_TTL_PATTERN = /^(\d+)\s*([smhd])$/i;
+// reads the same to everyone. A bare number is seconds. The digit count is bounded
+// because the signer is not forgiving past what it accepts: a 300-digit number of
+// seconds converts to Infinity and a 100+ character duration string is refused, and
+// either would turn every login into a 500 instead of the warning and fallback below.
+const MAX_TTL_DIGITS = 9;
+const SESSION_TTL_PATTERN = new RegExp(`^(\\d{1,${MAX_TTL_DIGITS}})\\s*([smhd])$`, 'i');
+const SESSION_TTL_SECONDS_PATTERN = new RegExp(`^\\d{1,${MAX_TTL_DIGITS}}$`);
 // Logged once per process: getSessionTtl runs on every login.
 let warnedSessionTtl = false;
 
@@ -255,12 +260,12 @@ export function getSessionTtl(): string | number {
 	const fromFile = loadConfig().auth?.session_ttl;
 	const raw = fromEnv !== undefined && fromEnv.trim() !== '' ? fromEnv.trim() : fromFile;
 	if (raw === undefined || raw === null) return DEFAULT_SESSION_TTL;
-	if (typeof raw === 'number' && Number.isInteger(raw) && raw > 0) return raw;
+	if (typeof raw === 'number' && Number.isSafeInteger(raw) && raw > 0 && raw < 10 ** MAX_TTL_DIGITS) return raw;
 	if (typeof raw === 'string') {
 		const trimmed = raw.trim();
-		if (/^\d+$/.test(trimmed) && Number(trimmed) > 0) return Number(trimmed);
+		if (SESSION_TTL_SECONDS_PATTERN.test(trimmed) && Number(trimmed) > 0) return Number(trimmed);
 		const match = SESSION_TTL_PATTERN.exec(trimmed);
-		if (match && Number(match[1]) > 0) return `${match[1]}${match[2].toLowerCase()}`;
+		if (match && Number(match[1]) > 0) return `${Number(match[1])}${match[2].toLowerCase()}`;
 	}
 	if (!warnedSessionTtl) {
 		warnedSessionTtl = true;

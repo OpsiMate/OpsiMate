@@ -77,14 +77,27 @@ export function getSessionExpiresAt(): number | null {
 	return user.exp * 1000;
 }
 
-// Where to send the person after they log in again: only a same-origin path is honoured
-// (anything else — an absolute URL, a protocol-relative "//evil" — goes home) and the
-// auth pages themselves are never a destination.
+// Where to send the person after they log in again: only a same-origin path is honoured,
+// and the auth pages themselves are never a destination. The value is parsed the way the
+// browser will parse it when it is assigned to location.href — a prefix check is not
+// enough: "/\n/evil.example" starts with a single slash, but the URL parser drops the
+// newline and reads a protocol-relative "//evil.example". What comes back is rebuilt from
+// the parsed parts, so it carries nothing the parser would have stripped.
 export function safeReturnPath(raw: string | null | undefined): string {
-	if (!raw || !raw.startsWith('/') || raw.startsWith('//') || raw.startsWith('/\\')) return ROUTES.home;
-	const pathname = raw.split(/[?#]/)[0];
+	if (!raw) return ROUTES.home;
+	let url: URL;
+	try {
+		url = new URL(raw, window.location.origin);
+	} catch {
+		return ROUTES.home;
+	}
+	if (url.origin !== window.location.origin) return ROUTES.home;
+	// Compared the way the router matches: case-insensitively, trailing slash or not —
+	// "/LOGIN/" is the login page too.
+	const pathname = url.pathname.toLowerCase().replace(/\/+$/, '') || '/';
 	const authPages: string[] = [ROUTES.login, ROUTES.register, ROUTES.forgotPassword, ROUTES.resetPassword];
-	return authPages.includes(pathname) ? ROUTES.home : raw;
+	if (authPages.includes(pathname)) return ROUTES.home;
+	return url.pathname + url.search + url.hash;
 }
 
 // The login page URL for a session that ended: the notice flag, plus where the person

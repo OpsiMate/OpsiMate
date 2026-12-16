@@ -250,6 +250,28 @@ describe('the login session length', () => {
 		expect((await freshConfig()).getSessionTtl()).toBe('12h');
 	});
 
+	test('leading zeros are dropped, so what reaches the signer is what it accepts', async () => {
+		process.env.CONFIG_FILE = writeConfigFile(validFile({ auth: { session_ttl: '007h' } }));
+		expect((await freshConfig()).getSessionTtl()).toBe('7h');
+		process.env.CONFIG_FILE = writeConfigFile(validFile({ auth: { session_ttl: '0090' } }));
+		expect((await freshConfig()).getSessionTtl()).toBe(90);
+	});
+
+	test('a number too long for the signer is unusable, not a 500 at every login', async () => {
+		// A 309-digit seconds value converts to Infinity; a 100+ character duration string
+		// is refused by the signer's parser. Both must take the warning-and-fallback path.
+		const tooManyDigits = '1'.repeat(309);
+		for (const bad of [tooManyDigits, `${'0'.repeat(99)}1h`, `${'9'.repeat(10)}h`, '1'.repeat(10), 10 ** 15]) {
+			process.env.CONFIG_FILE = writeConfigFile(validFile({ auth: { session_ttl: bad } }));
+			expect((await freshConfig()).getSessionTtl(), `file value of ${String(bad).length} characters`).toBe('7h');
+		}
+		// The largest accepted lengths still work.
+		process.env.CONFIG_FILE = writeConfigFile(validFile({ auth: { session_ttl: '999999999s' } }));
+		expect((await freshConfig()).getSessionTtl()).toBe('999999999s');
+		process.env.CONFIG_FILE = writeConfigFile(validFile({ auth: { session_ttl: 999999999 } }));
+		expect((await freshConfig()).getSessionTtl()).toBe(999999999);
+	});
+
 	test('anything unusable falls back to 7h instead of a zero-length or unbounded session', async () => {
 		for (const bad of ['soon', '7 fortnights', '0', '0h', '-1', '1.5h', '7 d 3 h', '', 'ms']) {
 			process.env.CONFIG_FILE = writeConfigFile(validFile({ auth: { session_ttl: bad } }));
