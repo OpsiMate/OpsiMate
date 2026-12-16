@@ -3,6 +3,7 @@ import { describe, expect, test, vi, beforeEach, afterEach } from 'vitest';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ReactNode } from 'react';
 import { useAlertsFiltering } from '@/components/Alerts/hooks/useAlertsFiltering';
+import { TimeRange } from '@/context/DashboardContext';
 import { Alert } from '@OpsiMate/shared';
 
 const wrapper = ({ children }: { children: ReactNode }) => (
@@ -10,6 +11,8 @@ const wrapper = ({ children }: { children: ReactNode }) => (
 		{children}
 	</QueryClientProvider>
 );
+
+const presetRange = (preset: TimeRange['preset']): TimeRange => ({ from: null, to: null, preset });
 
 const mkAlert = (id: string, ageMs: number): Alert =>
 	({
@@ -35,7 +38,7 @@ describe('useAlertsFiltering rolling time presets', () => {
 	test('a quick preset window rolls with the clock, without any prop change', () => {
 		const fresh = mkAlert('fresh', 5_000);
 		const stale = mkAlert('stale', 120_000);
-		const options = { filters: {}, timeRange: { from: null, to: null, preset: 'last1m' as const } };
+		const options = { filters: {}, timeRange: presetRange('last1m') };
 		const { result } = renderHook(() => useAlertsFiltering([fresh, stale], options), { wrapper });
 
 		// Stale alert (2 min old) is outside "Last 1 minute" from the start.
@@ -52,7 +55,7 @@ describe('useAlertsFiltering rolling time presets', () => {
 		// The server (or Grafana) stamped it by a correct clock; this PC runs 40s slow, so
 		// to this browser the alert starts "in the future". It used to stay hidden for 40s.
 		const aheadOfClock = mkAlert('ahead', -40_000);
-		const options = { filters: {}, timeRange: { from: null, to: null, preset: 'last1h' as const } };
+		const options = { filters: {}, timeRange: presetRange('last1h') };
 		const { result } = renderHook(() => useAlertsFiltering([aheadOfClock], options), { wrapper });
 		expect(result.current.map((a) => a.id)).toEqual(['ahead']);
 	});
@@ -78,7 +81,7 @@ describe('useAlertsFiltering rolling time presets', () => {
 		// would otherwise be a future timestamp the today-filter may exclude.
 		const earlyToday = mkAlert('early-today', Math.max(0, sinceMidnightMs - 1_000));
 		const yesterday = mkAlert('yesterday', sinceMidnightMs + 3_600_000);
-		const options = { filters: {}, timeRange: { from: null, to: null, preset: 'today' as const } };
+		const options = { filters: {}, timeRange: presetRange('today') };
 		const { result } = renderHook(() => useAlertsFiltering([earlyToday, yesterday], options), { wrapper });
 		expect(result.current.map((a) => a.id)).toEqual(['early-today']);
 	});
@@ -97,7 +100,7 @@ describe('episode-start Started At override under a time filter', () => {
 			updatedAt: new Date().toISOString(),
 			firingTimes: [oldStart, inRangeFiring],
 		};
-		const options = { filters: {}, timeRange: { from: null, to: null, preset: 'last1h' as const } };
+		const options = { filters: {}, timeRange: presetRange('last1h') };
 		const { result } = renderHook(() => useAlertsFiltering([alert], options), { wrapper });
 		expect(result.current[0]?.startsAt).toBe(inRangeFiring);
 	});
@@ -113,7 +116,7 @@ describe('episode-start Started At override under a time filter', () => {
 			updatedAt: new Date().toISOString(),
 			firingTimes: [firstEpisode, currentEpisode],
 		};
-		const options = { filters: {}, timeRange: { from: null, to: null, preset: 'last6h' as const } };
+		const options = { filters: {}, timeRange: presetRange('last6h') };
 		const { result } = renderHook(() => useAlertsFiltering([alert], options), { wrapper });
 		expect(result.current[0]?.startsAt).toBe(currentEpisode);
 	});
@@ -126,7 +129,7 @@ describe('episode-start Started At override under a time filter', () => {
 			updatedAt: new Date().toISOString(),
 			firingTimes: [oldStart],
 		};
-		const options = { filters: {}, timeRange: { from: null, to: null, preset: 'last1h' as const } };
+		const options = { filters: {}, timeRange: presetRange('last1h') };
 		const { result } = renderHook(() => useAlertsFiltering([alert], options), { wrapper });
 		expect(result.current[0]?.startsAt).toBe(oldStart);
 	});
@@ -189,7 +192,7 @@ describe('in-range override with mixed timestamp formats', () => {
 			updatedAt: new Date().toISOString(),
 			firingTimes: [laterUtc],
 		};
-		const options = { filters: {}, timeRange: { from: null, to: null, preset: 'last1h' as const } };
+		const options = { filters: {}, timeRange: presetRange('last1h') };
 		const { result } = renderHook(() => useAlertsFiltering([alert], options), { wrapper });
 		// The latest REAL instant is the UTC firing time; a lexicographic comparison
 		// would have picked the offset startsAt ("…T14+03:00" > "…T11…Z").

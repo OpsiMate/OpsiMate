@@ -15,7 +15,7 @@ const { mutateAsync, testAsync, settingsState, pendingState } = vi.hoisted(() =>
 }));
 vi.mock('@/hooks/queries/ldap', async () => ({
 	...(await vi.importActual<typeof import('@/hooks/queries/ldap')>('@/hooks/queries/ldap')),
-	useLdapSettings: () => ({ data: settingsState.current, isLoading: false, error: null }),
+	useLdapSettings: () => ({ data: settingsState.current, isLoading: false, error: null as Error | null }),
 	useUpdateLdapSettings: () => ({ mutateAsync, mutate: vi.fn(), isPending: pendingState.save }),
 	useTestLdapConnection: () => ({ mutateAsync: testAsync, isPending: pendingState.test }),
 }));

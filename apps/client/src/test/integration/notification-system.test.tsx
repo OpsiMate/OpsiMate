@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { type ReactNode, useEffect, useState } from 'react';
 import { vi, describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, act } from '../test-utils';
 import { Toaster } from '@/components/ui/toaster';
@@ -88,7 +88,7 @@ const ComponentWithAction = ({ onAction }: { onAction: () => void }) => {
 };
 
 // Component that listens to a websocket and shows toasts on messages
-const RealTimeNotifier = () => {
+const RealTimeNotifier = (): ReactNode => {
 	const { toast } = useToast();
 
 	useEffect(() => {

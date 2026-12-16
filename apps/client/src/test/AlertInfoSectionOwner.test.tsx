@@ -3,6 +3,7 @@ import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { AlertInfoSection } from '@/components/Alerts/AlertDetails/AlertInfoSection/AlertInfoSection';
 import { TooltipProvider } from '@/components/ui/tooltip';
+import type { UserInfo } from '@/hooks/queries/users';
 import { render } from './test-utils';
 
 // The drawer's owner picker always called the ACTIVE endpoint, which 404s for an alert in
@@ -19,7 +20,7 @@ vi.mock('@/lib/api', () => ({
 }));
 
 vi.mock('@/hooks/queries/users', () => ({
-	useUsers: () => ({ data: [] }),
+	useUsers: () => ({ data: [] as UserInfo[] }),
 }));
 
 interface MockPersonPickerProps {

@@ -29,8 +29,8 @@ const mouseEventAt = (target: HTMLElement, clientX: number): React.MouseEvent =>
 	({
 		clientX,
 		target,
-		preventDefault: () => undefined,
-		stopPropagation: () => undefined,
+		preventDefault: (): void => undefined,
+		stopPropagation: (): void => undefined,
 	}) as unknown as React.MouseEvent;
 
 const documentMouse = (type: 'mousemove' | 'mouseup', clientX: number) => {
@@ -108,8 +108,8 @@ describe('useColumnResize', () => {
 		const keyEventOn = (target: HTMLElement) =>
 			({
 				target,
-				preventDefault: () => undefined,
-				stopPropagation: () => undefined,
+				preventDefault: (): void => undefined,
+				stopPropagation: (): void => undefined,
 			}) as unknown as React.KeyboardEvent;
 
 		act(() => {
