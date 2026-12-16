@@ -128,5 +128,5 @@ export default tseslint.config(
 			'max-lines': 'off',
 			'max-nested-callbacks': 'off',
 		},
-	},
+	}
 );
