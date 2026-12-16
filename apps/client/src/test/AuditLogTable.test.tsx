@@ -1,6 +1,6 @@
 import { fireEvent, render, screen } from './test-utils';
 import { beforeEach, describe, expect, test, vi } from 'vitest';
-import { AuditLogTable } from '@/pages/Settings';
+import { AuditLogTable } from '@/components/Settings/AuditLogTable';
 import * as auditHooks from '@/hooks/queries/audit/useAuditLogs';
 import { AuditActionType, AuditLog, AuditResourceType } from '@OpsiMate/shared';
 
