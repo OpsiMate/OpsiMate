@@ -23,3 +23,9 @@ security:
 # Unset = the full email is required. Also LOGIN_DEFAULT_EMAIL_DOMAIN.
 # login:
 #   default_email_domain: company.com
+
+# How long a login lasts. One shift (7h) by default so a shared workstation does not
+# carry the previous operator's session into the next shift; <number><s|m|h|d> or
+# seconds. Also AUTH_SESSION_TTL.
+# auth:
+#   session_ttl: 7h

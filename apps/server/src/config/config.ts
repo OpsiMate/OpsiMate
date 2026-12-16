@@ -110,6 +110,14 @@ export interface OpsimateConfig {
 		// LOGIN_DEFAULT_EMAIL_DOMAIN. Unset = login takes the full email only.
 		default_email_domain?: string;
 	};
+	auth?: {
+		// How long a login stays valid before the person has to sign in again. Operators
+		// share workstations across shifts, so the default is one shift (7h) rather than
+		// the week it used to be: the next shift signs in as itself and its actions are
+		// attributed to the right person. A string is <number><unit> with unit s, m, h or
+		// d; a bare number is seconds. Env: AUTH_SESSION_TTL wins.
+		session_ttl?: string | number;
+	};
 }
 
 let cachedConfig: OpsimateConfig | null = null;
@@ -229,6 +237,38 @@ export function getAlertsConfig(): AlertsConfig {
 
 export function getMailerConfig() {
 	return loadConfig().mailer;
+}
+
+export const DEFAULT_SESSION_TTL = '7h';
+// <number><unit>, unit s/m/h/d — the subset of jsonwebtoken's expiresIn strings that
+// reads the same to everyone. A bare number is seconds.
+const SESSION_TTL_PATTERN = /^(\d+)\s*([smhd])$/i;
+// Logged once per process: getSessionTtl runs on every login.
+let warnedSessionTtl = false;
+
+// How long a login token is valid, as jsonwebtoken's expiresIn takes it: a string such as
+// "7h", or a number of seconds. The environment overrides the file; anything unusable
+// falls back to the default with one warning, so a typo in config.yml shortens nobody's
+// session to zero and lengthens nobody's to a week.
+export function getSessionTtl(): string | number {
+	const fromEnv = process.env.AUTH_SESSION_TTL;
+	const fromFile = loadConfig().auth?.session_ttl;
+	const raw = fromEnv !== undefined && fromEnv.trim() !== '' ? fromEnv.trim() : fromFile;
+	if (raw === undefined || raw === null) return DEFAULT_SESSION_TTL;
+	if (typeof raw === 'number' && Number.isInteger(raw) && raw > 0) return raw;
+	if (typeof raw === 'string') {
+		const trimmed = raw.trim();
+		if (/^\d+$/.test(trimmed) && Number(trimmed) > 0) return Number(trimmed);
+		const match = SESSION_TTL_PATTERN.exec(trimmed);
+		if (match && Number(match[1]) > 0) return `${match[1]}${match[2].toLowerCase()}`;
+	}
+	if (!warnedSessionTtl) {
+		warnedSessionTtl = true;
+		logger.warn(
+			`auth.session_ttl must be a positive number of seconds or <number><s|m|h|d> (got ${JSON.stringify(raw)}); using ${DEFAULT_SESSION_TTL}`
+		);
+	}
+	return DEFAULT_SESSION_TTL;
 }
 
 export function isEmailEnabled(): boolean {

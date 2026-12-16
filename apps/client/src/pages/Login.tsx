@@ -1,8 +1,10 @@
-import { AUTH_TOKEN_STORAGE_KEY } from '../lib/auth';
+import { AUTH_TOKEN_STORAGE_KEY, LOGIN_NEXT_QUERY, SESSION_EXPIRED_QUERY, safeReturnPath } from '../lib/auth';
 import { Logger } from '@OpsiMate/shared';
+import { Clock } from 'lucide-react';
 import React, { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { ErrorAlert } from '../components/ErrorAlert';
+import { Alert, AlertDescription } from '../components/ui/alert';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import { useFormErrors } from '../hooks/useFormErrors';
@@ -12,7 +14,15 @@ import { ROUTES } from '@/lib/routes';
 
 const logger = new Logger('Login');
 
+export const SESSION_EXPIRED_MESSAGE = 'Your session expired. Please log in again.';
+
 const Login: React.FC = () => {
+	const [searchParams] = useSearchParams();
+	// Sent here by an expired session (the token ran out, or the server refused it): say
+	// so, rather than leaving the person to guess why they are looking at the login form,
+	// and take them back to where they were once they sign in.
+	const sessionExpired = searchParams.get(SESSION_EXPIRED_QUERY) === 'true';
+	const returnTo = safeReturnPath(searchParams.get(LOGIN_NEXT_QUERY));
 	// A username or an email; "@" tells them apart, server-side.
 	const [identifier, setIdentifier] = useState('');
 	const [password, setPassword] = useState('');
@@ -67,7 +77,7 @@ const Login: React.FC = () => {
 				const token = (res.data && res.data.token) || (typeof res.token === 'string' ? res.token : undefined);
 				if (token) {
 					localStorage.setItem(AUTH_TOKEN_STORAGE_KEY, token);
-					window.location.href = ROUTES.home;
+					window.location.href = returnTo;
 				} else {
 					logger.error('Login successful but no token received');
 					handleApiResponse({
@@ -95,6 +105,12 @@ const Login: React.FC = () => {
 				className="bg-card text-card-foreground border border-border p-8 rounded shadow-md w-80"
 			>
 				<h2 className="text-2xl font-bold mb-6 text-center text-foreground">Login</h2>
+				{sessionExpired && (
+					<Alert className="mb-4">
+						<Clock className="h-4 w-4" />
+						<AlertDescription>{SESSION_EXPIRED_MESSAGE}</AlertDescription>
+					</Alert>
+				)}
 				<div className="mb-4">
 					<Input
 						type="text"

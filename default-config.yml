@@ -26,6 +26,13 @@ security:
   private_keys_path: "/app/data/private-keys"  # Container path for SSH keys
   api_token: "opsimate"
 
+# Login session: how long a sign-in lasts before the person must log in again. One
+# shift (7h) by default, so a shared workstation does not carry one operator's session
+# into the next shift. <number><s|m|h|d>, or a bare number of seconds. Env
+# AUTH_SESSION_TTL overrides this.
+# auth:
+#   session_ttl: 7h
+
 # mailer configuration
 # Email functionality is disabled by default for security
 # To enable email features:

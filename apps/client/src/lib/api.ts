@@ -1,4 +1,4 @@
-import { AUTH_TOKEN_STORAGE_KEY } from './auth';
+import { AUTH_TOKEN_STORAGE_KEY, loginUrlForExpiredSession } from './auth';
 import type { UserInfo } from '@/hooks/queries/users/useUsers';
 import {
 	AiConfig,
@@ -125,7 +125,7 @@ async function apiRequest<T>(
 					ROUTES.resetPassword,
 				]);
 				if (!authPages.has(window.location.pathname)) {
-					window.location.href = `${ROUTES.login}?expired=true`;
+					window.location.href = loginUrlForExpiredSession();
 				}
 			}
 

@@ -26,12 +26,19 @@ import {
 	AdminResetPasswordSchema,
 	positiveIntegerIdSchema,
 } from '@OpsiMate/shared';
-import jwt from 'jsonwebtoken';
+import jwt, { SignOptions } from 'jsonwebtoken';
 import { AuthenticatedRequest } from '../../../middleware/auth';
 import { User } from '@OpsiMate/shared';
+import { getSessionTtl } from '../../../config/config';
 import { getJwtSecret } from '../../../utils/jwtSecret';
 
 const logger = new Logger('api/v1/users/controller');
+
+// The login token handed out on register, login and a password change. Its lifetime is
+// auth.session_ttl (7h by default, one shift), read at each signing so a config change
+// applies to the next login without a restart.
+const signSessionToken = (user: User): string =>
+	jwt.sign(user, getJwtSecret(), { expiresIn: getSessionTtl() as SignOptions['expiresIn'] });
 
 export class UsersController {
 	constructor(private userBL: UserBL) {}
@@ -40,7 +47,7 @@ export class UsersController {
 		try {
 			const { username, email, fullName, password } = RegisterSchema.parse(req.body);
 			const result = await this.userBL.register({ username, email, fullName, password });
-			const token = jwt.sign(result, getJwtSecret(), { expiresIn: '7d' });
+			const token = signSessionToken(result);
 			return res.status(201).json({ success: true, data: result, token });
 		} catch (error) {
 			const taken = uniqueViolationMessage(error);
@@ -101,7 +108,7 @@ export class UsersController {
 			const user = await this.userBL.login(loginIdentifierOf(login), login.password, {
 				legacyEmailField: login.identifier === undefined,
 			});
-			const token = jwt.sign(user, getJwtSecret(), { expiresIn: '7d' });
+			const token = signSessionToken(user);
 			return res.status(200).json({ success: true, data: user, token });
 		} catch (error) {
 			if (isZodError(error)) {
@@ -215,7 +222,7 @@ export class UsersController {
 
 			// If password was changed, generate a new token
 			if (newPassword) {
-				const token = jwt.sign(updatedUser, getJwtSecret(), { expiresIn: '7d' });
+				const token = signSessionToken(updatedUser);
 				responseData.token = token;
 			}
 
