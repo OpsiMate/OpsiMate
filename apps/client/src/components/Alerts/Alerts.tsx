@@ -10,7 +10,7 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { useDashboard } from '@/context/DashboardContext';
 import { deserializeTimeRange, readLegacySeverityColors, serializeTimeRange } from '@/context/DashboardContext.utils';
-import { FilterChange, diffFilterChanges, splitOwnerPaneCounts, getResolvedAlertDeleteHandler } from './Alerts.utils';
+import { FilterChange, diffFilterChanges, splitOwnerPaneCounts } from './Alerts.utils';
 import { ViewNotice, ViewNoticeAction } from './ViewNotice';
 import {
 	useAlertFacets,
@@ -19,7 +19,6 @@ import {
 	useAlerts,
 	useBulkAlertAction,
 	useResolvedAlerts,
-	useDeleteResolvedAlert,
 	useMarkAlertRead,
 } from '@/hooks/queries/alerts';
 import { IncidentDialog } from './IncidentDialog';
@@ -47,12 +46,12 @@ import {
 	ChevronDown,
 	Columns2,
 	Download,
+	FoldHorizontal,
 	Filter,
 	LayoutList,
 	Palette,
 	Search,
 	WrapText,
-	X,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertsFilterPanel } from '.';
@@ -67,6 +66,7 @@ import { DndContext, pointerWithin } from '@dnd-kit/core';
 import { AssignmentPane } from './AssignmentPane';
 import { VerticalSplit } from './VerticalSplit';
 import { ACTIONS_COLUMN, COLUMN_LABELS } from './AlertsTable/AlertsTable.constants';
+import { fitColumnWidths } from './AlertsTable/fitColumnWidths';
 import { filterAlerts } from './AlertsTable/AlertsTable.utils';
 import { aiFilterTimeRange } from './utils/aiFilter.utils';
 import { areSilencedAlertsShown, toggleSilencedAlerts } from './utils/silenced.utils';
@@ -89,8 +89,6 @@ import {
 	useFilterPanelCollapsed,
 	useIncidentActions,
 } from './hooks';
-
-import { canDelete } from '@/lib/permissions';
 
 // Options for the alert-list picker (one dropdown instead of three toggle buttons);
 // per-tab counts come from the filtered lists at render time.
@@ -472,19 +470,16 @@ const Alerts = () => {
 		return updatedAlert || selectedAlert;
 	}, [selectedAlert, allAlerts]);
 
-	const {
-		lastRefresh: lastRefreshActive,
-		isRefreshing: isRefreshingActive,
-		handleManualRefresh: handleManualRefreshActive,
-	} = useAlertsRefresh(refetch, { isFetching: isFetchingActive, isError: isErrorActive });
+	const { isRefreshing: isRefreshingActive, handleManualRefresh: handleManualRefreshActive } = useAlertsRefresh(
+		refetch,
+		{ isFetching: isFetchingActive, isError: isErrorActive }
+	);
 
-	const {
-		lastRefresh: lastRefreshResolved,
-		isRefreshing: isRefreshingResolved,
-		handleManualRefresh: handleManualRefreshResolved,
-	} = useAlertsRefresh(refetchResolved, { isFetching: isFetchingResolved, isError: isErrorResolved });
+	const { isRefreshing: isRefreshingResolved, handleManualRefresh: handleManualRefreshResolved } = useAlertsRefresh(
+		refetchResolved,
+		{ isFetching: isFetchingResolved, isError: isErrorResolved }
+	);
 
-	const lastRefresh = activeTab === AlertTab.Resolved ? lastRefreshResolved : lastRefreshActive;
 	const isRefreshing =
 		activeTab === AlertTab.Active
 			? isRefreshingActive
@@ -501,7 +496,7 @@ const Alerts = () => {
 						handleManualRefreshResolved();
 					};
 
-	const { visibleColumns, columnOrder, handleColumnToggle, allColumnLabels, enabledTagKeys } = useColumnManagement({
+	const { visibleColumns, columnOrder, handleColumnToggle, allColumnLabels } = useColumnManagement({
 		tagKeys,
 		visibleColumns: dashboardState.visibleColumns,
 		columnOrder: dashboardState.columnOrder,
@@ -814,14 +809,29 @@ const Alerts = () => {
 		[allViewActiveAlerts, resolvedViewAlerts]
 	);
 
-	const {
-		handleSilenceAlert,
-		handleUnsilenceAlert,
-		handleDeleteAlert,
-		handleUnresolveAlert,
-		handleDeleteForeverAll,
-	} = useAlertActions();
-	const deleteResolvedAlertMutation = useDeleteResolvedAlert();
+	// "Fit columns" (toolbar): the same measurement the table's handles use, over the rows
+	// the selected tab shows under the current filters and search — on Active that is both
+	// split panes together, since they share one width map.
+	const { data: users = [] } = useUsers();
+	const fitAllColumns = () => {
+		const shown =
+			activeTab === AlertTab.Resolved
+				? resolvedViewAlerts
+				: activeTab === AlertTab.All
+					? filteredAllAlerts
+					: filteredAlerts;
+		updateDashboardField('columnWidths', {
+			...dashboardState.columnWidths,
+			...fitColumnWidths({
+				alerts: filterAlerts(shown, dashboardState.query),
+				columns: columnOrder.filter((column) => column !== ACTIONS_COLUMN && visibleColumns.includes(column)),
+				columnLabels: { ...COLUMN_LABELS, ...allColumnLabels },
+				users,
+			}),
+		});
+	};
+
+	const { handleSilenceAlert, handleUnsilenceAlert, handleDeleteAlert, handleUnresolveAlert } = useAlertActions();
 	const markAlertReadMutation = useMarkAlertRead();
 	const {
 		incidentsById,
@@ -972,28 +982,10 @@ const Alerts = () => {
 		return runBulkAction({ action: 'resolve', comment }, { title: 'Alerts resolved', verb: 'Resolved' });
 	};
 
-	// Permanent delete stays scoped to the LOADED selection on purpose: an irreversible
-	// action must never apply to alerts the user hasn't at least had the chance to see.
-	const handleDeleteAllSelected = async () => {
-		setSelectedAlert(null);
-		await handleDeleteForeverAll(selectedAlerts, () => handleSelectAlerts([]));
-	};
+	// Silence and resolve change alert state in one click from several places, so each one
+	// funnels through a confirmation dialog before running. Permanent deletion is not
+	// offered anywhere in the UI (#1535): it is API-only, for admins.
 
-	const handleDeleteResolvedAlert = async (alertId: string) => {
-		try {
-			await deleteResolvedAlertMutation.mutateAsync(alertId);
-			toast({ title: 'Alert deleted', description: 'The alert was permanently removed.' });
-		} catch (err) {
-			toast({
-				title: 'Failed to delete alert',
-				description: err instanceof Error ? err.message : 'Unknown error',
-				variant: 'destructive',
-			});
-		}
-	};
-
-	// Silence, resolve, and delete change alert state in one click from several places, so
-	// each one funnels through a confirmation dialog before running.
 	const confirmSilenceAlert = (alertId: string) =>
 		setPendingAction({
 			title: 'Silence this alert?',
@@ -1035,26 +1027,6 @@ const Alerts = () => {
 			commentPlaceholder: 'What fixed it / why is this resolved?',
 			run: (comment) => void handleDeleteAlert(alertId, comment),
 		});
-	};
-
-	const confirmDeleteResolvedAlert = (alertId: string) =>
-		setPendingAction({
-			title: 'Delete this alert permanently?',
-			description:
-				'The alert will be removed for good and will no longer appear in the Resolved list. This cannot be undone.',
-			confirmLabel: 'Delete',
-			destructive: true,
-			run: () => void handleDeleteResolvedAlert(alertId),
-		});
-
-	// Combined "All" view: route to the delete confirmation for resolved rows, the resolve
-	// confirmation for active ones.
-	const confirmDeleteAnyAlert = (alertId: string) => {
-		if (resolvedIds.has(alertId)) {
-			confirmDeleteResolvedAlert(alertId);
-		} else {
-			confirmResolveAlert(alertId);
-		}
 	};
 
 	// Direct (no confirmation dialog), matching the single-row unsilence: it's
@@ -1100,12 +1072,28 @@ const Alerts = () => {
 			),
 		[activeTab, resolvedViewAlerts, filteredAllAlerts, filteredAlerts, dashboardState.query]
 	);
-	const { data: users = [] } = useUsers();
 	// Built for the export alone, so the shared loadedAlertsById map keeps its own order.
 	const exportAlertsById = useMemo(
 		() => alertsByIdPreferringActive(alerts, resolvedAlerts),
 		[alerts, resolvedAlerts]
 	);
+	// "Select all N matching" answers with a server-side count, and a CSV can only carry the
+	// rows this browser has loaded. When the two disagree the file is a subset of what was
+	// asked for, so the button and the toast both say so: an export that silently drops
+	// 3,000 rows still reads as the complete set, and somebody acts on it.
+	const exportCoversSelection = !(allMatchingSelected && (bulkMatchCount ?? 0) > selectedAlerts.length);
+	const exportScopeNote = exportCoversSelection
+		? ''
+		: ` Saved ${selectedAlerts.length} of ${bulkMatchCount} matching ${pluralize(bulkMatchCount ?? 0, 'alert')} — only the loaded rows were written.`;
+	// The tooltip says the same thing before the click, so the limit is not learned from a
+	// file that looks complete.
+	const exportTooltip =
+		selectedAlerts.length === 0
+			? `Export the ${shownAlerts.length} loaded ${pluralize(shownAlerts.length, 'alert')} in this view to CSV`
+			: exportCoversSelection
+				? `Export the ${selectedAlerts.length} selected ${pluralize(selectedAlerts.length, 'alert')} to CSV`
+				: `Export the ${selectedAlerts.length} loaded of ${bulkMatchCount} matching ${pluralize(bulkMatchCount ?? 0, 'alert')} to CSV — only the loaded rows can be written`;
+
 	const handleExportCsv = () => {
 		// The selection is resolved against the rows loaded now, so an alert edited since it
 		// was ticked is written with its current values (see resolveSelected for the id that is
@@ -1123,7 +1111,7 @@ const Alerts = () => {
 		URL.revokeObjectURL(url);
 		toast({
 			title: `Exported ${rows.length} ${pluralize(rows.length, 'alert')} to CSV`,
-			description: filename,
+			description: filename + exportScopeNote,
 		});
 	};
 
@@ -1210,6 +1198,8 @@ const Alerts = () => {
 	const renderActiveAlertsTable = (list: Alert[]) => (
 		<AlertsTable
 			alerts={list}
+			// Both split panes share one width map; fit measures every active row either way.
+			fitSampleAlerts={filteredAlerts}
 			onEndReached={loadMoreActive}
 			groupSummaryByKey={groupSummaryByKey}
 			sortField={alertSort.field}
@@ -1419,7 +1409,6 @@ const Alerts = () => {
 									onSaveAs={dashboardState.id ? () => setShowSaveAs(true) : undefined}
 									onSettingsClick={() => setShowDashboardSettings(true)}
 									isRefreshing={isRefreshing}
-									lastRefresh={lastRefresh}
 									onRefresh={handleManualRefresh}
 									dashboards={dashboards}
 									onDashboardSelect={handleDashboardSelect}
@@ -1564,22 +1553,34 @@ const Alerts = () => {
 									</Button>
 
 									{/* The export follows the tab the user is on; the tooltip names both the
-									    scope and its limit (loaded rows only) rather than letting a
-									    truncated file look like the whole match set. */}
+									    scope and its limit (loaded rows only, and how many matching alerts
+									    that leaves out) rather than letting a truncated file look like
+									    the whole match set. */}
 									<Button
 										variant="outline"
 										size="sm"
 										onClick={handleExportCsv}
 										disabled={selectedAlerts.length === 0 && shownAlerts.length === 0}
 										className="gap-1.5 shrink-0"
-										title={
-											selectedAlerts.length > 0
-												? `Export the ${selectedAlerts.length} selected ${pluralize(selectedAlerts.length, 'alert')} to CSV`
-												: `Export the ${shownAlerts.length} loaded ${pluralize(shownAlerts.length, 'alert')} in this view to CSV`
-										}
+										title={exportTooltip}
 									>
 										<Download className="h-4 w-4" />
 										<span className="hidden lg:inline">Export CSV</span>
+									</Button>
+
+									{/* One click: every visible column takes the width of its widest loaded
+									    value (Summary stays flexible). Measured over the rows the table shows —
+									    both panes in the split view — and saved as manual widths, so the Save
+									    icon lights up and "Reset column widths" undoes it. */}
+									<Button
+										variant="outline"
+										size="sm"
+										onClick={fitAllColumns}
+										className="gap-1.5 shrink-0"
+										title="Fit every column to its widest value"
+									>
+										<FoldHorizontal className="h-4 w-4" />
+										<span className="hidden lg:inline">Fit columns</span>
 									</Button>
 
 									<TimeFilter
@@ -1720,13 +1721,6 @@ const Alerts = () => {
 											onAssignOwnerAll={handleAssignOwnerAllSelected}
 											onResolveAll={confirmResolveAllSelected}
 											onCommentAll={confirmCommentAllSelected}
-											// Permanent delete never runs by-filter — it stays on the loaded
-											// selection, so it's hidden while "all matching" is armed.
-											onDeleteAll={
-												canDelete() && !allMatchingSelected
-													? handleDeleteAllSelected
-													: undefined
-											}
 											actionsDisabled={bulkAction.isPending}
 										/>
 									</div>
@@ -1751,10 +1745,7 @@ const Alerts = () => {
 										onSortChange={(field, dir) => setAlertSort({ field, dir })}
 										onSilenceAlert={undefined}
 										onUnsilenceAlert={undefined}
-										onDeleteAlert={getResolvedAlertDeleteHandler(
-											canDelete(),
-											confirmDeleteResolvedAlert
-										)}
+										onDeleteAlert={undefined}
 										onUnresolveAlert={handleUnresolveAlert}
 										onSelectAlerts={undefined}
 										selectedAlerts={[]}
@@ -1808,7 +1799,9 @@ const Alerts = () => {
 										onSortChange={(field, dir) => setAlertSort({ field, dir })}
 										onSilenceAlert={confirmSilenceAlert}
 										onUnsilenceAlert={handleUnsilenceAlert}
-										onDeleteAlert={confirmDeleteAnyAlert}
+										// Resolve for active rows; a resolved row's menu has no delete
+										// (#1457), so nothing is wired for it.
+										onDeleteAlert={confirmResolveAlert}
 										onUnresolveAlert={handleUnresolveAlert}
 										onSelectAlerts={undefined}
 										selectedAlerts={[]}
@@ -1873,13 +1866,7 @@ const Alerts = () => {
 										onClose={() => setSelectedAlert(null)}
 										onSilence={confirmSilenceAlert}
 										onUnsilence={handleUnsilenceAlert}
-										onDelete={
-											selectedIsResolved
-												? canDelete()
-													? confirmDeleteResolvedAlert
-													: undefined
-												: confirmResolveAlert
-										}
+										onDelete={selectedIsResolved ? undefined : confirmResolveAlert}
 										onUnresolve={handleUnresolveAlert}
 									/>
 								);

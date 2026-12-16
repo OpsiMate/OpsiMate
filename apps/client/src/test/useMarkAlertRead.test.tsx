@@ -1,4 +1,4 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClient, QueryClientProvider, QueryKey } from '@tanstack/react-query';
 import { renderHook, waitFor } from '@testing-library/react';
 import { act, ReactNode } from 'react';
 import { beforeEach, describe, expect, test, vi } from 'vitest';
@@ -31,9 +31,9 @@ const seedCaches = (): SeededCaches => {
 	const queryClient = new QueryClient({
 		defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
 	});
-	const infiniteKey = ['alerts', 'api', null] as const;
-	const facetsKey = ['alerts', 'facets', 'active', null] as const;
-	const countKey = ['alerts', 'match-count', null] as const;
+	const infiniteKey: QueryKey = ['alerts', 'api', null];
+	const facetsKey: QueryKey = ['alerts', 'facets', 'active', null];
+	const countKey: QueryKey = ['alerts', 'match-count', null];
 	queryClient.setQueryData(infiniteKey, {
 		pages: [{ alerts: [alert('a1', false), alert('a2', true)], total: 2 }],
 		pageParams: [''],

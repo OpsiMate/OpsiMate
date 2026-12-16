@@ -119,5 +119,14 @@ export default tseslint.config(
 			// TODO: lint rule is too complicated to resolve, this should be done gradually and put as error
 			'max-nested-callbacks': ['warn', 3],
 		},
+	},
+	// Override for test files: disable line/function length rules
+	{
+		files: ['**/*.test.{ts,tsx}', 'src/test/**'],
+		rules: {
+			'max-lines-per-function': 'off',
+			'max-lines': 'off',
+			'max-nested-callbacks': 'off',
+		},
 	}
 );

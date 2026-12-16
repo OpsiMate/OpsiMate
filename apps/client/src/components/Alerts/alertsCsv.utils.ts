@@ -1,4 +1,5 @@
 import type { Alert } from '@OpsiMate/shared';
+import { csvField } from '@/lib/csv';
 
 // CSV export of the alerts table. The serializer is pure so it can be tested
 // byte-for-byte; the click-the-link plumbing lives in the component, the same split the
@@ -18,6 +19,7 @@ export const ALERTS_CSV_COLUMNS = [
 	'silenced',
 	'tags',
 	'alertUrl',
+	'links',
 	'incidentId',
 ] as const;
 
@@ -27,24 +29,12 @@ export interface AlertsCsvOptions {
 	ownerNames?: Map<string, string>;
 }
 
-// Spreadsheets execute cells that begin with a formula trigger even when the field is
-// quoted, and alert text comes from external sources (alert names, summaries, tags), so
-// the standard neutralization is a leading apostrophe, which spreadsheets read as
-// "literal text". Applied to EVERY field: benign fields never start with a trigger, so
-// the guard is invisible where it is not needed.
-const FORMULA_TRIGGER = /^[=+\-@\t\r]/;
-const neutralizeFormula = (value: string): string => (FORMULA_TRIGGER.test(value) ? `'${value}` : value);
-
-// Line breaks are normalized BEFORE the guard runs, so the guard sees the same leading
-// characters the cell will carry. A summary that starts with LF is not a trigger on its
-// own, but after normalization the cell begins with CR - which is - and an importer that
-// strips leading control characters would then evaluate a following `=`. Normalizing
-// first makes exactly that value get the apostrophe.
-const normalizeLineBreaks = (value: string): string => value.replace(/\r\n|\r|\n/g, '\r\n');
-
-// RFC 4180: quote every field, double any quotes inside, and normalize embedded line
-// breaks to CRLF so a multi-line summary stays one record for strict parsers.
-const csvField = (value: string): string => `"${neutralizeFormula(normalizeLineBreaks(value)).replace(/"/g, '""')}"`;
+// The alert's link collection (source, runbook, dashboard, …) as "label: url" pairs. The
+// legacy `alertUrl` column stays beside it: it is what integrations still populate, and an
+// alert may carry one, the other, or both. A link with no label is written as its url
+// rather than as a dangling ": ".
+const formatLinks = (links: Alert['links']): string =>
+	(links ?? []).map((link) => (link.label ? `${link.label}: ${link.url}` : link.url)).join('; ');
 
 const formatTags = (tags: Record<string, string> | undefined): string =>
 	Object.entries(tags ?? {})
@@ -96,6 +86,7 @@ export const alertsToCsv = (alerts: Alert[], options: AlertsCsvOptions = {}): st
 			formatSilence(alert),
 			formatTags(alert.tags),
 			alert.alertUrl ?? '',
+			formatLinks(alert.links),
 			alert.incidentId == null ? '' : String(alert.incidentId),
 		]
 			.map(csvField)

@@ -1,4 +1,5 @@
 import { AlertHistoryData, AlertHistoryEventType } from '@OpsiMate/shared';
+import { csvField } from '@/lib/csv';
 import { TimeRange } from '../../AlertsTable/TimeFilter/TimeFilter.types';
 import { resolveTimeRange } from '../../AlertsTable/TimeFilter/TimeFilter.utils';
 
@@ -112,6 +113,7 @@ const EXPORT_LABELS: Record<string, string> = {
 	[AlertHistoryEventType.UNRESOLVED]: 'Unresolved',
 	[AlertHistoryEventType.ACTION_RUN]: 'Action run',
 	[AlertHistoryEventType.COMMENT_ADDED]: 'Comment added',
+	[AlertHistoryEventType.COMMENTS_CLEARED]: 'Comments cleared',
 	[AlertHistoryEventType.UPDATED]: 'Updated',
 	[AlertHistoryEventType.INCIDENT_ADDED]: 'Grouped into incident',
 	[AlertHistoryEventType.INCIDENT_REMOVED]: 'Removed from incident',
@@ -125,22 +127,8 @@ const exportEventLabel = (entry: AlertHistoryData): string => {
 	return EXPORT_LABELS[eventType] ?? String(eventType);
 };
 
-// Spreadsheets execute cells that begin with a formula trigger even when the field is
-// properly quoted — and actor names and descriptions carry user-typed text, so a user
-// named "=HYPERLINK(...)" would become a live formula in an exported file. The standard
-// neutralization is a leading apostrophe, which spreadsheets read as "literal text".
-// Applied to EVERY field (not just actorName): benign fields never start with a trigger,
-// so the guard is invisible where it isn't needed.
-const FORMULA_TRIGGER = /^[=+\-@\t\r]/;
-const neutralizeFormula = (value: string): string => (FORMULA_TRIGGER.test(value) ? `'${value}` : value);
-
-// RFC 4180: quote every field, double any quotes inside, and normalize embedded line
-// breaks to CRLF so a multi-line description stays one record for strict parsers.
-const csvField = (value: string): string =>
-	`"${neutralizeFormula(value)
-		.replace(/\r\n|\r|\n/g, '\r\n')
-		.replace(/"/g, '""')}"`;
-
+// Quoting and the formula guard come from lib/csv, shared with the alerts table export —
+// two copies of a security guard drift, and the copy that drifts is the one nobody reads.
 export const historyToCsv = (data: AlertHistoryData[]): string => {
 	const header = ['date', 'event', 'branch', 'status', 'actor', 'description'];
 	const rows = data.map((entry) =>

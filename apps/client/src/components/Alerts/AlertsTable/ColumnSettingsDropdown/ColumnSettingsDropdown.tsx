@@ -11,7 +11,7 @@ import {
 import { Input } from '@/components/ui/input';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { getTagKeyColumnId, TagKeyInfo } from '@/types';
-import { Columns3, GripVertical, RotateCcw, Search, X } from 'lucide-react';
+import { Columns3, FoldHorizontal, GripVertical, RotateCcw, Search, X } from 'lucide-react';
 import { DragEvent, useState } from 'react';
 import { TOGGLE_COLUMNS_LABEL } from './ColumnSettingsDropdown.constants';
 
@@ -29,6 +29,8 @@ export interface ColumnSettingsDropdownProps {
 	hasCustomColumnWidths?: boolean;
 	// Clears every manual column width, returning the table to automatic sizing.
 	onResetColumnWidths?: () => void;
+	// Sizes every visible column to its widest loaded value (see fitColumnWidths).
+	onFitColumnWidths?: () => void;
 }
 
 export const ColumnSettingsDropdown = ({
@@ -41,6 +43,7 @@ export const ColumnSettingsDropdown = ({
 	tagKeys = [],
 	hasCustomColumnWidths = false,
 	onResetColumnWidths,
+	onFitColumnWidths,
 }: ColumnSettingsDropdownProps) => {
 	const [searchQuery, setSearchQuery] = useState('');
 	// Keys, not indexes: after the first preview render, row indexes refer to the
@@ -202,17 +205,22 @@ export const ColumnSettingsDropdown = ({
 							</p>
 						)}
 					</div>
+					{(onFitColumnWidths || (onResetColumnWidths && hasCustomColumnWidths)) && <DropdownMenuSeparator />}
+					{/* Fit: every visible column takes the width of its widest loaded value. */}
+					{onFitColumnWidths && (
+						<DropdownMenuItem onSelect={onFitColumnWidths}>
+							<FoldHorizontal className="h-3.5 w-3.5" />
+							Fit columns to content
+						</DropdownMenuItem>
+					)}
 					{/* Only offered while a manual width exists — a reset that can't change
-					    anything is noise. Individual columns reset by double-clicking their
-					    resize handle; this clears all of them at once. */}
+					    anything is noise. Individual columns reset from their resize handle
+					    (Backspace); this clears all of them at once. */}
 					{onResetColumnWidths && hasCustomColumnWidths && (
-						<>
-							<DropdownMenuSeparator />
-							<DropdownMenuItem onSelect={onResetColumnWidths}>
-								<RotateCcw className="h-3.5 w-3.5" />
-								Reset column widths
-							</DropdownMenuItem>
-						</>
+						<DropdownMenuItem onSelect={onResetColumnWidths}>
+							<RotateCcw className="h-3.5 w-3.5" />
+							Reset column widths
+						</DropdownMenuItem>
 					)}
 				</DropdownMenuContent>
 			</DropdownMenu>

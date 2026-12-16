@@ -1,1 +1,0 @@
-export { SilenceResetSettings } from './SilenceResetSettings';

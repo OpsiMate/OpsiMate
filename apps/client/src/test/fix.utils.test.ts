@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import { Alert, AlertFix, normalizeAlertFix } from '@OpsiMate/shared';
 import { getAlertFix } from '@/components/Alerts/utils/fix.utils';
+import { buildAlert } from './fixtures/alert';
 
 describe('normalizeAlertFix', () => {
 	test('recognizes manual synonyms', () => {
@@ -30,9 +31,11 @@ describe('normalizeAlertFix', () => {
 
 describe('getAlertFix', () => {
 	test('reads the fix tag; absent tag is null', () => {
-		expect(getAlertFix({ tags: { fix: 'manual' } } as unknown as Alert)).toBe(AlertFix.MANUAL);
-		expect(getAlertFix({ tags: { fix: 'auto' } } as unknown as Alert)).toBe(AlertFix.AUTO);
-		expect(getAlertFix({ tags: {} } as unknown as Alert)).toBeNull();
+		expect(getAlertFix(buildAlert({ tags: { fix: 'manual' } }))).toBe(AlertFix.MANUAL);
+		expect(getAlertFix(buildAlert({ tags: { fix: 'auto' } }))).toBe(AlertFix.AUTO);
+		expect(getAlertFix(buildAlert({ tags: {} }))).toBeNull();
+		// Deliberately invalid shape (tags missing entirely): getAlertFix must tolerate it,
+		// which is the point of this assertion.
 		expect(getAlertFix({} as unknown as Alert)).toBeNull();
 	});
 });

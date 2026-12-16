@@ -19,8 +19,8 @@ let operationToken: string;
 
 // Every route the middleware now guards, one per router-level decision.
 const ADMIN_ROUTES = [
-	['get', '/api/v1/alerts/silence-reset'],
-	['put', '/api/v1/alerts/silence-reset'],
+	['get', '/api/v1/alerts/daily-reset'],
+	['put', '/api/v1/alerts/daily-reset'],
 	['get', '/api/v1/retention'],
 	['put', '/api/v1/retention/config'],
 	['post', '/api/v1/retention/run'],
@@ -176,7 +176,7 @@ describe('routes deliberately left open to non-admins', () => {
 // A router-level `router.use(requireAdmin)` on any of the mixed routers would break
 // one of these; they lock the per-route application in place.
 describe('route ordering is unaffected by the added middleware', () => {
-	test('the alerts silence-reset gate does not leak onto /:alertId', async () => {
+	test('the alerts daily-reset gate does not leak onto /:alertId', async () => {
 		const res = await app.delete('/api/v1/alerts/some-id').set('Authorization', `Bearer ${editorToken}`);
 		expect(res.body.error).not.toBe('Forbidden: Admins only');
 	});

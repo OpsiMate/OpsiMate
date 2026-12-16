@@ -11,6 +11,7 @@ import {
 	CheckCircle2,
 	Flame,
 	MessageSquare,
+	MessageSquareX,
 	RefreshCw,
 	UserMinus,
 	UserPlus,
@@ -100,6 +101,12 @@ const EVENT_STYLES: Record<Exclude<AlertHistoryEventType, AlertHistoryEventType.
 		dotClass: 'bg-sky-500',
 		textClass: 'text-sky-600 dark:text-sky-400',
 		Icon: MessageSquare,
+	},
+	[AlertHistoryEventType.COMMENTS_CLEARED]: {
+		label: 'Comments cleared',
+		dotClass: 'bg-slate-400',
+		textClass: 'text-slate-600 dark:text-slate-300',
+		Icon: MessageSquareX,
 	},
 	[AlertHistoryEventType.INCIDENT_ADDED]: {
 		label: 'Grouped into incident',

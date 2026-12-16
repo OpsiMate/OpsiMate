@@ -13,12 +13,12 @@ import { FileDropzone } from '@/components/ui/file-dropzone';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useToast } from '@/hooks/use-toast';
-import { formatDateTime, formatLongDateTime, formatRelativeTime, parseUTCDate } from '@/lib/datetime';
+import { formatLongDateTime } from '@/lib/datetime';
 import { createSecretOnServer, deleteSecretOnServer, getSecretsFromServer } from '@/lib/sslKeys';
 import { pluralize } from '@/lib/text';
 import { Logger, SecretMetadata, SecretType } from '@OpsiMate/shared';
 import {
-	BellOff,
+	CalendarClock,
 	Check,
 	DatabaseBackup,
 	Edit,
@@ -32,8 +32,9 @@ import {
 	X,
 } from 'lucide-react';
 import { RetentionSettings } from '../components/Settings/RetentionSettings';
-import { SilenceResetSettings } from '../components/Settings/SilenceResetSettings';
+import { DailyResetSettings } from '../components/Settings/DailyResetSettings';
 import { AiSettings } from '../components/Settings/AiSettings';
+import { AuditLogTable } from '../components/Settings/AuditLogTable';
 import { CallbackSettings } from '../components/Settings/CallbackSettings';
 import { LdapSettings } from '../components/Settings/LdapSettings';
 import { RootCauseGuide } from '../components/Settings/AiSettings/RootCauseGuide';
@@ -57,14 +58,13 @@ import {
 	AlertDialogTitle,
 	AlertDialogTrigger,
 } from '../components/ui/alert-dialog';
-import { Badge, type BadgeProps } from '../components/ui/badge';
+import { Badge } from '../components/ui/badge';
 import { Button } from '../components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/card';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../components/ui/select';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../components/ui/table';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../components/ui/tabs';
 import { useFormErrors } from '../hooks/useFormErrors';
-import { useAuditLogs } from '@/hooks/queries/audit/useAuditLogs';
 import { apiRequest } from '../lib/api';
 import { getCurrentUser } from '../lib/auth';
 import { Role, User } from '../types';
@@ -75,7 +75,9 @@ const SETTINGS_TAB_BY_HASH: Record<string, string> = {
 	Users: 'users',
 	Audit_Log: 'audit',
 	retention: 'retention',
-	silences: 'silences',
+	'daily-reset': 'daily-reset',
+	// Old links to the silence-only version of the tab.
+	silences: 'daily-reset',
 	ai: 'ai',
 	mcp: 'ai',
 	callbacks: 'callbacks',
@@ -147,6 +149,7 @@ const Settings: React.FC = () => {
 				handleApiResponse(response);
 			}
 		} catch (error) {
+			logger.error('Failed to fetch users', error);
 			handleApiResponse({
 				success: false,
 				error: 'Failed to fetch users',
@@ -175,6 +178,7 @@ const Settings: React.FC = () => {
 				handleApiResponse(response);
 			}
 		} catch (error) {
+			logger.error('Failed to update user role', error);
 			handleApiResponse({
 				success: false,
 				error: 'Failed to update user role',
@@ -252,6 +256,7 @@ const Settings: React.FC = () => {
 				handleApiResponse(response);
 			}
 		} catch (error) {
+			logger.error('Failed to delete user', error);
 			handleApiResponse({ success: false, error: 'Failed to delete user' });
 		} finally {
 			setDeleting(false);
@@ -286,7 +291,7 @@ const Settings: React.FC = () => {
 									users: 'Users',
 									audit: 'Audit_Log',
 									retention: 'retention',
-									silences: 'silences',
+									'daily-reset': 'daily-reset',
 									ai: 'ai',
 									callbacks: 'callbacks',
 									secrets: 'secrets',
@@ -312,9 +317,9 @@ const Settings: React.FC = () => {
 											<DatabaseBackup className="h-4 w-4" />
 											Data Retention
 										</TabsTrigger>
-										<TabsTrigger value="silences" className="justify-start gap-2">
-											<BellOff className="h-4 w-4" />
-											Alert Silences
+										<TabsTrigger value="daily-reset" className="justify-start gap-2">
+											<CalendarClock className="h-4 w-4" />
+											Daily Reset
 										</TabsTrigger>
 										<TabsTrigger value="ai" className="justify-start gap-2">
 											<Sparkle className="h-4 w-4" />
@@ -651,8 +656,8 @@ const Settings: React.FC = () => {
 										<RetentionSettings />
 									</TabsContent>
 
-									<TabsContent value="silences" className="space-y-6">
-										<SilenceResetSettings />
+									<TabsContent value="daily-reset" className="space-y-6">
+										<DailyResetSettings />
 									</TabsContent>
 
 									<TabsContent value="ai" className="space-y-4">
@@ -762,170 +767,6 @@ const Settings: React.FC = () => {
 };
 
 export default Settings;
-
-interface ActionBadgeProps {
-	variant: BadgeProps['variant'];
-	className: string;
-}
-
-export const AuditLogTable: React.FC = () => {
-	const pageSizeId = useId();
-	const [page, setPage] = useState(1);
-	const [pageSize, setPageSize] = useState(10);
-	const { data, isLoading, error } = useAuditLogs(page, pageSize);
-	const logs = data?.logs ?? [];
-	const total = data?.total ?? 0;
-
-	const totalPages = Math.ceil(total / pageSize);
-
-	const getActionBadgeProps = (action: string): ActionBadgeProps => {
-		switch (action) {
-			case 'CREATE':
-				return { variant: 'secondary', className: 'bg-green-100 text-green-800 border-green-200' };
-			case 'UPDATE':
-				return {
-					variant: 'secondary',
-					className: 'bg-yellow-100 text-yellow-800 border-yellow-200',
-				};
-			case 'DELETE':
-				return { variant: 'destructive', className: '' };
-			default:
-				return { variant: 'outline', className: '' };
-		}
-	};
-
-	const handlePageChange = (newPage: number) => {
-		setPage(newPage);
-	};
-
-	const handlePageSizeChange = (newSize: number) => {
-		setPageSize(newSize);
-		setPage(1);
-	};
-
-	const renderPageNumbers = () => {
-		return Array.from({ length: Math.min(5, totalPages) }, (_, i) => {
-			let pageNum;
-			if (totalPages <= 5) {
-				pageNum = i + 1;
-			} else if (page <= 3) {
-				pageNum = i + 1;
-			} else if (page >= totalPages - 2) {
-				pageNum = totalPages - 4 + i;
-			} else {
-				pageNum = page - 2 + i;
-			}
-
-			return (
-				<Button
-					key={pageNum}
-					variant={page === pageNum ? 'default' : 'outline'}
-					size="sm"
-					onClick={() => handlePageChange(pageNum)}
-					className="min-w-[40px]"
-				>
-					{pageNum}
-				</Button>
-			);
-		});
-	};
-
-	return (
-		<div>
-			<div className="flex justify-end items-center mb-4">
-				<div className="flex items-center gap-2">
-					<label htmlFor={pageSizeId} className="text-sm text-muted-foreground">
-						Items per page:
-					</label>
-					<select
-						id={pageSizeId}
-						value={pageSize}
-						onChange={(e) => handlePageSizeChange(Number(e.target.value))}
-						className="border rounded px-3 py-1 text-sm"
-					>
-						{[5, 10, 15, 20].map((size) => (
-							<option key={size} value={size}>
-								{size}
-							</option>
-						))}
-					</select>
-				</div>
-			</div>
-
-			{isLoading ? (
-				<div className="py-8 text-center">Loading audit logs...</div>
-			) : error ? (
-				<ErrorAlert message={error.message} className="mb-4" />
-			) : (
-				<>
-					{logs.length === 0 ? (
-						<div className="py-8 text-center text-muted-foreground">No audit logs found.</div>
-					) : (
-						<Table>
-							<TableHeader>
-								<TableRow>
-									<TableHead>Time</TableHead>
-									<TableHead>Action</TableHead>
-									<TableHead>Resource</TableHead>
-									<TableHead>Resource Name</TableHead>
-									<TableHead>User</TableHead>
-								</TableRow>
-							</TableHeader>
-							<TableBody>
-								{logs.map((log) => {
-									const actionProps = getActionBadgeProps(log.actionType);
-									return (
-										<TableRow key={log.id}>
-											<TableCell>
-												<span title={formatDateTime(parseUTCDate(log.timestamp))}>
-													{formatRelativeTime(parseUTCDate(log.timestamp))}
-												</span>
-											</TableCell>
-											<TableCell>
-												<Badge variant={actionProps.variant} className={actionProps.className}>
-													{log.actionType}
-												</Badge>
-											</TableCell>
-											<TableCell>
-												<Badge variant="secondary">{log.resourceType}</Badge>
-											</TableCell>
-											<TableCell>{log.resourceName || '-'}</TableCell>
-											<TableCell>{log.userName || '-'}</TableCell>
-										</TableRow>
-									);
-								})}
-							</TableBody>
-						</Table>
-					)}
-
-					{totalPages > 1 && (
-						<div className="flex justify-center items-center gap-3 mt-6 pt-4 border-t">
-							<Button
-								variant="outline"
-								size="sm"
-								onClick={() => handlePageChange(Math.max(1, page - 1))}
-								disabled={page === 1}
-							>
-								&larr; Previous
-							</Button>
-
-							<div className="flex items-center gap-2">{renderPageNumbers()}</div>
-
-							<Button
-								variant="outline"
-								size="sm"
-								onClick={() => handlePageChange(Math.min(totalPages, page + 1))}
-								disabled={page === totalPages}
-							>
-								Next &rarr;
-							</Button>
-						</div>
-					)}
-				</>
-			)}
-		</div>
-	);
-};
 
 interface AddSecretButtonProps {
 	triggerText?: string;

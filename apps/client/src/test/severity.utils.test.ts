@@ -7,23 +7,29 @@ import {
 	getAlertSeverity,
 } from '@/components/Alerts/utils/severity.utils';
 import { describe, expect, test } from 'vitest';
+import { buildAlert } from './fixtures/alert';
 
 describe('getAlertSeverity', () => {
 	test('prefers explicit severity over severity and priority tags', () => {
-		const alert = {
+		const alert = buildAlert({
 			severity: AlertSeverity.INFO,
 			tags: { severity: 'critical', priority: 'P1' },
-		} as unknown as Alert;
+		});
 
 		expect(getAlertSeverity(alert)).toBe(AlertSeverity.INFO);
 	});
 
 	test('falls back from the severity tag to the priority tag, then the default', () => {
-		expect(getAlertSeverity({ tags: { severity: 'critical', priority: 'P5' } } as unknown as Alert)).toBe(
+		// severity is omitted on these alerts so the tag fallback chain is what runs.
+		expect(
+			getAlertSeverity(buildAlert({ severity: undefined, tags: { severity: 'critical', priority: 'P5' } }))
+		).toBe(AlertSeverity.CRITICAL);
+		expect(getAlertSeverity(buildAlert({ severity: undefined, tags: { priority: 'P1' } }))).toBe(
 			AlertSeverity.CRITICAL
 		);
-		expect(getAlertSeverity({ tags: { priority: 'P1' } } as unknown as Alert)).toBe(AlertSeverity.CRITICAL);
-		expect(getAlertSeverity({ tags: {} } as unknown as Alert)).toBe(AlertSeverity.WARNING);
+		expect(getAlertSeverity(buildAlert({ severity: undefined, tags: {} }))).toBe(AlertSeverity.WARNING);
+		// Deliberately invalid shape (every field, including tags, missing): the function
+		// must tolerate it, which is the point of this assertion.
 		expect(getAlertSeverity({} as unknown as Alert)).toBe(AlertSeverity.WARNING);
 	});
 });

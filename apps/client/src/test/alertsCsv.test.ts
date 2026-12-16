@@ -66,14 +66,19 @@ const records = (csv: string): string[][] => {
 	return out;
 };
 
+// Assert by column NAME, not position: a new column (see `links`) shifts every index after
+// it, and a positional assertion would keep passing against the wrong cell.
+const cell = (row: string[], column: (typeof ALERTS_CSV_COLUMNS)[number]): string =>
+	row[ALERTS_CSV_COLUMNS.indexOf(column)];
+
 describe('alertsToCsv', () => {
 	test('the header is the documented column list, and each alert becomes one record', () => {
 		const rows = records(alertsToCsv([alert(), alert({ id: 'a-2', alertName: 'CPU high' })]));
 		expect(rows).toHaveLength(3);
 		expect(rows[0]).toEqual([...ALERTS_CSV_COLUMNS]);
-		expect(rows[1][0]).toBe('a-1');
-		expect(rows[1][3]).toBe('Custom');
-		expect(rows[1][4]).toBe('Disk almost full');
+		expect(cell(rows[1], 'id')).toBe('a-1');
+		expect(cell(rows[1], 'type')).toBe('Custom');
+		expect(cell(rows[1], 'alertName')).toBe('Disk almost full');
 		expect(rows[2][0]).toBe('a-2');
 	});
 
@@ -84,56 +89,82 @@ describe('alertsToCsv', () => {
 		expect(line.endsWith('"')).toBe(true);
 		const row = records(csv)[1];
 		expect(row).toHaveLength(ALERTS_CSV_COLUMNS.length);
-		expect(row[5]).toBe('disk 97%, inode 12%, "critical"');
+		expect(cell(row, 'summary')).toBe('disk 97%, inode 12%, "critical"');
 	});
 
 	test('an embedded newline stays inside its quoted field and does not create a record', () => {
 		const csv = alertsToCsv([alert({ summary: 'first line\nsecond line' })]);
 		expect(records(csv)).toHaveLength(2);
-		expect(records(csv)[1][5]).toBe('first line\r\nsecond line');
+		expect(cell(records(csv)[1], 'summary')).toBe('first line\r\nsecond line');
 	});
 
 	test('a field that starts with a formula trigger gets a literal-text apostrophe', () => {
 		const formula = '=HYPERLINK("http://evil","x")';
 		const row = records(alertsToCsv([alert({ alertName: formula, tags: { '@cmd': 'x' } })]))[1];
-		expect(row[4]).toBe(`'${formula}`);
-		expect(row[11]).toBe("'@cmd=x");
+		expect(cell(row, 'alertName')).toBe(`'${formula}`);
+		expect(cell(row, 'tags')).toBe("'@cmd=x");
 		// ...and a benign value is untouched: the guard is invisible where it is not needed.
-		expect(row[3]).toBe('Custom');
+		expect(cell(row, 'type')).toBe('Custom');
 	});
 
 	test('a value that only becomes formula-like after line-break normalization is neutralized', () => {
 		// A bare LF is not a trigger; written as CRLF it starts with CR, which is. The guard
 		// has to run on what the cell will contain, so the apostrophe has to appear.
 		const row = records(alertsToCsv([alert({ summary: '\n=1+1' })]))[1];
-		expect(row[5]).toBe("'\r\n=1+1");
-		expect(records(alertsToCsv([alert({ summary: '\r\n=1+1' })]))[1][5]).toBe("'\r\n=1+1");
+		expect(cell(row, 'summary')).toBe("'\r\n=1+1");
+		expect(cell(records(alertsToCsv([alert({ summary: '\r\n=1+1' })]))[1], 'summary')).toBe("'\r\n=1+1");
 		// ...and a value whose line break is not leading keeps its break and its text.
-		expect(records(alertsToCsv([alert({ summary: 'line one\rline two' })]))[1][5]).toBe('line one\r\nline two');
+		expect(cell(records(alertsToCsv([alert({ summary: 'line one\rline two' })]))[1], 'summary')).toBe(
+			'line one\r\nline two'
+		);
 	});
 
 	test('owner is the display name when the users list is known, the raw id otherwise', () => {
 		const owned = alert({ ownerId: 'u-1' });
 		const names = new Map([['u-1', 'Dana Levi']]);
-		expect(records(alertsToCsv([owned], { ownerNames: names }))[1][6]).toBe('Dana Levi');
-		expect(records(alertsToCsv([owned]))[1][6]).toBe('u-1');
-		expect(records(alertsToCsv([alert()]))[1][6]).toBe('');
+		expect(cell(records(alertsToCsv([owned], { ownerNames: names }))[1], 'owner')).toBe('Dana Levi');
+		expect(cell(records(alertsToCsv([owned]))[1], 'owner')).toBe('u-1');
+		expect(cell(records(alertsToCsv([alert()]))[1], 'owner')).toBe('');
 	});
 
 	test('silenced carries its expiry: empty when not silenced, "forever", or the timestamp', () => {
-		expect(records(alertsToCsv([alert()]))[1][10]).toBe('');
-		expect(records(alertsToCsv([alert({ isSilenced: true })]))[1][10]).toBe('forever');
+		expect(cell(records(alertsToCsv([alert()]))[1], 'silenced')).toBe('');
+		expect(cell(records(alertsToCsv([alert({ isSilenced: true })]))[1], 'silenced')).toBe('forever');
 		expect(
-			records(alertsToCsv([alert({ isSilenced: true, silencedUntil: '2026-12-02T09:00:00.000Z' })]))[1][10]
+			cell(
+				records(alertsToCsv([alert({ isSilenced: true, silencedUntil: '2026-12-02T09:00:00.000Z' })]))[1],
+				'silenced'
+			)
 		).toBe('2026-12-02T09:00:00.000Z');
 	});
 
 	test('tags flatten to "k=v; k2=v2", and an absent team or incident leaves the cell empty', () => {
 		const row = records(alertsToCsv([alert({ tags: { env: 'prod', service: 'api' }, incidentId: 12 })]))[1];
-		expect(row[7]).toBe('');
-		expect(row[11]).toBe('env=prod; service=api');
-		expect(row[13]).toBe('12');
-		expect(records(alertsToCsv([alert({ team: 'platform' })]))[1][7]).toBe('platform');
+		expect(cell(row, 'team')).toBe('');
+		expect(cell(row, 'tags')).toBe('env=prod; service=api');
+		expect(cell(row, 'incidentId')).toBe('12');
+		expect(cell(records(alertsToCsv([alert({ team: 'platform' })]))[1], 'team')).toBe('platform');
+	});
+
+	test('links join as "label: url", an unlabelled link is its url, and alertUrl keeps its column', () => {
+		const row = records(
+			alertsToCsv([
+				alert({
+					alertUrl: 'https://grafana.example.com/a/1',
+					links: [
+						{ label: 'Runbook', url: 'https://wiki.example.com/runbooks/disk' },
+						{ label: '', url: 'https://grafana.example.com/d/abc' },
+					],
+				}),
+			])
+		)[1];
+		expect(cell(row, 'links')).toBe(
+			'Runbook: https://wiki.example.com/runbooks/disk; https://grafana.example.com/d/abc'
+		);
+		// The legacy field is written too: integrations still populate it, and an alert may
+		// carry one, the other, or both.
+		expect(cell(row, 'alertUrl')).toBe('https://grafana.example.com/a/1');
+		expect(cell(records(alertsToCsv([alert()]))[1], 'links')).toBe('');
 	});
 
 	test('an empty view yields the header alone rather than an empty file', () => {

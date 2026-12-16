@@ -39,7 +39,7 @@ export const queryKeys = {
 	actions: ['actions'] as const,
 	callbacks: ['callbacks'] as const,
 	retention: ['retention'] as const,
-	silenceReset: ['silenceReset'] as const,
+	dailyReset: ['dailyReset'] as const,
 	ai: ['ai'] as const,
 	ldap: ['ldap'] as const,
 	// Application / server version queries — the shared prefix plus the two concrete keys.

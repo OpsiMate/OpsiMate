@@ -5,7 +5,7 @@ import { useColumnResize } from '@/components/Alerts/AlertsTable/hooks/useColumn
 
 // The gesture contract: live widths flow through local state while the mouse moves,
 // the dashboard-facing callback fires exactly ONCE per gesture (on mouseup), values
-// clamp to the column minimums, and double-click resets a column to automatic.
+// clamp to the column minimums, and resetColumn returns a column to automatic sizing.
 
 interface StartDragResult {
 	headerCell: HTMLTableCellElement;
@@ -29,8 +29,8 @@ const mouseEventAt = (target: HTMLElement, clientX: number): React.MouseEvent =>
 	({
 		clientX,
 		target,
-		preventDefault: () => undefined,
-		stopPropagation: () => undefined,
+		preventDefault: (): void => undefined,
+		stopPropagation: (): void => undefined,
 	}) as unknown as React.MouseEvent;
 
 const documentMouse = (type: 'mousemove' | 'mouseup', clientX: number) => {
@@ -108,8 +108,8 @@ describe('useColumnResize', () => {
 		const keyEventOn = (target: HTMLElement) =>
 			({
 				target,
-				preventDefault: () => undefined,
-				stopPropagation: () => undefined,
+				preventDefault: (): void => undefined,
+				stopPropagation: (): void => undefined,
 			}) as unknown as React.KeyboardEvent;
 
 		act(() => {

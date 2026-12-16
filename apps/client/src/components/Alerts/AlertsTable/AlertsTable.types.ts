@@ -66,6 +66,9 @@ export interface AlertsTableProps {
 	// onColumnWidthsChange once per drag gesture (never per mousemove).
 	columnWidths?: Record<string, number>;
 	onColumnWidthsChange?: (widths: Record<string, number>) => void;
+	// Rows "Fit columns to content" measures. Defaults to this table's own rows; the split
+	// view passes both panes' rows so the two tables, which share one width map, fit alike.
+	fitSampleAlerts?: Alert[];
 	tagKeys?: TagKeyInfo[];
 	timeRange?: TimeRange;
 	onTimeRangeChange?: (range: TimeRange) => void;
@@ -80,6 +83,8 @@ export interface AlertsTableProps {
 	// Optional caption rendered flush at the top of the table container (e.g. a section
 	// title + count), so callers don't need a separate header row above the table.
 	heading?: ReactNode;
+	// Extra classes for the caption band (e.g. a tint that marks which section this is).
+	headingClassName?: string;
 }
 
 export interface SortConfig {

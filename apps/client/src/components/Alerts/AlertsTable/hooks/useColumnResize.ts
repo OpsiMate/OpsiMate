@@ -31,7 +31,8 @@ export interface UseColumnResizeResult {
 	// the drag origin, so the gesture starts from whatever the column measures right
 	// now — auto-sized, class-sized or already manual.
 	startResize: (column: string, event: React.MouseEvent) => void;
-	// Double-click on the handle: back to automatic sizing for that column.
+	// Backspace/Delete on the handle (and double-click where no fit handler is wired): back
+	// to automatic sizing for that column.
 	resetColumn: (column: string) => void;
 	// Keyboard resize: one arrow press adjusts the column by a fixed step and commits
 	// immediately (there's no gesture to batch). Reads the header cell's rendered width

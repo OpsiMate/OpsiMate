@@ -1,10 +1,10 @@
 import { describe, expect, test, vi } from 'vitest';
-import { AlertSeverity, AlertStatus, type Alert } from '@OpsiMate/shared';
+import { AlertSeverity, AlertStatus, type Action, type Alert } from '@OpsiMate/shared';
 import { AlertDetailsBottomSections } from '@/components/Alerts/AlertDetails/AlertDetailsBottomSections';
 import { render, screen } from './test-utils';
 
 vi.mock('@/hooks/queries/actions', () => ({
-	useActions: () => ({ data: [], isLoading: false }),
+	useActions: () => ({ data: [] as Action[], isLoading: false }),
 	usePreviewAction: () => ({ isPending: false, mutateAsync: vi.fn() }),
 	useRunAction: () => ({ isPending: false, mutateAsync: vi.fn() }),
 }));

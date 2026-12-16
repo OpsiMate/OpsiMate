@@ -32,7 +32,7 @@ const { calls, listState } = vi.hoisted((): HoistedState => ({
 }));
 
 vi.mock('@/hooks/queries/callbacks', () => ({
-	useCallbacks: () => ({ data: listState.current, isLoading: false, error: null }),
+	useCallbacks: () => ({ data: listState.current, isLoading: false, error: null as Error | null }),
 	useCreateCallback: () => ({ mutateAsync: calls.create, isPending: false }),
 	useUpdateCallback: () => ({ mutateAsync: calls.update, isPending: false }),
 	useDeleteCallback: () => ({ mutateAsync: calls.remove, isPending: false }),

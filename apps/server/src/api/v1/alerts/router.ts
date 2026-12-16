@@ -1,8 +1,9 @@
 import { Router } from 'express';
 import { AlertController } from './controller';
+import { AlertWebhookController } from './webhookController';
 import { requireAdmin } from '../../../middleware/auth';
 
-export default function createAlertRouter(controller: AlertController) {
+export default function createAlertRouter(controller: AlertController, webhookController: AlertWebhookController) {
 	const router = Router();
 
 	// CRUD
@@ -17,9 +18,9 @@ export default function createAlertRouter(controller: AlertController) {
 	// (must be before /:alertId to avoid route conflicts)
 	router.post('/bulk', controller.bulkAlertAction.bind(controller));
 
-	// Daily silence reset settings (admin; must be before /:alertId to avoid route conflicts)
-	router.get('/silence-reset', requireAdmin, controller.getSilenceResetSettings.bind(controller));
-	router.put('/silence-reset', requireAdmin, controller.updateSilenceResetSettings.bind(controller));
+	// Org-wide daily reset (silences, comments) — admin only; before /:alertId to avoid route conflicts.
+	router.get('/daily-reset', requireAdmin, controller.getDailyResetSettings.bind(controller));
+	router.put('/daily-reset', requireAdmin, controller.updateDailyResetSettings.bind(controller));
 
 	// Resolved alerts (must be before /:alertId to avoid route conflicts)
 	router.get('/resolved', controller.getResolvedAlerts.bind(controller));
@@ -59,12 +60,12 @@ export default function createAlertRouter(controller: AlertController) {
 	router.post('/:alertId/root-cause/rating', controller.rateRootCause.bind(controller));
 
 	// Create custom alerts
-	router.post('/custom/datadog', controller.createCustomDatadogAlert.bind(controller));
-	router.post('/custom/grafana', controller.createCustomGrafanaAlert.bind(controller));
-	router.post('/custom/gcp', controller.createCustomGCPAlert.bind(controller));
-	router.post('/custom/uptimekuma', controller.createUptimeKumaAlert.bind(controller));
-	router.post('/custom/zabbix', controller.createZabbixAlert.bind(controller));
-	router.post('/custom', controller.createCustomAlert.bind(controller));
+	router.post('/custom/datadog', webhookController.createCustomDatadogAlert.bind(webhookController));
+	router.post('/custom/grafana', webhookController.createCustomGrafanaAlert.bind(webhookController));
+	router.post('/custom/gcp', webhookController.createCustomGCPAlert.bind(webhookController));
+	router.post('/custom/uptimekuma', webhookController.createUptimeKumaAlert.bind(webhookController));
+	router.post('/custom/zabbix', webhookController.createZabbixAlert.bind(webhookController));
+	router.post('/custom', webhookController.createCustomAlert.bind(webhookController));
 
 	return router;
 }
