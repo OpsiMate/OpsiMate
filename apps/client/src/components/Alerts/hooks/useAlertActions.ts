@@ -1,22 +1,12 @@
-import {
-	useDeleteAlert,
-	useDeleteResolvedAlert,
-	useSilenceAlert,
-	useUnresolveAlert,
-	useUnsilenceAlert,
-} from '@/hooks/queries/alerts';
+import { useDeleteAlert, useSilenceAlert, useUnresolveAlert, useUnsilenceAlert } from '@/hooks/queries/alerts';
 import { useToast } from '@/hooks/use-toast';
-import { pluralize } from '@/lib/text';
-import { Alert } from '@OpsiMate/shared';
 
-// Single-alert actions plus the one bulk action that stays client-fanned (permanent
-// delete). Every other bulk action goes through useBulkAlertAction — one server request
-// over ids or over every alert matching a query.
+// Single-alert actions. Every bulk action goes through useBulkAlertAction — one server
+// request over ids or over every alert matching a query.
 export const useAlertActions = () => {
 	const silenceAlertMutation = useSilenceAlert();
 	const unsilenceAlertMutation = useUnsilenceAlert();
 	const deleteAlertMutation = useDeleteAlert();
-	const deleteResolvedAlertMutation = useDeleteResolvedAlert();
 	const unresolveAlertMutation = useUnresolveAlert();
 	const { toast } = useToast();
 
@@ -44,8 +34,9 @@ export const useAlertActions = () => {
 		}
 	};
 
-	// Deleting an active alert IS resolving it (permanent delete only exists for resolved
-	// alerts), so the feedback speaks in resolve terms.
+	// Deleting an active alert IS resolving it (the DELETE route resolves; permanent
+	// deletion is API-only and not offered in the UI), so the feedback speaks in resolve
+	// terms.
 	const handleDeleteAlert = async (alertId: string, comment?: string) => {
 		try {
 			await deleteAlertMutation.mutateAsync({ alertId, comment });
@@ -79,37 +70,10 @@ export const useAlertActions = () => {
 		}
 	};
 
-	// Permanently delete the selected active alerts: resolve each one, then remove it from
-	// the resolved list (permanent delete only exists for resolved alerts).
-	const handleDeleteForeverAll = async (selectedAlerts: Alert[], onComplete: () => void) => {
-		const results = await Promise.allSettled(
-			selectedAlerts.map(async (alert) => {
-				await deleteAlertMutation.mutateAsync({ alertId: alert.id });
-				await deleteResolvedAlertMutation.mutateAsync(alert.id);
-			})
-		);
-		const successCount = results.filter((r) => r.status === 'fulfilled').length;
-		const failCount = results.length - successCount;
-		toast(
-			failCount > 0
-				? {
-						title: 'Partial delete',
-						description: `Deleted ${successCount} ${pluralize(successCount, 'alert')}, ${failCount} failed`,
-						variant: 'destructive',
-					}
-				: {
-						title: 'Alerts deleted',
-						description: `Permanently deleted ${successCount} ${pluralize(successCount, 'alert')}`,
-					}
-		);
-		onComplete();
-	};
-
 	return {
 		handleSilenceAlert,
 		handleUnsilenceAlert,
 		handleDeleteAlert,
 		handleUnresolveAlert,
-		handleDeleteForeverAll,
 	};
 };
