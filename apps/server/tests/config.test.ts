@@ -259,7 +259,6 @@ describe('the login session length', () => {
 			process.env.CONFIG_FILE = writeConfigFile(validFile({ auth: { session_ttl: bad } }));
 			expect((await freshConfig()).getSessionTtl(), `file value ${JSON.stringify(bad)}`).toBe('7h');
 		}
-		process.env.CONFIG_FILE = undefined as unknown as string;
 		delete process.env.CONFIG_FILE;
 		process.env.AUTH_SESSION_TTL = 'never';
 		expect((await freshConfig()).getSessionTtl()).toBe('7h');
