@@ -26,7 +26,7 @@ export const alertCommentHandlers = [
 
 	http.post(`${API_BASE}/alerts/:alertId/root-cause/rating`, async ({ params, request }) => {
 		// Mirror the server's zod validation: only 'up'/'down' mutate state.
-		const body = (await request.json().catch(() => null)) as RateRootCauseBody | null;
+		const body = (await request.json().catch((): null => null)) as RateRootCauseBody | null;
 		const rating = body?.rating;
 		if (rating !== 'up' && rating !== 'down') {
 			return HttpResponse.json({ success: false, error: 'Validation error' }, { status: 400 });

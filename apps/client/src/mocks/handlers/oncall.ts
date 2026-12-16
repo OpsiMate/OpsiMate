@@ -67,7 +67,7 @@ export const oncallHandlers = [
 				{ status: 409 }
 			);
 		}
-		const team = {
+		const team: OncallTeamState = {
 			id: randomId(),
 			name: body.name,
 			rotationIntervalDays: body.rotationIntervalDays || null,

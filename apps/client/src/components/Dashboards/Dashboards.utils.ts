@@ -1,4 +1,5 @@
 import { Dashboard } from '@/hooks/queries/dashboards/dashboards.types';
+import { Tag } from '@OpsiMate/shared';
 import { FAVORITES_STORAGE_KEY } from './Dashboards.constants';
 import { DashboardWithFavorite } from './Dashboards.types';
 
@@ -34,7 +35,7 @@ export const enrichDashboardsWithFavorites = (dashboards: Dashboard[]): Dashboar
 	return dashboards.map((dashboard) => ({
 		...dashboard,
 		isFavorite: favorites.includes(dashboard.id),
-		tags: [],
+		tags: [] as Tag[],
 	}));
 };
 

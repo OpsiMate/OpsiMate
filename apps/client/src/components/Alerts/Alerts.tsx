@@ -1029,7 +1029,7 @@ const Alerts = () => {
 
 	// Direct (no confirmation dialog), matching the single-row unsilence: it's
 	// non-destructive and instantly reversible by silencing again.
-	const handleUnsilenceAllSelected = () =>
+	const handleUnsilenceAllSelected = (): void =>
 		void runBulkAction({ action: 'unsilence' }, { title: 'Alerts unsilenced', verb: 'Unsilenced' });
 
 	// What the confirmation dialogs promise: the loaded selection's size, or — with "all
@@ -1101,8 +1101,8 @@ const Alerts = () => {
 
 	// Next-page triggers per view; undefined when the loaded set is complete so the
 	// table doesn't keep firing at the bottom of a fully-loaded list.
-	const loadMoreActive = hasMoreActive ? () => void fetchMoreActive() : undefined;
-	const loadMoreResolved = hasMoreResolved ? () => void fetchMoreResolved() : undefined;
+	const loadMoreActive = hasMoreActive ? (): void => void fetchMoreActive() : undefined;
+	const loadMoreResolved = hasMoreResolved ? (): void => void fetchMoreResolved() : undefined;
 	const loadMoreAll =
 		hasMoreActive || hasMoreResolved
 			? () => {
