@@ -47,6 +47,12 @@ export const useSessionExpiry = () => {
 	useEffect(() => {
 		let timer: ReturnType<typeof setTimeout> | null = null;
 		let cancelled = false;
+		// One chain at a time: a tick that is waiting on the server must not be joined by a
+		// second one (a storage event can arrive meanwhile), or both would arm a timer and
+		// the server would be asked twice as often from then on. A restart while a check is
+		// pending is noted and the chain picks it up when the check returns.
+		let checking = false;
+		let restartWanted = false;
 
 		const arm = (delayMs: number) => {
 			timer = setTimeout(() => void tick(), Math.min(Math.max(delayMs, 0), MAX_TIMEOUT_MS));
@@ -54,6 +60,10 @@ export const useSessionExpiry = () => {
 
 		const tick = async () => {
 			if (cancelled) return;
+			if (checking) {
+				restartWanted = true;
+				return;
+			}
 			const expiresAt = getSessionExpiresAt();
 			// No token (logged out, or the playground): nothing to watch.
 			if (expiresAt === null) return;
@@ -77,8 +87,17 @@ export const useSessionExpiry = () => {
 			}
 			// Due by this clock. If the server agrees, lib/api has already ended the session;
 			// if it still accepts the token, or could not be reached, look again in a while.
-			const accepted = await sessionStillAccepted();
+			checking = true;
+			const accepted = await sessionStillAccepted().finally(() => {
+				checking = false;
+			});
 			if (cancelled) return;
+			if (restartWanted) {
+				// The token changed while the server was being asked: judge the new one now.
+				restartWanted = false;
+				void tick();
+				return;
+			}
 			if (accepted || getSessionExpiresAt() !== null) arm(SESSION_RECHECK_MS);
 		};
 

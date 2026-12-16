@@ -120,6 +120,10 @@ export function safeReturnPath(raw: string | null | undefined): string {
 		return ROUTES.home;
 	}
 	if (url.origin !== window.location.origin) return ROUTES.home;
+	// The rebuilt path is itself assigned to location.href later, and a pathname may
+	// legitimately begin with "//" ("/.//evil.example" resolves to one) — which the
+	// browser would then read as a protocol-relative URL. Such a path is never a page here.
+	if (/^[/\\]{2}/.test(url.pathname)) return ROUTES.home;
 	// Compared the way the router matches: case-insensitively, trailing slash or not —
 	// "/LOGIN/" is the login page too.
 	const pathname = url.pathname.toLowerCase().replace(/\/+$/, '') || '/';

@@ -90,6 +90,15 @@ describe('safeReturnPath', () => {
 		expect(safeReturnPath('javascript:alert(1)')).toBe('/');
 	});
 
+	test('a same-origin path whose pathname begins with two slashes is refused: assigned, it would read as protocol-relative', () => {
+		expect(safeReturnPath('/.//evil.example/path')).toBe('/');
+		expect(safeReturnPath('/..//evil.example/path')).toBe('/');
+		expect(safeReturnPath('/./\\evil.example/path')).toBe('/');
+		expect(safeReturnPath('/a/..//evil.example')).toBe('/');
+		// A single leading slash after normalisation is fine.
+		expect(safeReturnPath('/./alerts/../mute-policies?tab=rules')).toBe('/mute-policies?tab=rules');
+	});
+
 	test('never returns to an auth page, however the router would spell it', () => {
 		expect(safeReturnPath('/login')).toBe('/');
 		expect(safeReturnPath('/login?expired=true')).toBe('/');
@@ -267,6 +276,54 @@ describe('useSessionExpiry', () => {
 		await advance(SESSION_RECHECK_MS);
 		expect(profileChecks()).toHaveLength(2);
 		expect(localStorage.getItem(AUTH_TOKEN_STORAGE_KEY)).not.toBeNull();
+	});
+
+	test('a storage event while the server is being asked does not start a second polling chain', async () => {
+		// The server answers only when released, so the check is pending for a while.
+		let release: (() => void) | null = null;
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(
+				() =>
+					new Promise<Response>((resolve) => {
+						release = () => resolve(jsonResponse({ success: true, data: { id: 7 } }, 200));
+					})
+			)
+		);
+		localStorage.setItem(
+			AUTH_TOKEN_STORAGE_KEY,
+			tokenFor({
+				id: 7,
+				role: 'editor',
+				iat: Math.floor((NOW - 10 * HOUR) / 1000),
+				exp: Math.floor((NOW - 3 * HOUR) / 1000),
+			})
+		);
+		renderGuardHook();
+		await advance(0);
+		expect(profileChecks()).toHaveLength(1);
+
+		// Another tab writes to localStorage (any key) while the check is pending.
+		act(() => {
+			window.dispatchEvent(new StorageEvent('storage', { key: 'sidebar' }));
+		});
+		await advance(0);
+		expect(profileChecks()).toHaveLength(1);
+
+		await act(async () => {
+			release?.();
+			await Promise.resolve();
+		});
+		await advance(0);
+		// The restart requested meanwhile judged the token again: one more check, no more.
+		expect(profileChecks()).toHaveLength(2);
+		await act(async () => {
+			release?.();
+			await Promise.resolve();
+		});
+		await advance(SESSION_RECHECK_MS);
+		// One chain: one check per recheck interval, not two.
+		expect(profileChecks()).toHaveLength(3);
 	});
 
 	test('a token re-issued before the timer fires is re-armed, not ended', async () => {
