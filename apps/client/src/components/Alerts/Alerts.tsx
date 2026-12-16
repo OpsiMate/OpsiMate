@@ -10,7 +10,7 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { useDashboard } from '@/context/DashboardContext';
 import { deserializeTimeRange, readLegacySeverityColors, serializeTimeRange } from '@/context/DashboardContext.utils';
-import { FilterChange, diffFilterChanges, splitOwnerPaneCounts, getResolvedAlertDeleteHandler } from './Alerts.utils';
+import { FilterChange, diffFilterChanges, splitOwnerPaneCounts } from './Alerts.utils';
 import { ViewNotice, ViewNoticeAction } from './ViewNotice';
 import {
 	useAlertFacets,
@@ -19,7 +19,6 @@ import {
 	useAlerts,
 	useBulkAlertAction,
 	useResolvedAlerts,
-	useDeleteResolvedAlert,
 	useMarkAlertRead,
 } from '@/hooks/queries/alerts';
 import { IncidentDialog } from './IncidentDialog';
@@ -88,8 +87,6 @@ import {
 	useFilterPanelCollapsed,
 	useIncidentActions,
 } from './hooks';
-
-import { canDelete } from '@/lib/permissions';
 
 // Options for the alert-list picker (one dropdown instead of three toggle buttons);
 // per-tab counts come from the filtered lists at render time.
@@ -832,14 +829,7 @@ const Alerts = () => {
 		});
 	};
 
-	const {
-		handleSilenceAlert,
-		handleUnsilenceAlert,
-		handleDeleteAlert,
-		handleUnresolveAlert,
-		handleDeleteForeverAll,
-	} = useAlertActions();
-	const deleteResolvedAlertMutation = useDeleteResolvedAlert();
+	const { handleSilenceAlert, handleUnsilenceAlert, handleDeleteAlert, handleUnresolveAlert } = useAlertActions();
 	const markAlertReadMutation = useMarkAlertRead();
 	const {
 		incidentsById,
@@ -990,28 +980,10 @@ const Alerts = () => {
 		return runBulkAction({ action: 'resolve', comment }, { title: 'Alerts resolved', verb: 'Resolved' });
 	};
 
-	// Permanent delete stays scoped to the LOADED selection on purpose: an irreversible
-	// action must never apply to alerts the user hasn't at least had the chance to see.
-	const handleDeleteAllSelected = async () => {
-		setSelectedAlert(null);
-		await handleDeleteForeverAll(selectedAlerts, () => handleSelectAlerts([]));
-	};
+	// Silence and resolve change alert state in one click from several places, so each one
+	// funnels through a confirmation dialog before running. Permanent deletion is not
+	// offered anywhere in the UI (#1535): it is API-only, for admins.
 
-	const handleDeleteResolvedAlert = async (alertId: string) => {
-		try {
-			await deleteResolvedAlertMutation.mutateAsync(alertId);
-			toast({ title: 'Alert deleted', description: 'The alert was permanently removed.' });
-		} catch (err) {
-			toast({
-				title: 'Failed to delete alert',
-				description: err instanceof Error ? err.message : 'Unknown error',
-				variant: 'destructive',
-			});
-		}
-	};
-
-	// Silence, resolve, and delete change alert state in one click from several places, so
-	// each one funnels through a confirmation dialog before running.
 	const confirmSilenceAlert = (alertId: string) =>
 		setPendingAction({
 			title: 'Silence this alert?',
@@ -1053,26 +1025,6 @@ const Alerts = () => {
 			commentPlaceholder: 'What fixed it / why is this resolved?',
 			run: (comment) => void handleDeleteAlert(alertId, comment),
 		});
-	};
-
-	const confirmDeleteResolvedAlert = (alertId: string) =>
-		setPendingAction({
-			title: 'Delete this alert permanently?',
-			description:
-				'The alert will be removed for good and will no longer appear in the Resolved list. This cannot be undone.',
-			confirmLabel: 'Delete',
-			destructive: true,
-			run: () => void handleDeleteResolvedAlert(alertId),
-		});
-
-	// Combined "All" view: route to the delete confirmation for resolved rows, the resolve
-	// confirmation for active ones.
-	const confirmDeleteAnyAlert = (alertId: string) => {
-		if (resolvedIds.has(alertId)) {
-			confirmDeleteResolvedAlert(alertId);
-		} else {
-			confirmResolveAlert(alertId);
-		}
 	};
 
 	// Direct (no confirmation dialog), matching the single-row unsilence: it's
@@ -1687,13 +1639,6 @@ const Alerts = () => {
 											onAssignOwnerAll={handleAssignOwnerAllSelected}
 											onResolveAll={confirmResolveAllSelected}
 											onCommentAll={confirmCommentAllSelected}
-											// Permanent delete never runs by-filter — it stays on the loaded
-											// selection, so it's hidden while "all matching" is armed.
-											onDeleteAll={
-												canDelete() && !allMatchingSelected
-													? handleDeleteAllSelected
-													: undefined
-											}
 											actionsDisabled={bulkAction.isPending}
 										/>
 									</div>
@@ -1718,10 +1663,7 @@ const Alerts = () => {
 										onSortChange={(field, dir) => setAlertSort({ field, dir })}
 										onSilenceAlert={undefined}
 										onUnsilenceAlert={undefined}
-										onDeleteAlert={getResolvedAlertDeleteHandler(
-											canDelete(),
-											confirmDeleteResolvedAlert
-										)}
+										onDeleteAlert={undefined}
 										onUnresolveAlert={handleUnresolveAlert}
 										onSelectAlerts={undefined}
 										selectedAlerts={[]}
@@ -1775,7 +1717,9 @@ const Alerts = () => {
 										onSortChange={(field, dir) => setAlertSort({ field, dir })}
 										onSilenceAlert={confirmSilenceAlert}
 										onUnsilenceAlert={handleUnsilenceAlert}
-										onDeleteAlert={confirmDeleteAnyAlert}
+										// Resolve for active rows; a resolved row's menu has no delete
+										// (#1457), so nothing is wired for it.
+										onDeleteAlert={confirmResolveAlert}
 										onUnresolveAlert={handleUnresolveAlert}
 										onSelectAlerts={undefined}
 										selectedAlerts={[]}
@@ -1840,13 +1784,7 @@ const Alerts = () => {
 										onClose={() => setSelectedAlert(null)}
 										onSilence={confirmSilenceAlert}
 										onUnsilence={handleUnsilenceAlert}
-										onDelete={
-											selectedIsResolved
-												? canDelete()
-													? confirmDeleteResolvedAlert
-													: undefined
-												: confirmResolveAlert
-										}
+										onDelete={selectedIsResolved ? undefined : confirmResolveAlert}
 										onUnresolve={handleUnresolveAlert}
 									/>
 								);
