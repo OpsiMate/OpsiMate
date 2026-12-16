@@ -1,6 +1,6 @@
 import { QueryClient, QueryKey } from '@tanstack/react-query';
 import { describe, expect, test } from 'vitest';
-import { Alert, AlertGroupSummaryNode } from '@OpsiMate/shared';
+import { Alert, AlertGroupSummaryNode, AlertListQuery } from '@OpsiMate/shared';
 import {
 	applyToAlertCaches,
 	removeAlertsFromCache,
@@ -26,14 +26,7 @@ const node = (value: string, count: number): AlertGroupSummaryNode => ({
 const counts = (nodes: AlertGroupSummaryNode[] | undefined) =>
 	Object.fromEntries((nodes ?? []).map((n) => [n.value, n.count]));
 
-interface AlertListScope {
-	filters: Record<string, string[]>;
-	from: string;
-	to: string | null;
-	search: string | undefined;
-}
-
-const scope: AlertListScope = {
+const scope: Pick<AlertListQuery, 'filters' | 'from' | 'to' | 'search'> = {
 	filters: { severity: ['critical'] },
 	from: '2026-11-01T00:00:00Z',
 	to: null,
