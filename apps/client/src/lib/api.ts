@@ -1,4 +1,4 @@
-import { AUTH_TOKEN_STORAGE_KEY, loginUrlForExpiredSession } from './auth';
+import { AUTH_TOKEN_STORAGE_KEY, clearSessionToken, loginUrlForExpiredSession } from './auth';
 import type { UserInfo } from '@/hooks/queries/users/useUsers';
 import {
 	AiConfig,
@@ -116,7 +116,7 @@ async function apiRequest<T>(
 			// Try to parse the error as JSON to handle validation errors properly
 
 			if (response.status === 401 && !isPlaygroundMode()) {
-				localStorage.removeItem(AUTH_TOKEN_STORAGE_KEY);
+				clearSessionToken();
 
 				const authPages = new Set<string>([
 					ROUTES.login,

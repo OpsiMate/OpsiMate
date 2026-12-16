@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import userEvent from '@testing-library/user-event';
 import Login, { SESSION_EXPIRED_MESSAGE } from '@/pages/Login';
-import { AUTH_TOKEN_STORAGE_KEY } from '@/lib/auth';
+import { AUTH_TOKEN_STORAGE_KEY, AUTH_TOKEN_STORED_AT_KEY } from '@/lib/auth';
 import { render, screen, waitFor } from './test-utils';
 
 // Sent to the login page by an expired session, a person is told why — not left with a
@@ -52,6 +52,7 @@ describe('Login after a session expired', () => {
 		await user.click(screen.getByRole('button', { name: 'Login' }));
 
 		await waitFor(() => expect(localStorage.getItem(AUTH_TOKEN_STORAGE_KEY)).toBe('new.session.token'));
+		expect(Number(localStorage.getItem(AUTH_TOKEN_STORED_AT_KEY))).toBeGreaterThan(0);
 		expect(window.location.href).toBe('/mute-policies?tab=rules');
 	});
 

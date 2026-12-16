@@ -15,8 +15,9 @@ import { useLocation } from 'react-router-dom';
 // clock and decides again. That is what makes it safe: a token re-issued meanwhile (a
 // password change, a login in another tab) is simply re-armed, never ended by a timer set
 // for its predecessor; a delay clamped under setTimeout's ceiling just comes back for
-// another look; and whether the token has really expired is the server's call, not this
-// browser's clock — a workstation whose clock runs ahead must not lock its operator out.
+// another look. The deadline itself is measured on this clock (see getSessionExpiresAt),
+// and when it arrives whether the token has really expired is still the server's call —
+// a workstation whose clock disagrees with the server's must not lock its operator out.
 
 export const SESSION_WARNING_BEFORE_MS = 5 * 60 * 1000;
 export const SESSION_WARNING_TITLE = 'Your session ends in 5 minutes';

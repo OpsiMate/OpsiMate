@@ -4,6 +4,10 @@ import { getPlaygroundUser, isPlaygroundMode } from './playground';
 import { ROUTES } from './routes';
 
 export const AUTH_TOKEN_STORAGE_KEY = 'jwt';
+// When the token in AUTH_TOKEN_STORAGE_KEY was stored, by this browser's clock. The token's
+// own iat/exp are server time; this is what lets its remaining lifetime be measured here
+// without trusting the two clocks to agree.
+export const AUTH_TOKEN_STORED_AT_KEY = 'jwt_stored_at';
 // Query parameters the login page reads: ?expired=true shows the "session expired" notice,
 // ?next=/path brings the person back to where the session ended.
 export const SESSION_EXPIRED_QUERY = 'expired';
@@ -68,12 +72,36 @@ export function getUserRole(): Role | null {
 	return user?.role || null;
 }
 
-// When the current login token stops being accepted, in ms since the epoch; null without a
-// token, in the playground, or for a token that carries no exp.
+// Every place that receives a login token (login, register, a password change) stores it
+// through here, with the moment it arrived, so the session's remaining lifetime can be
+// measured on this clock. Clearing goes through clearSessionToken for the same reason.
+export function storeSessionToken(token: string): void {
+	localStorage.setItem(AUTH_TOKEN_STORAGE_KEY, token);
+	localStorage.setItem(AUTH_TOKEN_STORED_AT_KEY, String(Date.now()));
+}
+
+export function clearSessionToken(): void {
+	localStorage.removeItem(AUTH_TOKEN_STORAGE_KEY);
+	localStorage.removeItem(AUTH_TOKEN_STORED_AT_KEY);
+}
+
+// When the current login token stops being accepted, in ms since the epoch on this
+// browser's clock; null without a token, in the playground, or for a token without exp.
+//
+// The token's iat and exp are the server's clock. A workstation's clock is routinely
+// minutes off, and judging exp against Date.now() would then warn too early, too late or
+// never. So the lifetime is taken from the token (exp - iat) and counted from the moment
+// the token was stored here — both ends on the same clock. A token stored before this
+// record existed falls back to exp as given.
 export function getSessionExpiresAt(): number | null {
 	if (isPlaygroundMode()) return null;
 	const user = getCurrentUser();
 	if (!user || typeof user.exp !== 'number' || !Number.isFinite(user.exp) || user.exp <= 0) return null;
+	const storedAt = Number(localStorage.getItem(AUTH_TOKEN_STORED_AT_KEY));
+	const lifetimeMs = typeof user.iat === 'number' && Number.isFinite(user.iat) ? (user.exp - user.iat) * 1000 : NaN;
+	if (Number.isFinite(storedAt) && storedAt > 0 && Number.isFinite(lifetimeMs) && lifetimeMs > 0) {
+		return storedAt + lifetimeMs;
+	}
 	return user.exp * 1000;
 }
 
@@ -112,13 +140,13 @@ export function loginUrlForExpiredSession(from: string = window.location.pathnam
 // Clears the session and sends the browser to the login page. A full navigation, not a
 // router push: every in-memory cache (queries, dashboard state) must go with the token.
 export function logout(): void {
-	localStorage.removeItem(AUTH_TOKEN_STORAGE_KEY);
+	clearSessionToken();
 	window.location.href = ROUTES.login;
 }
 
 // The session ended (the token expired, or the server stopped accepting it): drop it and
 // go to the login page with the notice and the way back. Same full navigation as logout.
 export function endExpiredSession(): void {
-	localStorage.removeItem(AUTH_TOKEN_STORAGE_KEY);
+	clearSessionToken();
 	window.location.href = loginUrlForExpiredSession();
 }

@@ -1,6 +1,13 @@
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import { AUTH_TOKEN_STORAGE_KEY, getSessionExpiresAt, loginUrlForExpiredSession, safeReturnPath } from '@/lib/auth';
+import {
+	AUTH_TOKEN_STORAGE_KEY,
+	AUTH_TOKEN_STORED_AT_KEY,
+	getSessionExpiresAt,
+	loginUrlForExpiredSession,
+	safeReturnPath,
+	storeSessionToken,
+} from '@/lib/auth';
 import {
 	SESSION_RECHECK_MS,
 	SESSION_WARNING_BEFORE_MS,
@@ -44,15 +51,17 @@ const MINUTE = 60 * 1000;
 const HOUR = 60 * MINUTE;
 const NOW = new Date('2026-12-16T09:00:00.000Z').getTime();
 
-const storeTokenExpiringIn = (expiresInMs: number) => {
-	localStorage.setItem(
-		AUTH_TOKEN_STORAGE_KEY,
+// A token issued by a server whose clock is `serverSkewMs` away from this browser's,
+// stored the way the app stores it (with the arrival time on this clock).
+const storeTokenExpiringIn = (expiresInMs: number, serverSkewMs = 0) => {
+	const serverNow = Date.now() + serverSkewMs;
+	storeSessionToken(
 		tokenFor({
 			id: 7,
 			username: 'shift1',
 			role: 'editor',
-			iat: Math.floor(Date.now() / 1000),
-			exp: Math.floor((Date.now() + expiresInMs) / 1000),
+			iat: Math.floor(serverNow / 1000),
+			exp: Math.floor((serverNow + expiresInMs) / 1000),
 		})
 	);
 };
@@ -107,13 +116,31 @@ describe('loginUrlForExpiredSession', () => {
 describe('getSessionExpiresAt', () => {
 	afterEach(() => localStorage.clear());
 
-	test('is the token exp in ms, or null without a usable token', () => {
+	test('is null without a usable token', () => {
 		expect(getSessionExpiresAt()).toBeNull();
 		localStorage.setItem(AUTH_TOKEN_STORAGE_KEY, 'not-a-token');
 		expect(getSessionExpiresAt()).toBeNull();
 		localStorage.setItem(AUTH_TOKEN_STORAGE_KEY, tokenFor({ id: 1, role: 'viewer', iat: 1, exp: 0 }));
 		expect(getSessionExpiresAt()).toBeNull();
+	});
+
+	test('counts the token lifetime (exp - iat) from when it was stored on this clock', () => {
+		vi.useFakeTimers();
+		vi.setSystemTime(NOW);
+		// Server clock 10 minutes behind this browser: iat/exp are both "early".
+		storeTokenExpiringIn(7 * HOUR, -10 * MINUTE);
+		expect(localStorage.getItem(AUTH_TOKEN_STORED_AT_KEY)).toBe(String(NOW));
+		expect(getSessionExpiresAt()).toBe(NOW + 7 * HOUR);
+		// Server clock 3 hours ahead: still 7 hours from now, here.
+		storeTokenExpiringIn(7 * HOUR, 3 * HOUR);
+		expect(getSessionExpiresAt()).toBe(NOW + 7 * HOUR);
+		vi.useRealTimers();
+	});
+
+	test('a token stored before the arrival time was recorded falls back to its exp', () => {
 		localStorage.setItem(AUTH_TOKEN_STORAGE_KEY, tokenFor({ id: 1, role: 'viewer', iat: 1, exp: 1_765_000_000 }));
+		expect(getSessionExpiresAt()).toBe(1_765_000_000_000);
+		localStorage.setItem(AUTH_TOKEN_STORED_AT_KEY, 'garbage');
 		expect(getSessionExpiresAt()).toBe(1_765_000_000_000);
 	});
 });
@@ -190,9 +217,47 @@ describe('useSessionExpiry', () => {
 		expect(toast).not.toHaveBeenCalled();
 	});
 
-	test('a browser clock ahead of the server logs nobody out: the server is asked, and asked again later', async () => {
+	test('a browser clock behind the server still gets the warning five minutes before the end', async () => {
+		serverSays(401);
+		// Server 10 minutes ahead of this browser; by exp alone the warning would come 10
+		// minutes late — after the token is already refused.
+		storeTokenExpiringIn(20 * MINUTE, 10 * MINUTE);
+		renderGuardHook();
+		await advance(15 * MINUTE - 1000);
+		expect(toast).not.toHaveBeenCalled();
+		await advance(1000);
+		expect(toast).toHaveBeenCalledTimes(1);
+		expect(profileChecks()).toHaveLength(0);
+	});
+
+	test('a browser clock ahead of the server: no false warning, the end is checked on time', async () => {
+		serverSays(401);
+		// 25 minutes, not 20: the warning is shown once per expiry instant, and the previous
+		// test's token expired at the same moment on this (fake) clock.
+		storeTokenExpiringIn(25 * MINUTE, -3 * HOUR);
+		renderGuardHook();
+		await advance(19 * MINUTE);
+		expect(toast).not.toHaveBeenCalled();
+		await advance(MINUTE);
+		expect(toast).toHaveBeenCalledTimes(1);
+		await advance(SESSION_WARNING_BEFORE_MS);
+		expect(profileChecks()).toHaveLength(1);
+		expect(localStorage.getItem(AUTH_TOKEN_STORAGE_KEY)).toBeNull();
+	});
+
+	test('when the token looks due here but the server still accepts it, nobody is logged out: it is asked again later', async () => {
 		serverSays(200);
-		storeTokenExpiringIn(-3 * HOUR);
+		// A token stored before arrival times were recorded, judged by its exp alone, on a
+		// browser whose clock is far ahead.
+		localStorage.setItem(
+			AUTH_TOKEN_STORAGE_KEY,
+			tokenFor({
+				id: 7,
+				role: 'editor',
+				iat: Math.floor((NOW - 10 * HOUR) / 1000),
+				exp: Math.floor((NOW - 3 * HOUR) / 1000),
+			})
+		);
 		renderGuardHook();
 		await advance(0);
 		expect(profileChecks()).toHaveLength(1);

@@ -1,4 +1,10 @@
-import { AUTH_TOKEN_STORAGE_KEY, LOGIN_NEXT_QUERY, SESSION_EXPIRED_QUERY, safeReturnPath } from '../lib/auth';
+import {
+	AUTH_TOKEN_STORAGE_KEY,
+	LOGIN_NEXT_QUERY,
+	SESSION_EXPIRED_QUERY,
+	safeReturnPath,
+	storeSessionToken,
+} from '../lib/auth';
 import { Logger } from '@OpsiMate/shared';
 import { Clock } from 'lucide-react';
 import React, { useEffect, useState } from 'react';
@@ -76,7 +82,7 @@ const Login: React.FC = () => {
 			if (res.success) {
 				const token = (res.data && res.data.token) || (typeof res.token === 'string' ? res.token : undefined);
 				if (token) {
-					localStorage.setItem(AUTH_TOKEN_STORAGE_KEY, token);
+					storeSessionToken(token);
 					window.location.href = returnTo;
 				} else {
 					logger.error('Login successful but no token received');

@@ -1,4 +1,4 @@
-import { AUTH_TOKEN_STORAGE_KEY } from '../lib/auth';
+import { storeSessionToken } from '../lib/auth';
 import {
 	Logger,
 	USERNAME_HTML_PATTERN,
@@ -48,7 +48,7 @@ const Register: React.FC = () => {
 			if (res.success) {
 				const token = (res.data && res.data.token) || (typeof res.token === 'string' ? res.token : undefined);
 				if (token) {
-					localStorage.setItem(AUTH_TOKEN_STORAGE_KEY, token);
+					storeSessionToken(token);
 					window.location.href = ROUTES.home;
 				} else {
 					// This shouldn't happen in normal flow, but handle it gracefully
