@@ -122,14 +122,14 @@ Every account has a **username**: 2-64 characters, lowercase letters, digits, do
 
 A login lasts **7 hours** by default — one shift. Operators share workstations, and with the week-long session OpsiMate used to issue, the next shift kept working under the previous operator's account, so its actions were attributed to the wrong person. Five minutes before the session ends the app shows a warning toast so nothing half-typed is lost; when it ends, the login page says "Your session expired. Please log in again." and returns the person to the page they were on.
 
-To change it:
+An admin changes it in **Settings → Users → Login session** (a pick list: 1 hour … 7 days); the change applies to the next login, no restart, and is recorded in the audit log. A deployment that manages it centrally pins it instead, in the file or the environment:
 
 ```yaml
 auth:
   session_ttl: 7h # or AUTH_SESSION_TTL=7h; <number><s|m|h|d>, or a bare number of seconds
 ```
 
-The environment variable wins over the file. An unusable value (`0`, `soon`, `1.5h`) is logged once and the default is used. The configuration is read when the server starts, so restart it after a change; logins from then on get the new length, and sessions already issued keep the length they were given.
+A pinned value wins over the page, which then shows it read-only (the environment variable wins over the file). An unusable value (`0`, `soon`, `1.5h`) is logged once and ignored. The file is read when the server starts, so restart after changing it; logins from then on get the new length, and sessions already issued keep the length they were given.
 
 ### Login with a Short Name (deprecated)
 

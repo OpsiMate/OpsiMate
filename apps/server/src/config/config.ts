@@ -115,7 +115,8 @@ export interface OpsimateConfig {
 		// share workstations across shifts, so the default is one shift (7h) rather than
 		// the week it used to be: the next shift signs in as itself and its actions are
 		// attributed to the right person. A string is <number><unit> with unit s, m, h or
-		// d; a bare number is seconds. Env: AUTH_SESSION_TTL wins.
+		// d; a bare number is seconds. Env: AUTH_SESSION_TTL wins. Either pins the value:
+		// the Settings page then shows it read-only. Unset, an admin sets it on the page.
 		session_ttl?: string | number;
 	};
 }
@@ -251,29 +252,60 @@ const SESSION_TTL_SECONDS_PATTERN = new RegExp(`^\\d{1,${MAX_TTL_DIGITS}}$`);
 // Logged once per process: getSessionTtl runs on every login.
 let warnedSessionTtl = false;
 
-// How long a login token is valid, as jsonwebtoken's expiresIn takes it: a string such as
-// "7h", or a number of seconds. The environment overrides the file; anything unusable
-// falls back to the default with one warning, so a typo in config.yml shortens nobody's
-// session to zero and lengthens nobody's to a week.
-export function getSessionTtl(): string | number {
+// A session length as jsonwebtoken's expiresIn takes it — "7h" or a number of seconds —
+// or null when the value is unusable. One parser for every source (config file,
+// environment, Settings page), so they can never disagree on what is valid.
+export function parseSessionTtl(raw: unknown): string | number | null {
+	if (typeof raw === 'number') {
+		return Number.isSafeInteger(raw) && raw > 0 && raw < 10 ** MAX_TTL_DIGITS ? raw : null;
+	}
+	if (typeof raw !== 'string') return null;
+	const trimmed = raw.trim();
+	if (SESSION_TTL_SECONDS_PATTERN.test(trimmed) && Number(trimmed) > 0) return Number(trimmed);
+	const match = SESSION_TTL_PATTERN.exec(trimmed);
+	if (match && Number(match[1]) > 0) return `${Number(match[1])}${match[2].toLowerCase()}`;
+	return null;
+}
+
+const UNIT_SECONDS: Record<string, number> = { s: 1, m: 60, h: 3600, d: 86400 };
+
+// A parsed session length in seconds.
+export function sessionTtlSeconds(ttl: string | number): number {
+	if (typeof ttl === 'number') return ttl;
+	const match = SESSION_TTL_PATTERN.exec(ttl);
+	return match ? Number(match[1]) * UNIT_SECONDS[match[2].toLowerCase()] : Number(ttl);
+}
+
+export interface ConfiguredSessionTtl {
+	value: string | number;
+	source: 'env' | 'file';
+}
+
+// The session length the deployment pins — AUTH_SESSION_TTL, else the file's
+// auth.session_ttl — or null when neither is set (the Settings page then decides). An
+// unusable value is logged once and counts as not set, so a typo in config.yml shortens
+// nobody's session to zero and lengthens nobody's to a week.
+export function getConfiguredSessionTtl(): ConfiguredSessionTtl | null {
 	const fromEnv = process.env.AUTH_SESSION_TTL;
 	const fromFile = loadConfig().auth?.session_ttl;
-	const raw = fromEnv !== undefined && fromEnv.trim() !== '' ? fromEnv.trim() : fromFile;
-	if (raw === undefined || raw === null) return DEFAULT_SESSION_TTL;
-	if (typeof raw === 'number' && Number.isSafeInteger(raw) && raw > 0 && raw < 10 ** MAX_TTL_DIGITS) return raw;
-	if (typeof raw === 'string') {
-		const trimmed = raw.trim();
-		if (SESSION_TTL_SECONDS_PATTERN.test(trimmed) && Number(trimmed) > 0) return Number(trimmed);
-		const match = SESSION_TTL_PATTERN.exec(trimmed);
-		if (match && Number(match[1]) > 0) return `${Number(match[1])}${match[2].toLowerCase()}`;
-	}
+	const [raw, source]: [unknown, 'env' | 'file'] =
+		fromEnv !== undefined && fromEnv.trim() !== '' ? [fromEnv.trim(), 'env'] : [fromFile, 'file'];
+	if (raw === undefined || raw === null) return null;
+	const value = parseSessionTtl(raw);
+	if (value !== null) return { value, source };
 	if (!warnedSessionTtl) {
 		warnedSessionTtl = true;
 		logger.warn(
-			`auth.session_ttl must be a positive number of seconds or <number><s|m|h|d> (got ${JSON.stringify(raw)}); using ${DEFAULT_SESSION_TTL}`
+			`auth.session_ttl must be a positive number of seconds or <number><s|m|h|d> (got ${JSON.stringify(raw)}); ignoring it`
 		);
 	}
-	return DEFAULT_SESSION_TTL;
+	return null;
+}
+
+// The pinned session length, or the default. The Settings page's value is layered in by
+// SessionSettingsBL, which is what the users API signs with.
+export function getSessionTtl(): string | number {
+	return getConfiguredSessionTtl()?.value ?? DEFAULT_SESSION_TTL;
 }
 
 export function isEmailEnabled(): boolean {

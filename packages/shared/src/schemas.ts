@@ -750,6 +750,13 @@ export const UpdateRetentionConfigSchema = z
 export type RetentionPolicyUpdate = z.infer<typeof UpdateRetentionPolicySchema>;
 export type RetentionConfigUpdate = z.infer<typeof UpdateRetentionConfigSchema>;
 
+// How long a login lasts: "<number><s|m|h|d>" or a number of seconds. Loose here on
+// purpose — the server's parser (the one the config file goes through) is the judge, so
+// the page and the file can never disagree on what is valid.
+export const UpdateSessionSettingsSchema = z.object({
+	sessionTtl: z.string().trim().min(1).max(20),
+});
+
 export const UpdateDailyResetSettingsSchema = z
 	.object({
 		// Hour of day, server-local time, shared by every target.

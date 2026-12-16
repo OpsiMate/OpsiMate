@@ -37,6 +37,7 @@ import { AiSettings } from '../components/Settings/AiSettings';
 import { AuditLogTable } from '../components/Settings/AuditLogTable';
 import { CallbackSettings } from '../components/Settings/CallbackSettings';
 import { LdapSettings } from '../components/Settings/LdapSettings';
+import { SessionSettings } from '../components/Settings/SessionSettings';
 import { RootCauseGuide } from '../components/Settings/AiSettings/RootCauseGuide';
 import { McpGuide } from '../components/Settings/AiSettings/McpGuide';
 import { SettingsSectionHeader } from '../components/Settings/SettingsSectionHeader';
@@ -82,6 +83,7 @@ const SETTINGS_TAB_BY_HASH: Record<string, string> = {
 	mcp: 'ai',
 	callbacks: 'callbacks',
 	ldap: 'users',
+	session: 'users',
 	secrets: 'secrets',
 	'custom-fields': 'custom-fields',
 };
@@ -633,7 +635,9 @@ const Settings: React.FC = () => {
 												</Table>
 											</CardContent>
 										</Card>
-										{/* Directory login decides who can become a user, so it lives with them. */}
+										{/* How long a login lasts, and who may log in at all (directory login), both
+										    decide who is acting as whom — so they live with the users. */}
+										{isAdmin && <SessionSettings />}
 										{isAdmin && <LdapSettings defaultOpen={location.hash === '#ldap'} />}
 									</TabsContent>
 

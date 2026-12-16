@@ -41,6 +41,8 @@ import { TagBL } from './bl/tags/tag.bl';
 import { UserBL } from './bl/users/user.bl';
 import { LdapSettingsBL } from './bl/ldap/ldapSettings.bl';
 import { LdapConfigRepository } from './dal/ldapConfigRepository';
+import { AuthSettingsRepository } from './dal/authSettingsRepository';
+import { SessionSettingsBL } from './bl/auth/sessionSettings.bl';
 import { LdapController } from './api/v1/ldap/controller';
 import { apiDocsEnabled, createApiDocsRouter } from './api/openapi/serve';
 import { ActionRepository } from './dal/actionRepository';
@@ -208,6 +210,7 @@ export async function createApp(db: Database.Database, mode: AppMode): Promise<e
 	const actionRepo = new ActionRepository(db);
 	const aiConfigRepo = new AiConfigRepository(db);
 	const ldapConfigRepo = new LdapConfigRepository(db);
+	const authSettingsRepo = new AuthSettingsRepository(db);
 	const alertCallbackRepo = new AlertCallbackRepository(db);
 
 	// Initialize Mail Service
@@ -231,6 +234,7 @@ export async function createApp(db: Database.Database, mode: AppMode): Promise<e
 			actionRepo.initActionsTable(),
 			aiConfigRepo.initAiConfigTable(),
 			ldapConfigRepo.initLdapConfigTable(),
+			authSettingsRepo.initAuthSettingsTable(),
 			alertCallbackRepo.initAlertCallbacksTable(),
 		])
 	);
@@ -248,6 +252,8 @@ export async function createApp(db: Database.Database, mode: AppMode): Promise<e
 	// settings saved on the Settings page. Local accounts keep signing in locally either way.
 	const ldapSettingsBL = new LdapSettingsBL(ldapConfigRepo, userBL, auditBL);
 	await ldapSettingsBL.init();
+	// How long a login lasts: config.yml / AUTH_SESSION_TTL when set, else the Settings page.
+	const sessionSettingsBL = new SessionSettingsBL(authSettingsRepo, auditBL);
 	const secretMetadataBL = new SecretsMetadataBL(secretsMetadataRepo, auditBL);
 	const serviceCustomFieldBL = new ServiceCustomFieldBL(serviceCustomFieldRepo);
 	const tagBL = new TagBL(tagRepo);
@@ -308,7 +314,7 @@ export async function createApp(db: Database.Database, mode: AppMode): Promise<e
 	const integrationController = new IntegrationController(integrationBL);
 	const alertController = new AlertController(alertBL, rootCauseBL);
 	const alertWebhookController = new AlertWebhookController(alertBL);
-	const usersController = new UsersController(userBL);
+	const usersController = new UsersController(userBL, sessionSettingsBL);
 	const auditController = new AuditController(auditBL);
 	const secretController = new SecretsController(secretMetadataBL);
 	const customFieldsController = new CustomFieldsController(serviceCustomFieldBL);

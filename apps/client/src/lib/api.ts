@@ -34,6 +34,8 @@ import {
 	RetentionSettings,
 	DailyResetSettings,
 	UpdateDailyResetSettings,
+	SessionSettings,
+	UpdateSessionSettings,
 	Alert as SharedAlert,
 	OncallTeam,
 	Tag,
@@ -738,6 +740,13 @@ export const ldapApi = {
 	getSettings: () => apiRequest<LdapSettings>('/ldap/settings'),
 	updateSettings: (updates: UpdateLdapSettings) => apiRequest<LdapSettings>('/ldap/settings', 'PUT', updates),
 	test: (request: LdapTestRequest) => apiRequest<LdapTestResult>('/ldap/test', 'POST', request),
+};
+
+// How long a login lasts (admin-only endpoints; read-only when config.yml / AUTH_SESSION_TTL pins it).
+export const sessionSettingsApi = {
+	getSettings: () => apiRequest<SessionSettings>('/users/session-settings'),
+	updateSettings: (updates: UpdateSessionSettings) =>
+		apiRequest<SessionSettings>('/users/session-settings', 'PUT', updates),
 };
 
 // Org-wide daily reset — silences and comments (admin-only endpoints).

@@ -28,8 +28,9 @@ security:
 
 # Login session: how long a sign-in lasts before the person must log in again. One
 # shift (7h) by default, so a shared workstation does not carry one operator's session
-# into the next shift. <number><s|m|h|d>, or a bare number of seconds. Env
-# AUTH_SESSION_TTL overrides this.
+# into the next shift. Admins change it in Settings → Users → Login session; setting it
+# here (or with AUTH_SESSION_TTL, which wins) pins it and makes the page read-only.
+# <number><s|m|h|d>, or a bare number of seconds.
 # auth:
 #   session_ttl: 7h
 

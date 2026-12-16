@@ -42,6 +42,7 @@ export const queryKeys = {
 	dailyReset: ['dailyReset'] as const,
 	ai: ['ai'] as const,
 	ldap: ['ldap'] as const,
+	sessionSettings: ['sessionSettings'] as const,
 	// Application / server version queries — the shared prefix plus the two concrete keys.
 	appVersion: ['appVersion'] as const,
 	serverVersion: ['appVersion', 'server'] as const,

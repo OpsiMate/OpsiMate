@@ -1,6 +1,13 @@
-import { LoginSchema, RegisterSchema, Role, User } from '@OpsiMate/shared';
+import {
+	LoginSchema,
+	RegisterSchema,
+	Role,
+	SessionSettings,
+	UpdateSessionSettingsSchema,
+	User,
+} from '@OpsiMate/shared';
 import { z } from 'zod';
-import { ApiRouteDoc, errors } from '../registry';
+import { ApiRouteDoc, errors, okEnvelope } from '../registry';
 
 const UserResponseSchema: z.ZodType<User> = z
 	.object({
@@ -18,8 +25,27 @@ const UserResponseSchema: z.ZodType<User> = z
 const SignedInSchema = z.object({
 	success: z.literal(true),
 	data: UserResponseSchema,
-	token: z.string().describe('JWT — send it as `Authorization: Bearer <token>`'),
+	token: z
+		.string()
+		.describe(
+			'JWT — send it as `Authorization: Bearer <token>`. Valid for the configured session length (7h by default; see GET /users/session-settings).'
+		),
 });
+
+const SessionSettingsSchema: z.ZodType<SessionSettings> = z
+	.object({
+		sessionTtl: z
+			.string()
+			.describe('How long a login lasts, as written: "7h", "45m", "2d", or a number of seconds as a string'),
+		sessionTtlSeconds: z.number().int().describe('The same, in seconds'),
+		source: z
+			.enum(['default', 'database', 'config'])
+			.describe(
+				'config = pinned by config.yml auth.session_ttl or AUTH_SESSION_TTL (read-only here); database = set through this API / the Settings page; default = neither, 7h'
+			),
+		updatedAt: z.string().nullable().describe('When it was last saved through the API, null otherwise'),
+	})
+	.meta({ id: 'SessionSettings' });
 
 export const authRoutes: ApiRouteDoc[] = [
 	{
@@ -60,6 +86,40 @@ export const authRoutes: ApiRouteDoc[] = [
 			201: { description: 'Admin created and signed in', schema: SignedInSchema },
 			400: errors.validation,
 			403: { description: 'Registration is closed (users already exist)', schema: errors.forbidden.schema },
+		},
+	},
+	{
+		method: 'get',
+		path: '/api/v1/users/session-settings',
+		tag: 'Authentication',
+		summary: 'How long a login lasts',
+		description:
+			'The session length new login tokens are issued with. Resolution, highest first: `AUTH_SESSION_TTL`, ' +
+			'`auth.session_ttl` in config.yml, the value saved here, 7h (one shift). Tokens already issued keep their length.',
+		auth: 'admin',
+		responses: {
+			200: { description: 'OK', schema: okEnvelope(SessionSettingsSchema) },
+			401: errors.unauthorized,
+			403: errors.forbidden,
+		},
+	},
+	{
+		method: 'put',
+		path: '/api/v1/users/session-settings',
+		tag: 'Authentication',
+		summary: 'Set how long a login lasts',
+		description:
+			'`sessionTtl` is `<number><s|m|h|d>` (`45m`, `7h`, `2d`) or a number of seconds; up to 9 digits. Applies to ' +
+			'the next login and is recorded in the audit log (resource type `SESSION`). Refused with 409 when the ' +
+			'deployment pins the value in config.yml / `AUTH_SESSION_TTL`.',
+		auth: 'admin',
+		body: UpdateSessionSettingsSchema,
+		responses: {
+			200: { description: 'Saved, normalised', schema: okEnvelope(SessionSettingsSchema) },
+			400: { description: 'Not a session length (or invalid request)', schema: errors.validation.schema },
+			401: errors.unauthorized,
+			403: errors.forbidden,
+			409: { description: 'Pinned by the server configuration; change it there', schema: errors.server.schema },
 		},
 	},
 	{

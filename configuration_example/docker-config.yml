@@ -25,7 +25,8 @@ security:
 #   default_email_domain: company.com
 
 # How long a login lasts. One shift (7h) by default so a shared workstation does not
-# carry the previous operator's session into the next shift; <number><s|m|h|d> or
-# seconds. Also AUTH_SESSION_TTL.
+# carry the previous operator's session into the next shift. Admins change it in
+# Settings → Users → Login session; set here (or AUTH_SESSION_TTL) it is pinned and the
+# page is read-only. <number><s|m|h|d> or seconds.
 # auth:
 #   session_ttl: 7h
