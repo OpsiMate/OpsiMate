@@ -1,10 +1,10 @@
+export { MatcherGroupBadges, MatcherGroupsEditor } from './MatcherGroupsEditor';
 export {
 	cleanMatcherGroups,
 	describeCriteriaScope,
 	describeMatcher,
 	describeMatcherCriteria,
 	hasMatcherCriteria,
-	MatcherGroupBadges,
-	MatcherGroupsEditor,
-} from './MatcherGroupsEditor';
-export type { MatcherRow, MatcherSuggestion } from './MatcherGroupsEditor';
+} from './MatcherGroupsEditor.utils';
+export type { MatcherSuggestion } from './MatcherGroupsEditor';
+export type { MatcherRow } from './MatcherGroupsEditor.utils';

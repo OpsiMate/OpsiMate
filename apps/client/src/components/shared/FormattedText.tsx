@@ -1,5 +1,6 @@
 import { cn } from '@/lib/utils';
 import DOMPurify, { type Config } from 'dompurify';
+import { containsHtml } from './FormattedText.utils';
 
 // Safe subset of HTML allowed in user/integration-provided text (alert summaries,
 // enrichment templates). Everything else — scripts, event handlers, iframes — is stripped.
@@ -102,17 +103,6 @@ DOMPurify.addHook('afterSanitizeAttributes', (node) => {
 		node.setAttribute('rel', 'noopener noreferrer');
 	}
 });
-
-const HTML_TAG_REGEX = /<\/?[a-z][\s\S]*?>/i;
-
-export const containsHtml = (text: string): boolean => HTML_TAG_REGEX.test(text);
-
-// Plain-text version of possibly-HTML content, for single-line contexts like table cells.
-export const stripHtml = (text: string): string => {
-	if (!containsHtml(text)) return text;
-	const sanitized = DOMPurify.sanitize(text, { ALLOWED_TAGS: [], ALLOWED_ATTR: [] });
-	return sanitized.replace(/\s+/g, ' ').trim();
-};
 
 interface FormattedTextProps {
 	text: string;

@@ -1,6 +1,7 @@
 import { render } from '@testing-library/react';
 import { describe, expect, test } from 'vitest';
-import { FormattedText, stripHtml } from './FormattedText';
+import { FormattedText } from './FormattedText';
+import { stripHtml } from './FormattedText.utils';
 
 // FormattedText renders integration/webhook-provided HTML, so these tests are as much a
 // security contract as a formatting one: the allow-listed subset must render, and every

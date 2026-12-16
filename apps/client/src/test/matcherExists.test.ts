@@ -1,7 +1,7 @@
 import {
 	cleanMatcherGroups,
 	describeMatcherCriteria,
-} from '@/components/shared/MatcherGroupsEditor/MatcherGroupsEditor';
+} from '@/components/shared/MatcherGroupsEditor/MatcherGroupsEditor.utils';
 import {
 	anyMatcherGroupMatchesTags,
 	flagEmojiForCode,
