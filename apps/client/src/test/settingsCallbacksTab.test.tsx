@@ -1,4 +1,4 @@
-import { Role } from '@OpsiMate/shared';
+import { type AlertCallback, Role } from '@OpsiMate/shared';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import * as api from '@/lib/api';
 import Settings from '@/pages/Settings';
@@ -20,7 +20,7 @@ vi.mock('@/lib/auth', async () => ({
 }));
 
 vi.mock('@/hooks/queries/callbacks', () => ({
-	useCallbacks: () => ({ data: [], isLoading: false, error: null }),
+	useCallbacks: () => ({ data: [] as AlertCallback[], isLoading: false, error: null as Error | null }),
 	useCreateCallback: () => ({ mutateAsync: vi.fn(), isPending: false }),
 	useUpdateCallback: () => ({ mutateAsync: vi.fn(), isPending: false }),
 	useDeleteCallback: () => ({ mutateAsync: vi.fn(), isPending: false }),

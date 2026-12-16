@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 import userEvent from '@testing-library/user-event';
-import type { Action, ActionPreview, HttpActionConfig } from '@OpsiMate/shared';
+import type { Action, ActionPreview, Alert, HttpActionConfig } from '@OpsiMate/shared';
 import { ActionFormDialog } from '@/components/Actions/ActionFormDialog';
 import { ActionSendDialog } from '@/components/Alerts/AlertDetails/AlertActionsSection/ActionSendDialog';
 import { coerceFieldValue, getAtPath, listTemplateFields, pathLabel, setAtPath } from '@/lib/jsonFields';
@@ -16,7 +16,7 @@ const updateMutateAsync = vi.fn<(input: { id: number; payload: ActionPayload }) 
 const previewMutateAsync = vi.fn<() => Promise<ActionPreview>>();
 const runMutateAsync = vi.fn();
 
-vi.mock('@/hooks/queries/alerts', () => ({ useAlerts: () => ({ data: [] }) }));
+vi.mock('@/hooks/queries/alerts', () => ({ useAlerts: () => ({ data: [] as Alert[] }) }));
 vi.mock('@/hooks/queries/actions', () => ({
 	useCreateAction: () => ({ isPending: false, mutateAsync: createMutateAsync }),
 	useUpdateAction: () => ({ isPending: false, mutateAsync: updateMutateAsync }),

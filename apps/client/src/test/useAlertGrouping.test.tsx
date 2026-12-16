@@ -4,13 +4,14 @@ import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { useAlertGrouping } from '@/components/Alerts/AlertsTable/hooks/useAlertGrouping';
 import { ALERTS_GROUP_BY_STORAGE_KEY } from '@/components/Alerts/AlertsTable/hooks/useAlertGrouping.constants';
 import { FlatGroupItem } from '@/components/Alerts/AlertsTable/AlertsTable.types';
+import type { UserInfo } from '@/hooks/queries/users';
 
 // groupAlerts / flattenGroups are covered by alertGrouping.test.ts; what the hook itself
 // adds is state that is easy to get wrong and invisible in those helpers: the grouping that
 // survives a reload through localStorage, controlled vs. uncontrolled ownership of it (a
 // controlled table must never write storage), and which group keys are expanded.
 
-vi.mock('@/hooks/queries/users', () => ({ useUsers: () => ({ data: [] }) }));
+vi.mock('@/hooks/queries/users', () => ({ useUsers: () => ({ data: [] as UserInfo[] }) }));
 
 const mkAlert = (id: string, overrides: Partial<Alert> = {}): Alert =>
 	({

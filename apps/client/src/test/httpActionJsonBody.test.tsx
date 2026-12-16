@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 import userEvent, { type UserEvent } from '@testing-library/user-event';
-import type { Action, HttpActionConfig } from '@OpsiMate/shared';
+import type { Action, Alert, HttpActionConfig } from '@OpsiMate/shared';
 import { ActionFormDialog } from '@/components/Actions/ActionFormDialog';
 import type { ActionPayload } from '@/lib/api';
 import { render, screen, waitFor } from './test-utils';
@@ -13,7 +13,7 @@ import { render, screen, waitFor } from './test-utils';
 const createMutateAsync = vi.fn<(payload: ActionPayload) => Promise<Action>>();
 const updateMutateAsync = vi.fn<(input: { id: number; payload: ActionPayload }) => Promise<Action>>();
 
-vi.mock('@/hooks/queries/alerts', () => ({ useAlerts: () => ({ data: [] }) }));
+vi.mock('@/hooks/queries/alerts', () => ({ useAlerts: () => ({ data: [] as Alert[] }) }));
 vi.mock('@/hooks/queries/actions', () => ({
 	useCreateAction: () => ({ isPending: false, mutateAsync: createMutateAsync }),
 	useUpdateAction: () => ({ isPending: false, mutateAsync: updateMutateAsync }),

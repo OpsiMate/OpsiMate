@@ -5,11 +5,12 @@ import { TooltipProvider } from '@/components/ui/tooltip';
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { getUserRole } from '@/lib/auth';
 import { AlertsSelectionBar } from '@/components/Alerts/AlertsSelectionBar/AlertsSelectionBar';
+import type { UserInfo } from '@/hooks/queries/users';
 
 vi.mock('@/lib/auth', () => ({ getUserRole: vi.fn(), getCurrentUser: vi.fn(() => null) }));
 
 vi.mock('@/hooks/queries/users', () => ({
-	useUsers: () => ({ data: [] }),
+	useUsers: () => ({ data: [] as UserInfo[] }),
 }));
 
 const alert = (id: string): Alert => ({
