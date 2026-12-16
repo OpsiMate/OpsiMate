@@ -1,5 +1,6 @@
 import type { Alert } from '@OpsiMate/shared';
 import { csvField } from '@/lib/csv';
+import { getAlertLinks } from './utils/links.utils';
 
 // CSV export of the alerts table. The serializer is pure so it can be tested
 // byte-for-byte; the click-the-link plumbing lives in the component, the same split the
@@ -29,12 +30,16 @@ export interface AlertsCsvOptions {
 	ownerNames?: Map<string, string>;
 }
 
-// The alert's link collection (source, runbook, dashboard, …) as "label: url" pairs. The
-// legacy `alertUrl` column stays beside it: it is what integrations still populate, and an
-// alert may carry one, the other, or both. A link with no label is written as its url
-// rather than as a dangling ": ".
-const formatLinks = (links: Alert['links']): string =>
-	(links ?? []).map((link) => (link.label ? `${link.label}: ${link.url}` : link.url)).join('; ');
+// The alert's effective links as "label: url" pairs — the same `getAlertLinks()` the details
+// panel and the row menu render, so the file lists the links the app shows instead of a
+// second reading of the same fields. That also folds a legacy `alertUrl`/`runbookUrl` pair in
+// as Source/Runbook, so an alert whose runbook lives there is not exported without it. The
+// `alertUrl` column stays beside this one: integrations still populate it. A link with no
+// label is written as its url rather than as a dangling ": ".
+const formatLinks = (alert: Alert): string =>
+	getAlertLinks(alert)
+		.map((link) => (link.label ? `${link.label}: ${link.url}` : link.url))
+		.join('; ');
 
 const formatTags = (tags: Record<string, string> | undefined): string =>
 	Object.entries(tags ?? {})
@@ -86,7 +91,7 @@ export const alertsToCsv = (alerts: Alert[], options: AlertsCsvOptions = {}): st
 			formatSilence(alert),
 			formatTags(alert.tags),
 			alert.alertUrl ?? '',
-			formatLinks(alert.links),
+			formatLinks(alert),
 			alert.incidentId == null ? '' : String(alert.incidentId),
 		]
 			.map(csvField)

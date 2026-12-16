@@ -164,7 +164,25 @@ describe('alertsToCsv', () => {
 		// The legacy field is written too: integrations still populate it, and an alert may
 		// carry one, the other, or both.
 		expect(cell(row, 'alertUrl')).toBe('https://grafana.example.com/a/1');
-		expect(cell(records(alertsToCsv([alert()]))[1], 'links')).toBe('');
+	});
+
+	// The column is populated from the same getAlertLinks() the details panel renders, so an
+	// alert that predates `links` — every integration still writes alertUrl/runbookUrl — does
+	// not export with an empty cell while the panel shows two buttons.
+	test('an alert with no links collection exports its legacy source and runbook as links', () => {
+		const row = records(
+			alertsToCsv([
+				alert({
+					alertUrl: 'https://grafana.example.com/a/1',
+					runbookUrl: 'https://wiki.example.com/runbooks/disk',
+				}),
+			])
+		)[1];
+		expect(cell(row, 'links')).toBe(
+			'Source: https://grafana.example.com/a/1; Runbook: https://wiki.example.com/runbooks/disk'
+		);
+		// An alert with neither leaves the cell empty rather than writing a dangling label.
+		expect(cell(records(alertsToCsv([alert({ alertUrl: '' })]))[1], 'links')).toBe('');
 	});
 
 	test('an empty view yields the header alone rather than an empty file', () => {
