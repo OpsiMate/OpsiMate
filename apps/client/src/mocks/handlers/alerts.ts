@@ -28,6 +28,19 @@ import {
 	commentPlaygroundAlert,
 } from './alert-mutations';
 
+interface SilenceAlertBody {
+	silencedUntil?: string | null;
+	comment?: string;
+}
+
+interface AssignOwnerBody {
+	ownerId: string | null;
+}
+
+interface ResolveAlertBody {
+	comment?: string;
+}
+
 export const alertHandlers = [
 	// ==================== ALERTS ====================
 	http.get(`${API_BASE}/alerts`, ({ request }) => {
@@ -144,10 +157,7 @@ export const alertHandlers = [
 
 	http.patch(`${API_BASE}/alerts/:alertId/silence`, async ({ params, request }) => {
 		// Optional duration + note in the body (mirrors the server).
-		const body = (await request.json().catch(() => null)) as {
-			silencedUntil?: string | null;
-			comment?: string;
-		} | null;
+		const body = (await request.json().catch(() => null)) as SilenceAlertBody | null;
 		const alert = silencePlaygroundAlert(params.alertId as string, body?.silencedUntil ?? null, body?.comment);
 		if (!alert) {
 			return HttpResponse.json({ success: false, error: 'Alert not found' }, { status: 404 });
@@ -174,7 +184,7 @@ export const alertHandlers = [
 	}),
 
 	http.patch(`${API_BASE}/alerts/:alertId/owner`, async ({ params, request }) => {
-		const body = (await request.json()) as { ownerId: string | null };
+		const body = (await request.json()) as AssignOwnerBody;
 		const alert = assignPlaygroundAlertOwner(params.alertId as string, body.ownerId);
 		if (!alert) {
 			return HttpResponse.json({ success: false, error: 'Alert not found' }, { status: 404 });
@@ -184,7 +194,7 @@ export const alertHandlers = [
 
 	http.patch(`${API_BASE}/alerts/resolved/:alertId/owner`, async ({ params, request }) => {
 		const alertId = params.alertId as string;
-		const body = (await request.json()) as { ownerId: string | null };
+		const body = (await request.json()) as AssignOwnerBody;
 		const alert = playgroundState.resolvedAlerts.find((a) => a.id === alertId);
 
 		if (!alert) {
@@ -200,7 +210,7 @@ export const alertHandlers = [
 
 	http.delete(`${API_BASE}/alerts/:alertId`, async ({ params, request }) => {
 		// Optional resolve note in the body (mirrors the server: stored as a comment).
-		const body = (await request.json().catch(() => null)) as { comment?: string } | null;
+		const body = (await request.json().catch(() => null)) as ResolveAlertBody | null;
 		const refused = autoFixRefusal([params.alertId as string]);
 		if (refused) return refused;
 		if (!resolvePlaygroundAlert(params.alertId as string, body?.comment)) {

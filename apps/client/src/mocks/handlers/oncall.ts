@@ -3,6 +3,19 @@ import { http, HttpResponse } from 'msw';
 import { OncallTeamState, playgroundState, randomId } from '../state';
 import { API_BASE, nowIso, DAY } from './shared';
 
+interface OncallTeamBody {
+	name?: string;
+	rotationIntervalDays?: number | null;
+}
+
+interface CreateOncallTeamBody extends OncallTeamBody {
+	name: string;
+}
+
+interface UpdateOncallMembersBody {
+	userIds: (string | number)[];
+}
+
 const toOncallTeam = (team: OncallTeamState): OncallTeam => {
 	const interval = team.rotationIntervalDays ?? 0;
 	const count = team.userIds.length;
@@ -47,7 +60,7 @@ export const oncallHandlers = [
 	}),
 
 	http.post(`${API_BASE}/oncall/teams`, async ({ request }) => {
-		const body = (await request.json()) as { name: string; rotationIntervalDays?: number | null };
+		const body = (await request.json()) as CreateOncallTeamBody;
 		if (playgroundState.oncallTeams.some((t) => t.name.toLowerCase() === body.name.toLowerCase())) {
 			return HttpResponse.json(
 				{ success: false, error: `A team named "${body.name}" already exists` },
@@ -70,7 +83,7 @@ export const oncallHandlers = [
 		if (!team) {
 			return HttpResponse.json({ success: false, error: 'Team not found' }, { status: 404 });
 		}
-		const body = (await request.json()) as { name?: string; rotationIntervalDays?: number | null };
+		const body = (await request.json()) as OncallTeamBody;
 		if (
 			body.name !== undefined &&
 			playgroundState.oncallTeams.some(
@@ -100,7 +113,7 @@ export const oncallHandlers = [
 		if (!team) {
 			return HttpResponse.json({ success: false, error: 'Team not found' }, { status: 404 });
 		}
-		const body = (await request.json()) as { userIds: (string | number)[] };
+		const body = (await request.json()) as UpdateOncallMembersBody;
 		team.userIds = body.userIds.map(String);
 		team.rotationAnchor = nowIso();
 		return HttpResponse.json({ success: true, data: { team: toOncallTeam(team) } });

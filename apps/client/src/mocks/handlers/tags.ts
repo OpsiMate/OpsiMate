@@ -2,6 +2,11 @@ import { http, HttpResponse } from 'msw';
 import { playgroundState, randomId } from '../state';
 import { API_BASE, nowIso } from './shared';
 
+interface CreateTagBody {
+	name: string;
+	color: string;
+}
+
 export const tagHandlers = [
 	// ==================== TAGS ====================
 	http.get(`${API_BASE}/tags`, () => {
@@ -12,7 +17,7 @@ export const tagHandlers = [
 	}),
 
 	http.post(`${API_BASE}/tags`, async ({ request }) => {
-		const body = (await request.json()) as { name: string; color: string };
+		const body = (await request.json()) as CreateTagBody;
 		const newTag = {
 			id: randomId(),
 			name: body.name,

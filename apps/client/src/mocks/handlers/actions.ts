@@ -13,6 +13,14 @@ import { API_BASE, nowIso, PLAYGROUND_ACTOR, pushAlertEvent } from './shared';
 // Partial over every config shape types that lookup without narrowing the union.
 type AnyActionConfig = Partial<SlackActionConfig & TeamsActionConfig & JiraActionConfig & HttpActionConfig>;
 
+interface RunActionAlertRef {
+	id?: string;
+}
+
+interface RunActionBody {
+	alert?: RunActionAlertRef;
+}
+
 export const actionHandlers = [
 	// ==================== ACTIONS ====================
 	http.get(`${API_BASE}/actions`, () => {
@@ -63,7 +71,7 @@ export const actionHandlers = [
 
 	http.post(`${API_BASE}/actions/:id/run`, async ({ params, request }) => {
 		const actionId = Number(params.id);
-		const body = (await request.json().catch(() => ({}))) as { alert?: { id?: string } };
+		const body = (await request.json().catch(() => ({}))) as RunActionBody;
 		const action = playgroundState.actions.find((a) => a.id === actionId);
 		const alertId = body.alert?.id;
 		if (alertId) {

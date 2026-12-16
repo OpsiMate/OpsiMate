@@ -2,6 +2,12 @@ import { http, HttpResponse } from 'msw';
 import { getPlaygroundUser, playgroundState } from '../state';
 import { API_BASE } from './shared';
 
+interface UpdateProfileBody {
+	fullName: string;
+	phoneNumber?: string;
+	newPassword?: string;
+}
+
 export const userHandlers = [
 	// ==================== USERS ====================
 	http.get(`${API_BASE}/users`, () => {
@@ -32,7 +38,7 @@ export const userHandlers = [
 	}),
 
 	http.patch(`${API_BASE}/users/profile`, async ({ request }) => {
-		const body = (await request.json()) as { fullName: string; phoneNumber?: string; newPassword?: string };
+		const body = (await request.json()) as UpdateProfileBody;
 		const user = playgroundState.users.find((u) => u.id === getPlaygroundUser().id);
 		if (user) {
 			user.fullName = body.fullName;

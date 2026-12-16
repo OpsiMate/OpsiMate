@@ -2,6 +2,15 @@ import { http, HttpResponse } from 'msw';
 import { playgroundState, randomId } from '../state';
 import { API_BASE, nowIso } from './shared';
 
+interface DashboardTagEntry {
+	dashboardId: string;
+	tags: typeof playgroundState.tags;
+}
+
+interface AddDashboardTagBody {
+	tagId: number;
+}
+
 export const dashboardHandlers = [
 	// ==================== DASHBOARDS ====================
 	http.get(`${API_BASE}/dashboards`, () => {
@@ -50,7 +59,7 @@ export const dashboardHandlers = [
 
 	// Dashboard Tags
 	http.get(`${API_BASE}/dashboards/tags`, () => {
-		const dashboardTags: Array<{ dashboardId: string; tags: typeof playgroundState.tags }> = [];
+		const dashboardTags: DashboardTagEntry[] = [];
 		for (const dashboard of playgroundState.dashboards) {
 			const tagIds = playgroundState.dashboardTags[dashboard.id] || [];
 			const tags = playgroundState.tags.filter((t) => tagIds.includes(t.id));
@@ -81,7 +90,7 @@ export const dashboardHandlers = [
 
 	http.post(`${API_BASE}/dashboards/:dashboardId/tags`, async ({ params, request }) => {
 		const dashboardId = params.dashboardId as string;
-		const body = (await request.json()) as { tagId: number };
+		const body = (await request.json()) as AddDashboardTagBody;
 		const dashboard = playgroundState.dashboards.find((d) => d.id === dashboardId);
 		if (!dashboard) {
 			return HttpResponse.json({ success: false, error: 'Dashboard not found' }, { status: 404 });

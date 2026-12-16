@@ -8,6 +8,15 @@ interface RateRootCauseBody {
 	comment?: unknown;
 }
 
+interface CreateCommentBody {
+	userId: string;
+	comment: string;
+}
+
+interface UpdateCommentBody {
+	comment: string;
+}
+
 export const alertCommentHandlers = [
 	// ==================== ALERT COMMENTS ====================
 	http.get(`${API_BASE}/alerts/:alertId/root-cause`, ({ params }) => {
@@ -50,7 +59,7 @@ export const alertCommentHandlers = [
 
 	http.post(`${API_BASE}/alerts/:alertId/comments`, async ({ params, request }) => {
 		const alertId = params.alertId as string;
-		const body = (await request.json()) as { userId: string; comment: string };
+		const body = (await request.json()) as CreateCommentBody;
 
 		const newComment = {
 			id: `comment-${randomId()}`,
@@ -68,7 +77,7 @@ export const alertCommentHandlers = [
 
 	http.patch(`${API_BASE}/alerts/comments/:commentId`, async ({ params, request }) => {
 		const commentId = params.commentId as string;
-		const body = (await request.json()) as { comment: string };
+		const body = (await request.json()) as UpdateCommentBody;
 		const comment = playgroundState.alertComments.find((c) => c.id === commentId);
 
 		if (!comment) {

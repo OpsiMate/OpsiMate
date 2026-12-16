@@ -110,9 +110,20 @@ export const analyticsEvents = (alerts: Alert[]): UserEventRow[] => {
 };
 
 // Mirrors the server's enrichment matching so the demo can show which rules decorated an alert.
-export const withAppliedEnrichments = <T extends { alertName?: string; tags?: Record<string, string> }>(
-	alert: T
-): T => {
+export interface EnrichableAlert {
+	alertName?: string;
+	tags?: Record<string, string>;
+}
+
+export interface CommentableAlert {
+	id: string;
+}
+
+export interface WithLastCommentFields {
+	lastComment: string | null;
+}
+
+export const withAppliedEnrichments = <T extends EnrichableAlert>(alert: T): T => {
 	const applied = playgroundState.enrichments
 		.filter((e) => {
 			const hasName = !!e.nameContains && e.nameContains.trim().length > 0;
@@ -129,7 +140,7 @@ export const withAppliedEnrichments = <T extends { alertName?: string; tags?: Re
 
 // Newest comment text per alert (the optional "Last Comment" column) — mirrors the
 // server attaching it to every alerts listing.
-export const withLastComment = <T extends { id: string }>(alert: T): T & { lastComment: string | null } => {
+export const withLastComment = <T extends CommentableAlert>(alert: T): T & WithLastCommentFields => {
 	const comments = playgroundState.alertComments.filter((c) => c.alertId === alert.id);
 	const newest = comments.length > 0 ? comments[comments.length - 1] : null;
 	return { ...alert, lastComment: newest?.comment ?? null };
