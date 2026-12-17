@@ -370,6 +370,50 @@ describe('useSessionExpiry', () => {
 		expect(localStorage.getItem(AUTH_TOKEN_STORAGE_KEY)).not.toBeNull();
 	});
 
+	test('a check that completes keeps the warning timer a replacement token armed meanwhile', async () => {
+		let release: (() => void) | null = null;
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(
+				() =>
+					new Promise<Response>((resolve) => {
+						release = () => resolve(jsonResponse({ success: true, data: { id: 7 } }, 200));
+					})
+			)
+		);
+		localStorage.setItem(
+			AUTH_TOKEN_STORAGE_KEY,
+			tokenFor({
+				id: 7,
+				role: 'editor',
+				iat: Math.floor((NOW - 10 * HOUR) / 1000),
+				exp: Math.floor((NOW - 3 * HOUR) / 1000),
+			})
+		);
+		renderGuardHook();
+		await advance(0);
+
+		// Replacement with 5m30s left: its warning is due in 30 seconds.
+		storeTokenExpiringIn(5 * MINUTE + 30 * 1000);
+		act(() => {
+			window.dispatchEvent(new StorageEvent('storage', { key: AUTH_TOKEN_STORAGE_KEY }));
+		});
+		// The stalled check completes 10 seconds later, before the warning boundary.
+		await advance(10 * 1000);
+		await act(async () => {
+			release?.();
+			await Promise.resolve();
+		});
+		await advance(0);
+		expect(toast).not.toHaveBeenCalled();
+
+		// The warning still comes at its own time, not a minute later.
+		await advance(20 * 1000);
+		expect(toast).toHaveBeenCalledTimes(1);
+		expect(toast).toHaveBeenCalledWith(expect.objectContaining({ duration: 5 * MINUTE }));
+		expect(profileChecks()).toHaveLength(1);
+	});
+
 	test('a token re-issued before the timer fires is re-armed, not ended', async () => {
 		serverSays(401);
 		storeTokenExpiringIn(20 * MINUTE);

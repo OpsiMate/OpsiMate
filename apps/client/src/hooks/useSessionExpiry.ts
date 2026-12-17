@@ -56,10 +56,17 @@ export const useSessionExpiry = () => {
 		let checking = false;
 		let recheckWanted = false;
 
-		// One timer at a time, whatever path arms it.
+		// One timer at a time, whatever path arms it; a fired timer is forgotten, so "a timer
+		// is armed" always means one is still pending.
 		const arm = (delayMs: number) => {
 			if (timer !== null) clearTimeout(timer);
-			timer = setTimeout(() => void tick(), Math.min(Math.max(delayMs, 0), MAX_TIMEOUT_MS));
+			timer = setTimeout(
+				() => {
+					timer = null;
+					void tick();
+				},
+				Math.min(Math.max(delayMs, 0), MAX_TIMEOUT_MS)
+			);
 		};
 
 		const tick = async () => {
@@ -102,6 +109,9 @@ export const useSessionExpiry = () => {
 				void tick();
 				return;
 			}
+			// A timer armed meanwhile (a replacement token's warning or deadline) stands; the
+			// recheck interval is only for the token this check was about.
+			if (timer !== null) return;
 			if (accepted || getSessionExpiresAt() !== null) arm(SESSION_RECHECK_MS);
 		};
 
