@@ -47,23 +47,23 @@ export const useSessionExpiry = () => {
 	useEffect(() => {
 		let timer: ReturnType<typeof setTimeout> | null = null;
 		let cancelled = false;
-		// One chain at a time: a tick that is waiting on the server must not be joined by a
-		// second one (a storage event can arrive meanwhile), or both would arm a timer and
-		// the server would be asked twice as often from then on. A restart while a check is
-		// pending is noted and the chain picks it up when the check returns.
+		// One server check at a time: a tick that finds the token due while a check is
+		// already out (a storage event can arrive meanwhile) must not start a second one, or
+		// the server would be asked twice as often from then on. It notes the wish and the
+		// chain re-judges the token when the check returns. The clock-based part — warning
+		// and deadline for whatever token is current — always runs, so a replacement token
+		// stored during a slow check still gets its warning on time.
 		let checking = false;
-		let restartWanted = false;
+		let recheckWanted = false;
 
+		// One timer at a time, whatever path arms it.
 		const arm = (delayMs: number) => {
+			if (timer !== null) clearTimeout(timer);
 			timer = setTimeout(() => void tick(), Math.min(Math.max(delayMs, 0), MAX_TIMEOUT_MS));
 		};
 
 		const tick = async () => {
 			if (cancelled) return;
-			if (checking) {
-				restartWanted = true;
-				return;
-			}
 			const expiresAt = getSessionExpiresAt();
 			// No token (logged out, or the playground): nothing to watch.
 			if (expiresAt === null) return;
@@ -87,14 +87,18 @@ export const useSessionExpiry = () => {
 			}
 			// Due by this clock. If the server agrees, lib/api has already ended the session;
 			// if it still accepts the token, or could not be reached, look again in a while.
+			if (checking) {
+				recheckWanted = true;
+				return;
+			}
 			checking = true;
 			const accepted = await sessionStillAccepted().finally(() => {
 				checking = false;
 			});
 			if (cancelled) return;
-			if (restartWanted) {
-				// The token changed while the server was being asked: judge the new one now.
-				restartWanted = false;
+			if (recheckWanted) {
+				// Something asked while the server was being asked: judge the current token now.
+				recheckWanted = false;
 				void tick();
 				return;
 			}
@@ -103,10 +107,7 @@ export const useSessionExpiry = () => {
 
 		void tick();
 		// A login or logout in another tab changes the token under this one.
-		const onStorage = () => {
-			if (timer !== null) clearTimeout(timer);
-			void tick();
-		};
+		const onStorage = () => void tick();
 		window.addEventListener('storage', onStorage);
 
 		return () => {

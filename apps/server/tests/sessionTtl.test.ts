@@ -1,7 +1,7 @@
 import Database from 'better-sqlite3';
 import jwt from 'jsonwebtoken';
 import { SuperTest, Test } from 'supertest';
-import { afterAll, afterEach, beforeAll, describe, expect, test } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from 'vitest';
 import { setupDB, setupExpressApp } from './setup';
 
 // Operators share workstations across shifts, so a login lasts one shift (7h) by default,
@@ -90,6 +90,11 @@ describe('session settings API', () => {
 		app.put('/api/v1/users/session-settings').set('Authorization', `Bearer ${token}`).send(body);
 	const login = () => app.post('/api/v1/users/login').send({ identifier: 'shift1', password: 'shift-password' });
 
+	// The developer's shell may export AUTH_SESSION_TTL; it must not pin the setting here.
+	beforeEach(() => {
+		delete process.env.AUTH_SESSION_TTL;
+	});
+
 	beforeAll(async () => {
 		delete process.env.AUTH_SESSION_TTL;
 		db = await setupDB();
@@ -102,12 +107,12 @@ describe('session settings API', () => {
 	});
 
 	afterEach(() => {
-		if (ttlBefore === undefined) delete process.env.AUTH_SESSION_TTL;
-		else process.env.AUTH_SESSION_TTL = ttlBefore;
 		db.exec('DELETE FROM auth_settings');
 	});
 
 	afterAll(() => {
+		if (ttlBefore === undefined) delete process.env.AUTH_SESSION_TTL;
+		else process.env.AUTH_SESSION_TTL = ttlBefore;
 		db.close();
 	});
 

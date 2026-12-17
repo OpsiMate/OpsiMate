@@ -326,6 +326,50 @@ describe('useSessionExpiry', () => {
 		expect(profileChecks()).toHaveLength(3);
 	});
 
+	test('a replacement token stored during a slow server check still gets its warning on time', async () => {
+		let release: (() => void) | null = null;
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(
+				() =>
+					new Promise<Response>((resolve) => {
+						release = () => resolve(jsonResponse({ success: true, data: { id: 7 } }, 200));
+					})
+			)
+		);
+		localStorage.setItem(
+			AUTH_TOKEN_STORAGE_KEY,
+			tokenFor({
+				id: 7,
+				role: 'editor',
+				iat: Math.floor((NOW - 10 * HOUR) / 1000),
+				exp: Math.floor((NOW - 3 * HOUR) / 1000),
+			})
+		);
+		renderGuardHook();
+		await advance(0);
+		expect(profileChecks()).toHaveLength(1);
+
+		// Another tab logs in; the new token has 8 minutes left. The check is still stalled.
+		storeTokenExpiringIn(8 * MINUTE);
+		act(() => {
+			window.dispatchEvent(new StorageEvent('storage', { key: AUTH_TOKEN_STORAGE_KEY }));
+		});
+		await advance(3 * MINUTE);
+		expect(toast).toHaveBeenCalledTimes(1);
+		expect(toast).toHaveBeenCalledWith(expect.objectContaining({ duration: 5 * MINUTE }));
+		// Still only the one, stalled, check.
+		expect(profileChecks()).toHaveLength(1);
+
+		await act(async () => {
+			release?.();
+			await Promise.resolve();
+		});
+		await advance(0);
+		expect(profileChecks()).toHaveLength(1);
+		expect(localStorage.getItem(AUTH_TOKEN_STORAGE_KEY)).not.toBeNull();
+	});
+
 	test('a token re-issued before the timer fires is re-armed, not ended', async () => {
 		serverSays(401);
 		storeTokenExpiringIn(20 * MINUTE);
