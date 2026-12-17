@@ -24,8 +24,12 @@ import { DEFAULT_API_TOKEN } from '../src/config/config.ts';
 
 const repoRoot = path.resolve(__dirname, '../../..');
 
+interface ShippedSecurityConfig {
+	api_token?: string;
+}
+
 interface ShippedConfig {
-	security?: { api_token?: string };
+	security?: ShippedSecurityConfig;
 }
 
 interface WelcomeTemplate {

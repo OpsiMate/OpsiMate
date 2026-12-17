@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi, type MockInstance } from 'vitest';
 import express, { Express } from 'express';
 import request from 'supertest';
 import * as fs from 'fs';
@@ -161,7 +161,7 @@ describe('startup warning for the default api_token', () => {
 	const originalToken = process.env.API_TOKEN;
 	const originalConfigFile = process.env.CONFIG_FILE;
 	let configPath: string;
-	let warnSpy: ReturnType<typeof vi.spyOn>;
+	let warnSpy: MockInstance<typeof console.warn>;
 
 	beforeEach(() => {
 		delete process.env.API_TOKEN;
