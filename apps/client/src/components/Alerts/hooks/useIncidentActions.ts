@@ -4,11 +4,12 @@ import {
 	useDeleteIncident,
 	useIncidents,
 	useRemoveIncidentAlerts,
+	useSetIncidentOwner,
 	useUpdateIncident,
 } from '@/hooks/queries/incidents';
 import { useToast } from '@/hooks/use-toast';
 import { pluralize } from '@/lib/text';
-import { Alert } from '@OpsiMate/shared';
+import { Alert, IncidentSummary } from '@OpsiMate/shared';
 import { useRef, useState } from 'react';
 import { IncidentDialogPreset, IncidentDialogTarget, IncidentFormResult } from '../IncidentDialog';
 
@@ -36,12 +37,14 @@ export const useIncidentActions = ({ selectedAlerts, onSelectAlerts, alertsById 
 	const createIncidentMutation = useCreateIncident();
 	const addIncidentAlertsMutation = useAddIncidentAlerts();
 	const updateIncidentMutation = useUpdateIncident();
+	const setIncidentOwnerMutation = useSetIncidentOwner();
 	const deleteIncidentMutation = useDeleteIncident();
 	const removeIncidentAlertsMutation = useRemoveIncidentAlerts();
 
 	// Incident whose details panel is open; null = alert details (or nothing) shown.
 	const [selectedIncidentId, setSelectedIncidentId] = useState<number | null>(null);
 	const [dialog, setDialog] = useState<IncidentDialogState>(null);
+	const [editSnapshot, setEditSnapshot] = useState<IncidentSummary>();
 	// Where the create dialog starts when a drop opened it (see openCreateDialogFor).
 	const [createPreset, setCreatePreset] = useState<IncidentDialogPreset | undefined>(undefined);
 	// Synchronous in-flight guard: a double submit before the mutation's isPending reaches
@@ -61,6 +64,7 @@ export const useIncidentActions = ({ selectedAlerts, onSelectAlerts, alertsById 
 	// dialog the user may have opened meanwhile (and vice versa).
 	const closeDialogIf = (state: IncidentDialogState) => setDialog((current) => (current === state ? null : current));
 
+	const editingIncident = typeof dialog === 'number' ? (incidentsById.get(dialog) ?? editSnapshot) : undefined;
 	const dialogTarget: IncidentDialogTarget | null =
 		dialog === 'create'
 			? {
@@ -69,8 +73,8 @@ export const useIncidentActions = ({ selectedAlerts, onSelectAlerts, alertsById 
 					incidentsState: isError ? 'error' : isLoading ? 'loading' : 'ready',
 					preset: createPreset,
 				}
-			: dialog != null && incidentsById.has(dialog)
-				? { incident: incidentsById.get(dialog)! }
+			: editingIncident
+				? { incident: editingIncident }
 				: null;
 
 	// The mutations paint the folder on the table before the server answers, so the dialog
@@ -168,13 +172,46 @@ export const useIncidentActions = ({ selectedAlerts, onSelectAlerts, alertsById 
 		}
 	};
 
-	const saveIncident = async (id: number, name: string, description: string) => {
+	const changeIncidentOwner = async (id: number, ownerId: string | null) => {
+		const incident = incidentsById.get(id);
+		if (!incident || id <= 0 || (incident.ownerId?.toString() ?? null) === ownerId) return;
 		try {
-			await updateIncidentMutation.mutateAsync({ id, name, description: description || null });
+			await setIncidentOwnerMutation.mutateAsync({ id, ownerId });
+		} catch (err) {
+			toast({ title: 'Failed to update incident owner', description: errorMessage(err), variant: 'destructive' });
+		}
+	};
+
+	const saveIncident = async (id: number, name: string, description: string, ownerId: string | null) => {
+		if (id <= 0) return;
+		const cached = incidentsById.get(id);
+		const incident = cached ?? editingIncident;
+		const ownerChanged = ownerId !== (incident?.ownerId?.toString() ?? null);
+		const detailsChanged = name !== incident?.name || (description || null) !== incident?.description;
+		let detailsSaved = false;
+		const saveDetails = async () => {
+			// A missing list entry must still reach the API so a deletion surfaces as an error.
+			if (!detailsChanged && (cached || ownerChanged)) return;
+			const updated = await updateIncidentMutation.mutateAsync({ id, name, description: description || null });
+			setEditSnapshot((current) =>
+				current?.id === id ? { ...current, name: updated.name, description: updated.description } : current
+			);
+			detailsSaved = true;
+		};
+		try {
+			if (ownerChanged) {
+				await setIncidentOwnerMutation.mutateAsync({ id, ownerId, beforeUpdate: saveDetails });
+			} else {
+				await saveDetails();
+			}
 			toast({ title: 'Incident updated', description: name });
 			closeDialogIf(id);
 		} catch (err) {
-			toast({ title: 'Failed to update incident', description: errorMessage(err), variant: 'destructive' });
+			toast({
+				title: detailsSaved ? 'Details saved, but owner update failed' : 'Failed to update incident',
+				description: errorMessage(err),
+				variant: 'destructive',
+			});
 		}
 	};
 
@@ -185,7 +222,8 @@ export const useIncidentActions = ({ selectedAlerts, onSelectAlerts, alertsById 
 			if (result.kind === 'create') await createIncident(result.name, result.description);
 			else if (result.kind === 'add') await addSelectionToIncident(result.incidentId);
 			else if (result.kind === 'remove') await removeSelectionFromIncidents();
-			else if (typeof dialog === 'number') await saveIncident(dialog, result.name, result.description);
+			else if (typeof dialog === 'number')
+				await saveIncident(dialog, result.name, result.description, result.ownerId);
 		} finally {
 			submitInFlight.current = false;
 		}
@@ -231,6 +269,7 @@ export const useIncidentActions = ({ selectedAlerts, onSelectAlerts, alertsById 
 	// The selection bar's dialog always starts on "New".
 	const openDialog = (target: 'create' | number) => {
 		setCreatePreset(undefined);
+		setEditSnapshot(typeof target === 'number' ? incidentsById.get(target) : undefined);
 		setDialog(target);
 	};
 
@@ -240,6 +279,7 @@ export const useIncidentActions = ({ selectedAlerts, onSelectAlerts, alertsById 
 		// The incidents list is loaded and trustworthy (drag targets, dissolution checks).
 		incidentsReady: !isLoading && !isError,
 		addAlertsToIncident,
+		changeIncidentOwner,
 		removeAlertsFromIncidents,
 		openCreateDialogFor,
 		// The open panel's incident, or null (also while the list has not loaded it yet).
@@ -255,6 +295,7 @@ export const useIncidentActions = ({ selectedAlerts, onSelectAlerts, alertsById 
 			createIncidentMutation.isPending ||
 			addIncidentAlertsMutation.isPending ||
 			updateIncidentMutation.isPending ||
+			setIncidentOwnerMutation.isPending ||
 			removalPending,
 		ungroupIncident,
 		removeAlertFromIncident,

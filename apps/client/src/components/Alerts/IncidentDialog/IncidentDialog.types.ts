@@ -25,7 +25,7 @@ export interface IncidentCreateTarget {
 	preset?: IncidentDialogPreset;
 }
 
-// Editing an existing incident's name and details.
+// Editing an existing incident's name, details and owner.
 export interface IncidentEditTarget {
 	incident: IncidentSummary;
 }
@@ -53,6 +53,7 @@ export interface IncidentEditResult {
 	kind: 'edit';
 	name: string;
 	description: string;
+	ownerId: string | null;
 }
 
 // What the user asked for when submitting the form.

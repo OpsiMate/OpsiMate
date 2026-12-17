@@ -14,4 +14,5 @@ export interface PersonPickerProps {
 	disabled?: boolean;
 	className?: string;
 	placeholder?: string;
+	label?: string;
 }

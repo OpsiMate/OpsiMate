@@ -108,6 +108,7 @@ export const provisionalIncident = (
 		name,
 		description,
 		createdBy: user?.id ?? null,
+		ownerId: user?.id ?? null,
 		createdAt: now,
 		updatedAt: now,
 		ownerName: users?.find((u) => String(u.id) === String(user?.id))?.fullName ?? null,

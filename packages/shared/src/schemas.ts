@@ -427,6 +427,14 @@ export const UpdateIncidentSchema = z
 		message: 'Nothing to update',
 	});
 
+export const SetIncidentOwnerSchema = z.object({
+	ownerId: z
+		.string()
+		.regex(/^[1-9]\d*$/, 'Invalid owner ID')
+		.refine((value) => Number.isSafeInteger(Number(value)), 'Invalid owner ID')
+		.nullable(),
+});
+
 export const IncidentAlertIdsSchema = z.object({
 	alertIds: z.array(z.string().min(1)).min(1).refine(distinctAlertIds, 'Duplicate alert ids'),
 });

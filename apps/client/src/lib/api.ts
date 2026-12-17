@@ -587,6 +587,8 @@ export const incidentsApi = {
 		apiRequest<Incident>(`/incidents/${id}`, 'PATCH', payload),
 	addIncidentAlerts: (id: number, alertIds: string[]) =>
 		apiRequest<IncidentSummary>(`/incidents/${id}/alerts`, 'POST', { alertIds }),
+	setIncidentOwner: (id: number, ownerId: string | null) =>
+		apiRequest<IncidentSummary>(`/incidents/${id}/owner`, 'PATCH', { ownerId }),
 	removeIncidentAlerts: (id: number, alertIds: string[]) =>
 		apiRequest<RemoveIncidentAlertsResult>(`/incidents/${id}/alerts/remove`, 'POST', { alertIds }),
 	deleteIncident: (id: number) => apiRequest<void>(`/incidents/${id}`, 'DELETE'),

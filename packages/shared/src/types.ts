@@ -256,6 +256,7 @@ export interface Incident {
 	description: string | null;
 	// The incident's owner: whoever grouped the alerts. Grouping also hands them every
 	// member that had no owner yet (null when created through an API token).
+	ownerId: number | null;
 	createdBy: number | null;
 	createdAt: string;
 	updatedAt: string;

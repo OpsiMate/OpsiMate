@@ -1,3 +1,5 @@
+import { PersonPicker } from '@/components/PersonPicker';
+import type { PersonPickerUser } from '@/components/PersonPicker/PersonPicker.types';
 import { Button } from '@/components/ui/button';
 import { DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
@@ -17,6 +19,8 @@ interface IncidentFormProps {
 	onCancel: () => void;
 	onSubmit: (result: IncidentFormResult) => void;
 	isSubmitting?: boolean;
+	users?: PersonPickerUser[];
+	usersLoading?: boolean;
 }
 
 interface InitialChoice {
@@ -36,7 +40,14 @@ const initialChoice = (preset: IncidentDialogPreset | undefined, candidates: Inc
 		: { destination: 'new', incidentId: fallback };
 };
 
-export const IncidentForm = ({ target, onCancel, onSubmit, isSubmitting }: IncidentFormProps) => {
+export const IncidentForm = ({
+	target,
+	onCancel,
+	onSubmit,
+	isSubmitting,
+	users = [],
+	usersLoading,
+}: IncidentFormProps) => {
 	const idPrefix = useId();
 	const editing = 'incident' in target ? target.incident : null;
 	const alerts = 'alerts' in target ? target.alerts : [];
@@ -52,6 +63,13 @@ export const IncidentForm = ({ target, onCancel, onSubmit, isSubmitting }: Incid
 	const [incidentId, setIncidentId] = useState<string>(start.incidentId);
 	const [name, setName] = useState(editing?.name ?? '');
 	const [description, setDescription] = useState(editing?.description ?? '');
+	const [draftOwnerId, setDraftOwnerId] = useState<string | null>();
+	const currentOwnerId = editing?.ownerId == null ? null : String(editing.ownerId);
+	const ownerId = draftOwnerId === undefined ? currentOwnerId : draftOwnerId;
+	const ownerPlaceholder =
+		ownerId === null
+			? 'Unassigned'
+			: ((ownerId === currentOwnerId ? editing?.ownerName : null) ?? `User #${ownerId}`);
 
 	const mode: Mode = editing ? 'edit' : DESTINATION_MODE[destination];
 	const adding = mode === 'add';
@@ -84,7 +102,7 @@ export const IncidentForm = ({ target, onCancel, onSubmit, isSubmitting }: Incid
 		if (!canSubmit) return;
 		switch (mode) {
 			case 'edit':
-				return onSubmit({ kind: 'edit', name: name.trim(), description: description.trim() });
+				return onSubmit({ kind: 'edit', name: name.trim(), description: description.trim(), ownerId });
 			case 'add':
 				return onSubmit({ kind: 'add', incidentId: Number(incidentId) });
 			case 'remove':
@@ -107,8 +125,9 @@ export const IncidentForm = ({ target, onCancel, onSubmit, isSubmitting }: Incid
 					<DialogDescription>
 						{alerts.length} {pluralize(alerts.length, 'alert')} selected
 						{members.length > 0 ? `, ${members.length} already in an incident` : ''}. Alerts without an
-						owner are assigned to the incident's owner — you, for a new incident. Removing an alert's owner
-						later takes it out of the incident.
+						owner are assigned to the incident's owner, or to you when the incident has no owner. Removing
+						an individual alert's owner takes that alert out of the incident. Clearing the incident owner
+						keeps all members in the incident.
 					</DialogDescription>
 				)}
 			</DialogHeader>
@@ -198,6 +217,23 @@ export const IncidentForm = ({ target, onCancel, onSubmit, isSubmitting }: Incid
 								rows={3}
 							/>
 						</div>
+						{editing && (
+							<div className="space-y-2" role="group" aria-labelledby={`${idPrefix}-owner`}>
+								<Label id={`${idPrefix}-owner`}>Owner</Label>
+								<PersonPicker
+									selectedUserId={ownerId}
+									users={users}
+									onSelect={setDraftOwnerId}
+									disabled={isSubmitting || usersLoading || editing.id <= 0}
+									className="h-9 w-full border border-border"
+									placeholder={ownerPlaceholder}
+								/>
+								<p className="text-xs text-muted-foreground">
+									Changing the incident owner transfers alerts owned by the previous owner. Other
+									alerts keep their owners. Clearing incident ownership preserves all alert owners.
+								</p>
+							</div>
+						)}
 					</>
 				)}
 				{incidentsState !== 'ready' && (

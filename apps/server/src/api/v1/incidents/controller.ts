@@ -3,10 +3,17 @@ import {
 	IncidentAlertIdsSchema,
 	IncidentIdSchema,
 	Logger,
+	SetIncidentOwnerSchema,
 	UpdateIncidentSchema,
 } from '@OpsiMate/shared';
 import { Response } from 'express';
-import { IncidentActor, IncidentBL, toIncidentActor, UnknownAlertIdsError } from '../../../bl/incidents/incident.bl';
+import {
+	IncidentActor,
+	IncidentBL,
+	toIncidentActor,
+	UnknownAlertIdsError,
+	UnknownIncidentOwnerError,
+} from '../../../bl/incidents/incident.bl';
 import { AuthenticatedRequest } from '../../../middleware/auth.ts';
 import { isZodError } from '../../../utils/isZodError';
 
@@ -76,6 +83,55 @@ export class IncidentController {
 			}
 			logger.error('Error updating incident', error);
 			return res.status(500).json({ success: false, error: 'Internal server error' });
+		}
+	};
+
+	setOwnerHandler = async (req: AuthenticatedRequest, res: Response) => {
+		try {
+			const { incidentId } = IncidentIdSchema.parse({
+				incidentId: req.params.incidentId,
+			});
+
+			const { ownerId } = SetIncidentOwnerSchema.parse(req.body);
+
+			const numericOwnerId = ownerId === null ? null : Number(ownerId);
+
+			const updated = await this.incidentBL.setOwner(incidentId, numericOwnerId, actorFrom(req));
+
+			if (!updated) {
+				return res.status(404).json({
+					success: false,
+					error: 'Incident not found',
+				});
+			}
+
+			return res.json({
+				success: true,
+				data: updated,
+				message: 'Incident owner updated',
+			});
+		} catch (error) {
+			if (error instanceof UnknownIncidentOwnerError) {
+				return res.status(404).json({
+					success: false,
+					error: error.message,
+				});
+			}
+
+			if (isZodError(error)) {
+				return res.status(400).json({
+					success: false,
+					error: 'Validation error',
+					details: error.issues,
+				});
+			}
+
+			logger.error('Error updating incident owner', error);
+
+			return res.status(500).json({
+				success: false,
+				error: 'Internal server error',
+			});
 		}
 	};
 

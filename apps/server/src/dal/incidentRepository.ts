@@ -8,6 +8,7 @@ interface IncidentRow {
 	name: string;
 	description: string | null;
 	created_by: number | null;
+	owner_id: number | null;
 	created_at: string;
 	updated_at: string;
 }
@@ -46,6 +47,31 @@ export interface MembershipTransition {
 	alertId: string;
 	previousIncidentId: number | null;
 }
+
+interface IncidentColumnInfo {
+	name: string;
+}
+
+interface IncidentOwnerUserRow {
+	full_name: string;
+}
+
+interface TransferredAlertRow {
+	id: string;
+}
+
+interface IncidentOwnerUpdated {
+	status: 'updated';
+	incidentName: string;
+	ownerName: string | null;
+	changedAlertIds: string[];
+}
+
+interface IncidentOwnerNotFound {
+	status: 'incident_not_found' | 'user_not_found';
+}
+
+export type IncidentOwnerUpdateResult = IncidentOwnerUpdated | IncidentOwnerNotFound;
 
 // Worst-first; members carry free-text severity in theory, so anything unrecognized
 // ranks below the known three and never masks a real critical.
@@ -97,7 +123,7 @@ const SUMMARY_SELECT = `
 	       GROUP_CONCAT(DISTINCT ms.severity)                   AS severities,
 	       json_group_array(ms.alert_id)                        AS alert_ids
 	FROM incidents i
-	LEFT JOIN users u         ON u.id = i.created_by
+	LEFT JOIN users u ON u.id = i.owner_id
 	LEFT JOIN member_state ms ON ms.incident_id = i.id
 `;
 
@@ -121,6 +147,7 @@ export class IncidentRepository {
 		name: row.name,
 		description: row.description,
 		createdBy: row.created_by,
+		ownerId: row.owner_id,
 		// SQLite's CURRENT_TIMESTAMP carries no zone marker; the client would read it as local time.
 		createdAt: toIsoUtc(row.created_at),
 		updatedAt: toIsoUtc(row.updated_at),
@@ -148,6 +175,7 @@ export class IncidentRepository {
 					name        TEXT NOT NULL,
 					description TEXT,
 					created_by  INTEGER,
+					owner_id    INTEGER NULL,
 					created_at  DATETIME DEFAULT CURRENT_TIMESTAMP,
 					updated_at  DATETIME DEFAULT CURRENT_TIMESTAMP
 				);
@@ -163,6 +191,21 @@ export class IncidentRepository {
 				CREATE INDEX IF NOT EXISTS idx_incident_alerts_incident
 					ON incident_alerts (incident_id);
 			`);
+			this.db.transaction(() => {
+				const columns = this.db.prepare('PRAGMA table_info(incidents)').all() as IncidentColumnInfo[];
+
+				const hasOwnerId = columns.some((column) => column.name === 'owner_id');
+
+				if (!hasOwnerId) {
+					this.db.exec(`
+						ALTER TABLE incidents
+						ADD COLUMN owner_id INTEGER NULL;
+
+						UPDATE incidents
+						SET owner_id = created_by;
+					`);
+				}
+			})();
 		});
 	}
 
@@ -202,14 +245,112 @@ export class IncidentRepository {
 		return runAsync(() =>
 			this.db.transaction(() => {
 				const result = this.db
-					.prepare(`INSERT INTO incidents (name, description, created_by) VALUES (?, ?, ?)`)
-					.run(data.name ?? 'pending', data.description, data.createdBy);
+					.prepare(
+						`
+						INSERT INTO incidents
+							(name, description, created_by, owner_id)
+						VALUES (?, ?, ?, ?)
+						`
+					)
+					.run(data.name ?? 'pending', data.description, data.createdBy, data.createdBy);
 				const lastID = result.lastInsertRowid as number;
 				if (data.name === null) {
 					this.db.prepare(`UPDATE incidents SET name = ? WHERE id = ?`).run(`Incident #${lastID}`, lastID);
 				}
 				return { lastID, transitions: this.insertMemberships(lastID, alertIds) };
 			})()
+		);
+	}
+
+	async updateIncidentOwner(incidentId: number, ownerId: number | null): Promise<IncidentOwnerUpdateResult> {
+		return runAsync(() =>
+			this.db
+				.transaction((): IncidentOwnerUpdateResult => {
+					const incident = this.db.prepare('SELECT * FROM incidents WHERE id = ?').get(incidentId) as
+						IncidentRow | undefined;
+
+					if (!incident) {
+						return { status: 'incident_not_found' };
+					}
+
+					let ownerName: string | null = null;
+
+					if (ownerId !== null) {
+						const user = this.db.prepare('SELECT full_name FROM users WHERE id = ?').get(ownerId) as
+							IncidentOwnerUserRow | undefined;
+
+						if (!user) {
+							return { status: 'user_not_found' };
+						}
+
+						ownerName = user.full_name;
+					}
+
+					const changedAlertIds: string[] = [];
+
+					if (incident.owner_id !== ownerId) {
+						this.db
+							.prepare(
+								`
+									UPDATE incidents
+									SET owner_id = ?,
+										updated_at = CURRENT_TIMESTAMP
+									WHERE id = ?
+								`
+							)
+							.run(ownerId, incidentId);
+
+						// Clearing incident ownership preserves member owners. Assigning an owner to
+						// an unowned incident claims its unowned members, as grouping does.
+						if (ownerId !== null) {
+							const active = this.db
+								.prepare(
+									`
+										UPDATE alerts
+										SET owner_id = ?
+										WHERE owner_id IS ?
+										AND id IN (
+											SELECT alert_id
+											FROM incident_alerts
+											WHERE incident_id = ?
+										)
+										RETURNING id
+									`
+								)
+								.all(ownerId, incident.owner_id, incidentId) as TransferredAlertRow[];
+
+							const resolved = this.db
+								.prepare(
+									`
+										UPDATE alerts_resolved
+										SET owner_id = ?
+										WHERE owner_id IS ?
+										AND id IN (
+											SELECT alert_id
+											FROM incident_alerts
+											WHERE incident_id = ?
+										)
+										AND id NOT IN (SELECT id FROM alerts)
+										RETURNING id
+									`
+								)
+								.all(ownerId, incident.owner_id, incidentId) as TransferredAlertRow[];
+
+							changedAlertIds.push(
+								...active.map((alert) => alert.id),
+								...resolved.map((alert) => alert.id)
+							);
+						}
+					}
+
+					return {
+						status: 'updated',
+						incidentName: incident.name,
+						ownerName,
+						changedAlertIds,
+					};
+				})
+				.immediate()
 		);
 	}
 
