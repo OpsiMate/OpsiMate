@@ -1,5 +1,6 @@
 import { AUTH_TOKEN_STORAGE_KEY } from '@/lib/auth';
 import { useUsersExist } from '@/hooks/queries';
+import { useSessionExpiry } from '@/hooks/useSessionExpiry';
 import { isPlaygroundMode } from '@/lib/playground';
 import { useEffect } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
@@ -14,6 +15,9 @@ export const AuthGuard = ({ children }: AuthGuardProps) => {
 	const location = useLocation();
 	const playgroundMode = isPlaygroundMode();
 	const { data: usersExist, isLoading, error } = useUsersExist({ enabled: !playgroundMode });
+	// Warns before the login token expires and ends the session when it does (no-op in the
+	// playground and without a token).
+	useSessionExpiry();
 
 	useEffect(() => {
 		if (playgroundMode) {

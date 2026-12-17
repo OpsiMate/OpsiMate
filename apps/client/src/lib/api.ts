@@ -1,4 +1,4 @@
-import { AUTH_TOKEN_STORAGE_KEY } from './auth';
+import { AUTH_TOKEN_STORAGE_KEY, clearSessionToken, loginUrlForExpiredSession } from './auth';
 import type { UserInfo } from '@/hooks/queries/users/useUsers';
 import {
 	AiConfig,
@@ -34,6 +34,8 @@ import {
 	RetentionSettings,
 	DailyResetSettings,
 	UpdateDailyResetSettings,
+	SessionSettings,
+	UpdateSessionSettings,
 	Alert as SharedAlert,
 	OncallTeam,
 	Tag,
@@ -116,7 +118,7 @@ async function apiRequest<T>(
 			// Try to parse the error as JSON to handle validation errors properly
 
 			if (response.status === 401 && !isPlaygroundMode()) {
-				localStorage.removeItem(AUTH_TOKEN_STORAGE_KEY);
+				clearSessionToken();
 
 				const authPages = new Set<string>([
 					ROUTES.login,
@@ -125,7 +127,7 @@ async function apiRequest<T>(
 					ROUTES.resetPassword,
 				]);
 				if (!authPages.has(window.location.pathname)) {
-					window.location.href = `${ROUTES.login}?expired=true`;
+					window.location.href = loginUrlForExpiredSession();
 				}
 			}
 
@@ -738,6 +740,13 @@ export const ldapApi = {
 	getSettings: () => apiRequest<LdapSettings>('/ldap/settings'),
 	updateSettings: (updates: UpdateLdapSettings) => apiRequest<LdapSettings>('/ldap/settings', 'PUT', updates),
 	test: (request: LdapTestRequest) => apiRequest<LdapTestResult>('/ldap/test', 'POST', request),
+};
+
+// How long a login lasts (admin-only endpoints; read-only when config.yml / AUTH_SESSION_TTL pins it).
+export const sessionSettingsApi = {
+	getSettings: () => apiRequest<SessionSettings>('/users/session-settings'),
+	updateSettings: (updates: UpdateSessionSettings) =>
+		apiRequest<SessionSettings>('/users/session-settings', 'PUT', updates),
 };
 
 // Org-wide daily reset — silences and comments (admin-only endpoints).

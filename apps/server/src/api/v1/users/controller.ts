@@ -18,6 +18,7 @@ import {
 	RegisterSchema,
 	UpdateUserRoleSchema,
 	UpdateProfileSchema,
+	UpdateSessionSettingsSchema,
 	ForgotPasswordSchema,
 	loginIdentifierOf,
 	ValidateResetTokenSchema,
@@ -26,21 +27,67 @@ import {
 	AdminResetPasswordSchema,
 	positiveIntegerIdSchema,
 } from '@OpsiMate/shared';
-import jwt from 'jsonwebtoken';
+import jwt, { SignOptions } from 'jsonwebtoken';
 import { AuthenticatedRequest } from '../../../middleware/auth';
 import { User } from '@OpsiMate/shared';
+import {
+	SessionSettingsBL,
+	SessionSettingsManagedError,
+	SessionSettingsValidationError,
+} from '../../../bl/auth/sessionSettings.bl';
 import { getJwtSecret } from '../../../utils/jwtSecret';
 
 const logger = new Logger('api/v1/users/controller');
 
 export class UsersController {
-	constructor(private userBL: UserBL) {}
+	constructor(
+		private userBL: UserBL,
+		private sessionSettingsBL: SessionSettingsBL
+	) {}
+
+	// The login token handed out on register, login and a password change. Its lifetime
+	// is resolved at each signing (config.yml / AUTH_SESSION_TTL, else the Settings page,
+	// else 7h — one shift), so a change on the page applies to the next login; tokens
+	// already issued keep the lifetime they were given.
+	private signSessionToken = async (user: User): Promise<string> =>
+		jwt.sign(user, getJwtSecret(), {
+			expiresIn: (await this.sessionSettingsBL.resolveTtl()) as SignOptions['expiresIn'],
+		});
+
+	getSessionSettingsHandler = async (_req: AuthenticatedRequest, res: Response) => {
+		try {
+			return res.status(200).json({ success: true, data: await this.sessionSettingsBL.getSettings() });
+		} catch (error) {
+			logger.error('Error reading session settings:', error);
+			return res.status(500).json({ success: false, error: 'Internal server error' });
+		}
+	};
+
+	updateSessionSettingsHandler = async (req: AuthenticatedRequest, res: Response) => {
+		try {
+			const updates = UpdateSessionSettingsSchema.parse(req.body);
+			const settings = await this.sessionSettingsBL.updateSettings(updates, req.user);
+			return res.status(200).json({ success: true, data: settings });
+		} catch (error) {
+			if (isZodError(error)) {
+				return res.status(400).json({ success: false, error: 'Validation error', details: error.issues });
+			}
+			if (error instanceof SessionSettingsValidationError) {
+				return res.status(400).json({ success: false, error: error.message });
+			}
+			if (error instanceof SessionSettingsManagedError) {
+				return res.status(409).json({ success: false, error: error.message });
+			}
+			logger.error('Error updating session settings:', error);
+			return res.status(500).json({ success: false, error: 'Internal server error' });
+		}
+	};
 
 	registerHandler = async (req: Request, res: Response) => {
 		try {
 			const { username, email, fullName, password } = RegisterSchema.parse(req.body);
 			const result = await this.userBL.register({ username, email, fullName, password });
-			const token = jwt.sign(result, getJwtSecret(), { expiresIn: '7d' });
+			const token = await this.signSessionToken(result);
 			return res.status(201).json({ success: true, data: result, token });
 		} catch (error) {
 			const taken = uniqueViolationMessage(error);
@@ -101,7 +148,7 @@ export class UsersController {
 			const user = await this.userBL.login(loginIdentifierOf(login), login.password, {
 				legacyEmailField: login.identifier === undefined,
 			});
-			const token = jwt.sign(user, getJwtSecret(), { expiresIn: '7d' });
+			const token = await this.signSessionToken(user);
 			return res.status(200).json({ success: true, data: user, token });
 		} catch (error) {
 			if (isZodError(error)) {
@@ -215,7 +262,7 @@ export class UsersController {
 
 			// If password was changed, generate a new token
 			if (newPassword) {
-				const token = jwt.sign(updatedUser, getJwtSecret(), { expiresIn: '7d' });
+				const token = await this.signSessionToken(updatedUser);
 				responseData.token = token;
 			}
 

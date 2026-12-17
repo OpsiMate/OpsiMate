@@ -21,6 +21,11 @@ export default function createUsersRouter(usersController: UsersController) {
 	// PATCH /users/profile - update user profile
 	router.patch('/profile', usersController.updateProfileHandler);
 
+	// How long a login lasts — org-wide configuration, admins only. Before /:id so the
+	// literal path is never read as a user id.
+	router.get('/session-settings', requireAdmin, usersController.getSessionSettingsHandler);
+	router.put('/session-settings', requireAdmin, usersController.updateSessionSettingsHandler);
+
 	// DELETE /users/:id - delete user by ID (admin only)
 	router.delete('/:id', requireAdmin, usersController.deleteUserHandler);
 

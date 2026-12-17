@@ -348,6 +348,7 @@ export enum AuditResourceType {
 	MUTE_POLICY = 'MUTE_POLICY',
 	ROOT_CAUSE = 'ROOT_CAUSE',
 	CALLBACK = 'CALLBACK',
+	SESSION = 'SESSION',
 	// Add more as needed
 }
 
@@ -863,6 +864,30 @@ export interface UpdateDailyResetSettings {
 	hour?: number;
 	silences?: DailyResetTargetUpdate;
 	comments?: DailyResetTargetUpdate;
+}
+
+// ---------- Login session ----------
+
+// Where the session length in force comes from. 'config' = config.yml auth.session_ttl or
+// the AUTH_SESSION_TTL environment variable, which win over the Settings page (shown
+// read-only there); 'database' = saved on the Settings page; 'default' = neither, 7h.
+export type SessionSettingsSource = 'default' | 'database' | 'config';
+
+export interface SessionSettings {
+	// How long a login lasts, as written: "7h", "45m", "2d", or a number of seconds as a string.
+	sessionTtl: string;
+	// The same, in seconds, for display and comparison.
+	sessionTtlSeconds: number;
+	source: SessionSettingsSource;
+	// When the page last saved it (null when it never did, or when config wins).
+	updatedAt: string | null;
+}
+
+// The one update shape shared by the API layer, hooks and BL; UpdateSessionSettingsSchema
+// (schemas.ts) is its validating counterpart. The value is parsed server-side with the
+// same rule as the config file.
+export interface UpdateSessionSettings {
+	sessionTtl: string;
 }
 
 // ---------- AI (BYOK) configuration ----------

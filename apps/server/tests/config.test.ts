@@ -26,6 +26,7 @@ const MANAGED_ENV_KEYS = [
 	'SMTP_USER',
 	'SMTP_PASS',
 	'APP_BASE_URL',
+	'AUTH_SESSION_TTL',
 ];
 
 type ConfigModule = typeof import('../src/config/config');
@@ -202,5 +203,86 @@ describe('the module-level cache', () => {
 		process.env.CONFIG_FILE = writeConfigFile(validFile({ server: { port: 4002 } }));
 		const reloaded = await freshConfig();
 		expect(reloaded.loadConfig().server.port).toBe(4002);
+	});
+});
+
+// auth.session_ttl: how long a login lasts. One shift (7h) by default, so a shared
+// workstation does not carry the previous operator's session into the next shift; a
+// deployment that wants longer or shorter sets it in the file or with AUTH_SESSION_TTL.
+describe('the login session length', () => {
+	test('is 7h without a file and without the variable', async () => {
+		const { getSessionTtl, DEFAULT_SESSION_TTL } = await freshConfig();
+		expect(DEFAULT_SESSION_TTL).toBe('7h');
+		expect(getSessionTtl()).toBe('7h');
+	});
+
+	test('is 7h when the file has no auth section', async () => {
+		process.env.CONFIG_FILE = writeConfigFile(validFile());
+		const { getSessionTtl } = await freshConfig();
+		expect(getSessionTtl()).toBe('7h');
+	});
+
+	test('takes <number><unit> from the file, normalised, and a bare number as seconds', async () => {
+		process.env.CONFIG_FILE = writeConfigFile(validFile({ auth: { session_ttl: ' 12 H ' } }));
+		expect((await freshConfig()).getSessionTtl()).toBe('12h');
+
+		process.env.CONFIG_FILE = writeConfigFile(validFile({ auth: { session_ttl: 900 } }));
+		expect((await freshConfig()).getSessionTtl()).toBe(900);
+
+		process.env.CONFIG_FILE = writeConfigFile(validFile({ auth: { session_ttl: '2d' } }));
+		expect((await freshConfig()).getSessionTtl()).toBe('2d');
+	});
+
+	test('AUTH_SESSION_TTL wins over the file, in both modes', async () => {
+		process.env.AUTH_SESSION_TTL = '45m';
+		expect((await freshConfig()).getSessionTtl()).toBe('45m');
+
+		process.env.CONFIG_FILE = writeConfigFile(validFile({ auth: { session_ttl: '12h' } }));
+		expect((await freshConfig()).getSessionTtl()).toBe('45m');
+
+		process.env.AUTH_SESSION_TTL = '3600';
+		expect((await freshConfig()).getSessionTtl()).toBe(3600);
+	});
+
+	test('a blank variable is no variable', async () => {
+		process.env.AUTH_SESSION_TTL = '  ';
+		process.env.CONFIG_FILE = writeConfigFile(validFile({ auth: { session_ttl: '12h' } }));
+		expect((await freshConfig()).getSessionTtl()).toBe('12h');
+	});
+
+	test('leading zeros are dropped, so what reaches the signer is what it accepts', async () => {
+		process.env.CONFIG_FILE = writeConfigFile(validFile({ auth: { session_ttl: '007h' } }));
+		expect((await freshConfig()).getSessionTtl()).toBe('7h');
+		process.env.CONFIG_FILE = writeConfigFile(validFile({ auth: { session_ttl: '0090' } }));
+		expect((await freshConfig()).getSessionTtl()).toBe(90);
+	});
+
+	test('a number too long for the signer is unusable, not a 500 at every login', async () => {
+		// A 309-digit seconds value converts to Infinity; a 100+ character duration string
+		// is refused by the signer's parser. Both must take the warning-and-fallback path.
+		const tooManyDigits = '1'.repeat(309);
+		for (const bad of [tooManyDigits, `${'0'.repeat(99)}1h`, `${'9'.repeat(10)}h`, '1'.repeat(10), 10 ** 15]) {
+			process.env.CONFIG_FILE = writeConfigFile(validFile({ auth: { session_ttl: bad } }));
+			expect((await freshConfig()).getSessionTtl(), `file value of ${String(bad).length} characters`).toBe('7h');
+		}
+		// The largest accepted lengths still work.
+		process.env.CONFIG_FILE = writeConfigFile(validFile({ auth: { session_ttl: '999999999s' } }));
+		expect((await freshConfig()).getSessionTtl()).toBe('999999999s');
+		process.env.CONFIG_FILE = writeConfigFile(validFile({ auth: { session_ttl: 999999999 } }));
+		expect((await freshConfig()).getSessionTtl()).toBe(999999999);
+	});
+
+	test('anything unusable falls back to 7h instead of a zero-length or unbounded session', async () => {
+		for (const bad of ['soon', '7 fortnights', '0', '0h', '-1', '1.5h', '7 d 3 h', '', 'ms']) {
+			process.env.CONFIG_FILE = writeConfigFile(validFile({ auth: { session_ttl: bad } }));
+			expect((await freshConfig()).getSessionTtl(), `file value ${JSON.stringify(bad)}`).toBe('7h');
+		}
+		for (const bad of [0, -5, 1.5, true, null, { hours: 7 }]) {
+			process.env.CONFIG_FILE = writeConfigFile(validFile({ auth: { session_ttl: bad } }));
+			expect((await freshConfig()).getSessionTtl(), `file value ${JSON.stringify(bad)}`).toBe('7h');
+		}
+		delete process.env.CONFIG_FILE;
+		process.env.AUTH_SESSION_TTL = 'never';
+		expect((await freshConfig()).getSessionTtl()).toBe('7h');
 	});
 });
