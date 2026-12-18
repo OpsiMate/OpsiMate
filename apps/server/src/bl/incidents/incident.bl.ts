@@ -1,6 +1,17 @@
-import { AlertHistoryEventType, Incident, IncidentSummary, Logger } from '@OpsiMate/shared';
+import {
+	AlertHistoryEventType,
+	AuditActionType,
+	AuditResourceType,
+	Incident,
+	IncidentSummary,
+	Logger,
+	UndoIncidentResult,
+} from '@OpsiMate/shared';
 import { AlertHistoryRepository } from '../../dal/alertHistoryRepository';
 import { IncidentRepository, MembershipTransition, UpdateIncidentInput } from '../../dal/incidentRepository';
+import { AuditBL } from '../audit/audit.bl';
+import { API_TOKEN_ACTOR_ID, API_TOKEN_ACTOR_NAME } from '../audit/auditActor';
+import { DissolvedIncidentSnapshot, IncidentUndoStore, PendingIncidentUndo, UndoAlertOrigin } from './incidentUndo';
 
 const logger = new Logger('bl/incidents');
 
@@ -40,7 +51,27 @@ export interface IncidentAlertsPort {
 	// Membership changes alter the incidentId stamped on alert snapshots.
 	invalidateSnapshots(): void;
 	// Assign the actor to every listed alert that has no owner yet (either table).
-	claimUnowned(alertIds: string[], actor: IncidentActor): Promise<void>;
+	claimUnowned(alertIds: string[], actor: IncidentActor): Promise<string[]>;
+	// Revert ownership claimed by an incident action when the alert still has that owner.
+	unclaimIfOwnedBy(alertIds: string[], expectedOwnerId: number, actor: IncidentActor): Promise<void>;
+}
+
+export interface IncidentMutationResult {
+	summary: IncidentSummary;
+	undoToken?: string;
+}
+
+interface AfterMembersAddedResult {
+	claimedAlertIds: string[];
+	dissolvedIncidents: Map<number, DissolvedIncidentSnapshot>;
+}
+
+interface RecordUndoAuditInput {
+	record: PendingIncidentUndo;
+	targetIncidentName: string;
+	restoredAlertIds: string[];
+	dissolved: boolean;
+	actor: IncidentActor;
 }
 
 export interface CreateIncidentRequest {
@@ -62,11 +93,17 @@ export class UnknownAlertIdsError extends Error {
 const SYSTEM_ACTOR: IncidentActor = { id: null, name: 'System' };
 
 export class IncidentBL {
+	private readonly undoStore: IncidentUndoStore;
+
 	constructor(
 		private incidentRepo: IncidentRepository,
 		private alertHistoryRepo: AlertHistoryRepository,
-		private alerts: IncidentAlertsPort
-	) {}
+		private alerts: IncidentAlertsPort,
+		private auditBL?: AuditBL,
+		undoStore?: IncidentUndoStore
+	) {
+		this.undoStore = undoStore ?? new IncidentUndoStore();
+	}
 
 	private async recordMembershipEvents(
 		alertIds: string[],
@@ -141,14 +178,25 @@ export class IncidentBL {
 	// Dissolve incidents that a re-homing or a delete-forever emptied. An empty incident
 	// is invisible in the alerts table (no members to fold under it), so keeping the row
 	// would strand it un-deletable from the UI.
-	private async dissolveIfEmpty(incidentIds: number[]): Promise<void> {
+	private async dissolveIfEmpty(incidentIds: number[]): Promise<Map<number, DissolvedIncidentSnapshot>> {
+		const dissolved = new Map<number, DissolvedIncidentSnapshot>();
 		for (const id of new Set(incidentIds)) {
 			const count = await this.incidentRepo.getMemberCount(id);
 			if (count === 0) {
+				const snapshot = await this.incidentRepo.getIncidentById(id);
 				logger.info(`Incident ${id} emptied; dissolving`);
 				await this.incidentRepo.deleteIncident(id);
+				if (snapshot) {
+					dissolved.set(id, {
+						id: snapshot.id,
+						name: snapshot.name,
+						description: snapshot.description,
+						createdBy: snapshot.createdBy,
+					});
+				}
 			}
 		}
+		return dissolved;
 	}
 
 	// The bookkeeping that follows a committed membership change (create or add). All of
@@ -167,7 +215,7 @@ export class IncidentBL {
 		actor: IncidentActor,
 		owner: IncidentActor,
 		context: string
-	): Promise<void> {
+	): Promise<AfterMembersAddedResult> {
 		const bestEffort = async (what: string, step: () => Promise<void>) => {
 			try {
 				await step();
@@ -181,14 +229,37 @@ export class IncidentBL {
 		await bestEffort('recording membership history', () =>
 			this.recordAddTransitions(transitions, incident.id, incident.name, actor)
 		);
-		await bestEffort('dissolving emptied incidents', () => this.dissolveIfEmpty(previousIds));
+		let dissolvedIncidents = new Map<number, DissolvedIncidentSnapshot>();
+		await bestEffort('dissolving emptied incidents', async () => {
+			dissolvedIncidents = await this.dissolveIfEmpty(previousIds);
+		});
 		const alertIds = transitions.map((t) => t.alertId);
-		await bestEffort('claiming unowned members', () => this.alerts.claimUnowned(alertIds, owner));
+		let claimedAlertIds: string[] = [];
+		await bestEffort('claiming unowned members', async () => {
+			claimedAlertIds = await this.alerts.claimUnowned(alertIds, owner);
+		});
 		this.alerts.invalidateSnapshots();
+		return { claimedAlertIds, dissolvedIncidents };
+	}
+
+	private buildUndoOrigins(
+		transitions: MembershipTransition[],
+		claimedAlertIds: string[],
+		ownerId: number | null,
+		targetIncidentId: number
+	): UndoAlertOrigin[] {
+		const claimedSet = new Set(claimedAlertIds);
+		return transitions
+			.filter((t) => t.previousIncidentId !== targetIncidentId)
+			.map((t) => ({
+				alertId: t.alertId,
+				previousIncidentId: t.previousIncidentId,
+				claimedOwnerId: claimedSet.has(t.alertId) && ownerId !== null ? ownerId : null,
+			}));
 	}
 
 	// The creator owns the incident (createdBy) and its unowned members.
-	async create(request: CreateIncidentRequest, actor: IncidentActor): Promise<IncidentSummary> {
+	async create(request: CreateIncidentRequest, actor: IncidentActor): Promise<IncidentMutationResult> {
 		await this.assertAlertsExist(request.alertIds);
 		const { lastID, transitions } = await this.incidentRepo.createIncidentWithAlerts(
 			{
@@ -200,8 +271,21 @@ export class IncidentBL {
 		);
 		const summary = await this.incidentRepo.getIncidentSummaryById(lastID);
 		if (!summary) throw new Error(`Incident ${lastID} vanished right after creation`);
-		await this.afterMembersAdded(summary, transitions, actor, actor, `Incident ${lastID} was created`);
-		return summary;
+		const { claimedAlertIds, dissolvedIncidents } = await this.afterMembersAdded(
+			summary,
+			transitions,
+			actor,
+			actor,
+			`Incident ${lastID} was created`
+		);
+		const undoToken = this.undoStore.register({
+			kind: 'create',
+			targetIncident: summary,
+			alerts: this.buildUndoOrigins(transitions, claimedAlertIds, actor.id, summary.id),
+			dissolvedIncidents,
+			createdByUserId: actor.id,
+		});
+		return { summary, undoToken };
 	}
 
 	// Both reads sweep first: retention (and any other hard-delete path) purges alerts
@@ -227,13 +311,32 @@ export class IncidentBL {
 	// person doing it: unowned newcomers go to whoever adds them, not to the incident's
 	// creator — the one who dragged the alert in is the one who took it on. Members that
 	// already have an owner keep them. Alerts already in another incident move over.
-	async addAlerts(id: number, alertIds: string[], actor: IncidentActor): Promise<IncidentSummary | undefined> {
+	async addAlerts(id: number, alertIds: string[], actor: IncidentActor): Promise<IncidentMutationResult | undefined> {
 		const incident = await this.incidentRepo.getIncidentSummaryById(id);
 		if (!incident) return undefined;
 		await this.assertAlertsExist(alertIds);
 		const { transitions } = await this.incidentRepo.addAlerts(id, alertIds);
-		await this.afterMembersAdded(incident, transitions, actor, actor, `Alerts were added to incident ${id}`);
-		return this.incidentRepo.getIncidentSummaryById(id);
+		const { claimedAlertIds, dissolvedIncidents } = await this.afterMembersAdded(
+			incident,
+			transitions,
+			actor,
+			actor,
+			`Alerts were added to incident ${id}`
+		);
+		const summary = await this.incidentRepo.getIncidentSummaryById(id);
+		if (!summary) return undefined;
+		const origins = this.buildUndoOrigins(transitions, claimedAlertIds, actor.id, id);
+		const undoToken =
+			origins.length > 0
+				? this.undoStore.register({
+						kind: 'add',
+						targetIncident: summary,
+						alerts: origins,
+						dissolvedIncidents,
+						createdByUserId: actor.id,
+					})
+				: undefined;
+		return { summary, undoToken };
 	}
 
 	// Removing the last member dissolves the incident: an empty folder can't be seen or
@@ -302,5 +405,90 @@ export class IncidentBL {
 			await this.dissolveIfEmpty(affectedIncidentIds);
 			this.alerts.invalidateSnapshots();
 		}
+	}
+
+	private recordUndoAuditInTx({
+		record,
+		targetIncidentName,
+		restoredAlertIds,
+		dissolved,
+		actor,
+	}: RecordUndoAuditInput): void {
+		if (!this.auditBL) return;
+		this.auditBL.logActionInTransaction({
+			actionType: dissolved ? AuditActionType.DELETE : AuditActionType.UPDATE,
+			resourceType: AuditResourceType.INCIDENT,
+			resourceId: String(record.targetIncidentId),
+			userId: actor.id ?? API_TOKEN_ACTOR_ID,
+			userName: actor.name ?? API_TOKEN_ACTOR_NAME,
+			resourceName: targetIncidentName,
+			details: JSON.stringify({ undoOf: record.kind, dissolved, restoredAlertIds }),
+		});
+	}
+
+	private async recordUndoHistory(
+		result: Awaited<ReturnType<IncidentRepository['executeUndoTransaction']>>,
+		actor: IncidentActor
+	): Promise<void> {
+		for (const item of result.restoredToPrevious) {
+			await this.recordMembershipEvents(
+				item.alertIds,
+				AlertHistoryEventType.INCIDENT_REMOVED,
+				result.targetIncidentName,
+				actor,
+				'undone'
+			);
+			await this.recordMembershipEvents(
+				item.alertIds,
+				AlertHistoryEventType.INCIDENT_ADDED,
+				item.previousIncidentName,
+				actor,
+				'undone'
+			);
+		}
+		if (result.ungroupedAlertIds.length > 0) {
+			await this.recordMembershipEvents(
+				result.ungroupedAlertIds,
+				AlertHistoryEventType.INCIDENT_REMOVED,
+				result.targetIncidentName,
+				actor,
+				'undone'
+			);
+		}
+		await Promise.all(
+			result.unclaimedAlertIds.map((alertId) =>
+				this.alertHistoryRepo
+					.recordEvent({
+						alertId,
+						eventType: AlertHistoryEventType.OWNER_UNASSIGNED,
+						actorName: actor.name,
+						description: 'Owner removed',
+					})
+					.catch((err) => logger.error(`Failed to record owner_unassigned history for ${alertId}`, err))
+			)
+		);
+	}
+
+	async undo(undoToken: string, actor: IncidentActor): Promise<UndoIncidentResult> {
+		const record = this.undoStore.claimForExecution(undoToken, actor.id);
+		let result: Awaited<ReturnType<IncidentRepository['executeUndoTransaction']>>;
+		try {
+			result = await this.incidentRepo.executeUndoTransaction({
+				record,
+				onAuditInTransaction: ({ targetIncidentName, dissolved, restoredAlertIds }) =>
+					this.recordUndoAuditInTx({ record, targetIncidentName, restoredAlertIds, dissolved, actor }),
+			});
+		} catch (error) {
+			this.undoStore.releaseFailedClaim(undoToken);
+			throw error;
+		}
+		this.undoStore.markCompleted(undoToken);
+		this.alerts.invalidateSnapshots();
+		await this.recordUndoHistory(result, actor);
+		return {
+			targetIncidentId: result.targetIncidentId,
+			dissolved: result.dissolved,
+			restoredAlertIds: result.restoredAlertIds,
+		};
 	}
 }

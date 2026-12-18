@@ -431,6 +431,10 @@ export const IncidentAlertIdsSchema = z.object({
 	alertIds: z.array(z.string().min(1)).min(1).refine(distinctAlertIds, 'Duplicate alert ids'),
 });
 
+export const UndoIncidentSchema = z.object({
+	undoToken: z.string().min(1, 'Undo token is required'),
+});
+
 export const IncidentIdSchema = z.object({
 	// Strict positive digits, not parseInt: parseInt('12abc') is 12, silently targeting
 	// an incident the caller never named, and ids start at 1 so '0' names nothing.
@@ -443,6 +447,7 @@ export const IncidentIdSchema = z.object({
 // Wire payload types, inferred from the schemas so client and server cannot drift.
 export type CreateIncidentPayload = z.infer<typeof CreateIncidentSchema>;
 export type UpdateIncidentPayload = z.infer<typeof UpdateIncidentSchema>;
+export type UndoIncidentPayload = z.infer<typeof UndoIncidentSchema>;
 
 // ---- Alert enrichments ----
 
