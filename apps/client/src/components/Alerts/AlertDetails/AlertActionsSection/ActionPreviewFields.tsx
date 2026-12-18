@@ -76,7 +76,13 @@ export const TeamsPreviewFields = ({
 }: TeamsPreviewFieldsProps) => (
 	<>
 		<DestinationRow label="Destination">Microsoft Teams ({hostOf(preview.webhookUrl)})</DestinationRow>
-		<LabeledField id="send-title" label="Title" value={title} onChange={(e) => onTitleChange(e.target.value)} />
+		<LabeledField
+			as="input"
+			id="send-title"
+			label="Title"
+			value={title}
+			onChange={(e) => onTitleChange(e.target.value)}
+		/>
 		<LabeledField
 			as="textarea"
 			id="send-message"
@@ -108,6 +114,7 @@ export const JiraPreviewFields = ({
 			{preview.projectKey} · {preview.issueType} ({hostOf(preview.baseUrl)})
 		</DestinationRow>
 		<LabeledField
+			as="input"
 			id="send-summary"
 			label="Summary"
 			value={summary}

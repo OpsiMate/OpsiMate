@@ -157,7 +157,7 @@ export const alertHandlers = [
 
 	http.patch(`${API_BASE}/alerts/:alertId/silence`, async ({ params, request }) => {
 		// Optional duration + note in the body (mirrors the server).
-		const body = (await request.json().catch(() => null)) as SilenceAlertBody | null;
+		const body = (await request.json().catch((): null => null)) as SilenceAlertBody | null;
 		const alert = silencePlaygroundAlert(params.alertId as string, body?.silencedUntil ?? null, body?.comment);
 		if (!alert) {
 			return HttpResponse.json({ success: false, error: 'Alert not found' }, { status: 404 });
@@ -210,7 +210,7 @@ export const alertHandlers = [
 
 	http.delete(`${API_BASE}/alerts/:alertId`, async ({ params, request }) => {
 		// Optional resolve note in the body (mirrors the server: stored as a comment).
-		const body = (await request.json().catch(() => null)) as ResolveAlertBody | null;
+		const body = (await request.json().catch((): null => null)) as ResolveAlertBody | null;
 		const refused = autoFixRefusal([params.alertId as string]);
 		if (refused) return refused;
 		if (!resolvePlaygroundAlert(params.alertId as string, body?.comment)) {
@@ -222,7 +222,7 @@ export const alertHandlers = [
 	// One request over many alerts — by explicit ids or by a query resolved against the
 	// full playground dataset (mirrors the server, where bulk loops the single-alert ops).
 	http.post(`${API_BASE}/alerts/bulk`, async ({ request }) => {
-		const body = (await request.json().catch(() => null)) as Partial<AlertBulkActionRequest> | null;
+		const body = (await request.json().catch((): null => null)) as Partial<AlertBulkActionRequest> | null;
 		// Same validation contract the server's AlertBulkActionSchema enforces: exactly
 		// one scope, a comment action needs a body, assignOwner needs a numeric-or-null
 		// ownerId — the playground must reject what production rejects.
