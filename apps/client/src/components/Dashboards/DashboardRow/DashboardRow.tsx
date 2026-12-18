@@ -19,7 +19,6 @@ import { queryKeys } from '@/hooks/queries/queryKeys';
 import { useToast } from '@/hooks/use-toast';
 import { tagApi } from '@/lib/api';
 import { cn } from '@/lib/utils';
-import { Tag } from '@OpsiMate/shared';
 import { useQueryClient } from '@tanstack/react-query';
 import { Loader2, Plus, Star, Trash2 } from 'lucide-react';
 import { formatDate } from '@/lib/datetime';

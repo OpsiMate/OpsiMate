@@ -33,7 +33,6 @@ interface FilterPanelProps {
 	filters: ActiveFilters;
 	onFilterChange: (filters: ActiveFilters) => void;
 	collapsed?: boolean;
-	onToggle?: () => void;
 	className?: string;
 }
 
@@ -50,19 +49,15 @@ interface FieldSection {
 	fieldMatchesSearch: boolean;
 }
 
-const SEARCHABLE_THRESHOLD = 8;
-
 export const FilterPanel = ({
 	config,
 	facets,
 	filters,
 	onFilterChange,
 	collapsed = false,
-	onToggle,
 	className,
 }: FilterPanelProps) => {
-	const { searchTerms, getFilteredAndLimitedFacets, handleSearchChange, handleLoadMore, shouldShowSearch } =
-		useFilterPanel();
+	const { getFilteredAndLimitedFacets, handleLoadMore } = useFilterPanel();
 
 	// Global search for all filter options
 	const [globalSearch, setGlobalSearch] = useState('');
@@ -338,7 +333,7 @@ export const FilterPanel = ({
 										<div className="space-y-1 px-2 w-full">
 											{(() => {
 												// filteredByGlobalSearch === allFacets when the search box is empty.
-												const { filteredAndLimitedFacets, hasMore, remaining, searchTerm } =
+												const { filteredAndLimitedFacets, hasMore, remaining } =
 													getFilteredAndLimitedFacets(field, filteredByGlobalSearch);
 
 												if (filteredAndLimitedFacets.length === 0) {
@@ -482,7 +477,7 @@ export const FilterPanel = ({
 																);
 															}
 														)}
-														{hasMore && !searchTerm && (
+														{hasMore && (
 															<Button
 																variant="ghost"
 																size="sm"

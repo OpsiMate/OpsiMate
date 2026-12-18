@@ -56,12 +56,10 @@ const EditSecretForm = ({ secret, updating, onUpdatingChange, onClose, onSuccess
 	const [displayName, setDisplayName] = useState(secret.name);
 	const [secretType, setSecretType] = useState<SecretType>(secret.type);
 	const [selectedFile, setSelectedFile] = useState<File | null>(null);
-	const [isFileValid, setIsFileValid] = useState<boolean | null>(null);
 	const { toast } = useToast();
 
 	const handleFile = async (file: File) => {
 		// todo: implement file validation
-		setIsFileValid(true);
 		setSelectedFile(file);
 	};
 

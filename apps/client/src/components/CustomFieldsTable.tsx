@@ -2,9 +2,8 @@ import React, { useState, useMemo } from 'react';
 import { Button } from './ui/button';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from './ui/table';
 import { Badge } from './ui/badge';
-import { Trash2, Edit, Plus, Search, X } from 'lucide-react';
+import { Trash2, Edit, Plus, Search } from 'lucide-react';
 import { Input } from './ui/input';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select';
 import {
 	AlertDialog,
 	AlertDialogTrigger,

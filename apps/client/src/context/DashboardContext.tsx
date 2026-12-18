@@ -1,4 +1,4 @@
-import React, { createContext, ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import React, { createContext, ReactNode, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import {
 	clearStorage,
 	createFreshState,
@@ -105,7 +105,6 @@ export const DashboardProvider = ({ children }: { children: ReactNode }) => {
 	const [hasUserMadeChanges, setHasUserMadeChanges] = useState(startingPoint.dirty);
 	const [showUnsavedChangesDialog, setShowUnsavedChangesDialog] = useState(false);
 	const [pendingNavigation, setPendingNavigation] = useState<(() => void) | null>(null);
-	const isDirtyRef = useRef(false);
 
 	useEffect(() => {
 		saveToStorage(dashboardState);
