@@ -37,7 +37,8 @@ export const AlertDetailsPanel = ({
 }: AlertDetailsPanelProps) => {
 	const history = useAlertHistory(alert.id);
 	const [tab, setTab] = useState('details');
-	const { width, panelRef, startResizing, resetWidth } = useResizablePanelWidth();
+	const { width, minWidth, maxWidth, panelRef, startResizing, resetWidth, onKeyDown } =
+		useResizablePanelWidth();
 	const { signal, broadcast } = useSectionsExpandBroadcast();
 
 	// Selecting a different alert starts a fresh read: back to Details, not whichever tab
@@ -55,7 +56,14 @@ export const AlertDetailsPanel = ({
 			className="relative shrink-0 border-l bg-background flex flex-col h-full overflow-hidden"
 			data-selection-scope
 		>
-			<PanelResizeHandle onPointerDown={startResizing} onDoubleClick={resetWidth} />
+			<PanelResizeHandle
+				onPointerDown={startResizing}
+				onDoubleClick={resetWidth}
+				onKeyDown={onKeyDown}
+				valueNow={width}
+				valueMin={minWidth}
+				valueMax={maxWidth}
+			/>
 
 			<AlertDetailsHeader
 				onClose={onClose}

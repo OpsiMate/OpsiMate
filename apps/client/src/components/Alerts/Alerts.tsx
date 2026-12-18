@@ -86,7 +86,6 @@ import {
 	useClickAwayDeselect,
 	useColumnManagement,
 	useExpandRows,
-	useFilterPanelCollapsed,
 	useIncidentActions,
 } from './hooks';
 
@@ -421,7 +420,6 @@ const Alerts = () => {
 	// the user actually works with; the draft state is persisted per-browser meanwhile.
 	const { splitByAssignment, severityColors } = dashboardState;
 	const { expandRows, toggleExpandRows } = useExpandRows();
-	const { filterPanelCollapsed, toggleFilterPanelCollapsed } = useFilterPanelCollapsed();
 
 	const allAlerts = useMemo(() => [...alerts, ...resolvedAlerts], [alerts, resolvedAlerts]);
 	// Members of an open incident resolve to alert objects through this (loaded rows
@@ -1377,7 +1375,7 @@ const Alerts = () => {
 				onDragCancel={alertDrag.onDragCancel}
 			>
 				<div className="flex h-full">
-					<FilterSidebar collapsed={filterPanelCollapsed} onToggle={toggleFilterPanelCollapsed}>
+					<FilterSidebar>
 						<AlertsFilterPanel
 							alerts={currentAlertData}
 							serverFacets={
@@ -1389,7 +1387,6 @@ const Alerts = () => {
 							}
 							filters={dashboardState.filters}
 							onFilterChange={handleFilterChange}
-							collapsed={filterPanelCollapsed}
 							tagKeys={tagKeys}
 							hideStatusFilter={activeTab !== AlertTab.Active}
 						/>
