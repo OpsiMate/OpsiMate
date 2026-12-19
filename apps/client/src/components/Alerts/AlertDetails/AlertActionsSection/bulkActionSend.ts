@@ -1,0 +1,213 @@
+import { getAtPath, setAtPath } from '@/lib/jsonFields';
+import { pluralize } from '@/lib/text';
+import {
+	Action,
+	ActionOverrides,
+	ActionPreview,
+	Alert,
+	HttpActionConfig,
+	criteriaMatchesAlert,
+} from '@OpsiMate/shared';
+
+export interface BulkActionOption {
+	action: Action;
+	matchingCount: number;
+}
+
+export interface BulkSendFields {
+	message: string;
+	title: string;
+	summary: string;
+	description: string;
+	body: string;
+}
+
+export interface BulkSendProgress {
+	completed: number;
+	total: number;
+}
+
+export interface BulkSendFailure {
+	alertId: string;
+	alertName: string;
+	reason: string;
+}
+
+export interface BulkSendSummary {
+	sent: number;
+	total: number;
+	failures: BulkSendFailure[];
+}
+
+export interface BulkSendToastPayload {
+	title: string;
+	description: string;
+	variant?: 'destructive';
+}
+
+export interface EditedHttpField {
+	path: string;
+	value: unknown;
+}
+
+const MAX_LISTED_FAILURES = 5;
+
+export const httpConfigOf = (action: Action | null): HttpActionConfig | null =>
+	action?.type === 'http' ? (action.config as HttpActionConfig) : null;
+
+// An action is offered on an alert when the shared matcher says so (see
+// criteriaMatchesAlert in @OpsiMate/shared): name substrings OR together, label groups
+// OR together, and the two AND. Unlike mute policies and enrichments, an action with NO
+// criteria is offered everywhere — that is the "applies to all alerts" case.
+export const actionMatchesAlert = (action: Action, alert: Alert): boolean =>
+	criteriaMatchesAlert(action, alert, { emptyCriteriaMatches: true });
+
+export const matchingAlertsForAction = (action: Action, alerts: Alert[]): Alert[] =>
+	alerts.filter((alert) => actionMatchesAlert(action, alert));
+
+export const availableActionsForSelection = (actions: Action[], selectedAlerts: Alert[]): BulkActionOption[] => {
+	if (selectedAlerts.length === 0) return [];
+	const options: BulkActionOption[] = [];
+	for (const action of actions) {
+		const matchingCount = matchingAlertsForAction(action, selectedAlerts).length;
+		if (matchingCount > 0) {
+			options.push({ action, matchingCount });
+		}
+	}
+	return options;
+};
+
+// A chosen field whose variable this alert has no value for ({{label.priority}} with no
+// such tag) renders as that placeholder, literally. The sender is about to type it in,
+// so it starts empty rather than making them delete the braces first.
+export const clearUnresolvedFields = (body: string, action: Action): string => {
+	const fields = httpConfigOf(action)?.editableFields ?? [];
+	if (fields.length === 0) return body;
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(body) as unknown;
+	} catch {
+		return body;
+	}
+	let changed = false;
+	for (const field of fields) {
+		const value = getAtPath(parsed, field.path);
+		if (typeof value === 'string' && /^\{\{\s*[\w.]+\s*\}\}$/.test(value)) {
+			parsed = setAtPath(parsed, field.path, '');
+			changed = true;
+		}
+	}
+	return changed ? JSON.stringify(parsed, null, 2) : body;
+};
+
+export const initialFieldsFromPreview = (preview: ActionPreview, action: Action): BulkSendFields => {
+	const empty: BulkSendFields = {
+		message: '',
+		title: '',
+		summary: '',
+		description: '',
+		body: '',
+	};
+	switch (preview.type) {
+		case 'slack':
+			return { ...empty, message: preview.message };
+		case 'teams':
+			return { ...empty, title: preview.title, message: preview.message };
+		case 'jira':
+			return { ...empty, summary: preview.summary, description: preview.description };
+		case 'http':
+			return { ...empty, body: clearUnresolvedFields(preview.body, action) };
+	}
+};
+
+// In single-alert mode every editable field is sent verbatim as an override.
+// In bulk mode, only fields the operator changed relative to the first alert's
+// preview become shared overrides; untouched fields stay omitted so the server
+// renders each alert's own template values.
+export const buildSharedActionOverrides = (
+	preview: ActionPreview,
+	initial: BulkSendFields,
+	current: BulkSendFields
+): ActionOverrides => {
+	switch (preview.type) {
+		case 'slack':
+			return current.message !== initial.message ? { message: current.message } : {};
+		case 'teams': {
+			const overrides: ActionOverrides = {};
+			if (current.title !== initial.title) overrides.title = current.title;
+			if (current.message !== initial.message) overrides.message = current.message;
+			return overrides;
+		}
+		case 'jira': {
+			const overrides: ActionOverrides = {};
+			if (current.summary !== initial.summary) overrides.summary = current.summary;
+			if (current.description !== initial.description) overrides.description = current.description;
+			return overrides;
+		}
+		case 'http':
+			return current.body !== initial.body ? { body: current.body } : {};
+	}
+};
+
+// For HTTP actions with configured editableFields, extract only the paths the
+// operator modified so each alert keeps its own rendered JSON template for all
+// other fields while receiving the shared edits.
+export const extractEditedHttpFields = (
+	action: Action,
+	initialBody: string,
+	currentBody: string
+): EditedHttpField[] | null => {
+	const fields = httpConfigOf(action)?.editableFields ?? [];
+	if (fields.length === 0) return null;
+	let initialParsed: unknown;
+	let currentParsed: unknown;
+	try {
+		initialParsed = JSON.parse(initialBody) as unknown;
+		currentParsed = JSON.parse(currentBody) as unknown;
+	} catch {
+		return null;
+	}
+	const edits: EditedHttpField[] = [];
+	for (const field of fields) {
+		const before = getAtPath(initialParsed, field.path);
+		const after = getAtPath(currentParsed, field.path);
+		if (JSON.stringify(before) !== JSON.stringify(after)) {
+			edits.push({ path: field.path, value: after });
+		}
+	}
+	return edits;
+};
+
+export const applyEditedHttpFields = (targetBody: string, edits: EditedHttpField[]): string => {
+	if (edits.length === 0) return targetBody;
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(targetBody) as unknown;
+	} catch {
+		return targetBody;
+	}
+	for (const edit of edits) {
+		parsed = setAtPath(parsed, edit.path, edit.value);
+	}
+	return JSON.stringify(parsed, null, 2);
+};
+
+export const formatBulkSendSummaryToast = (actionName: string, summary: BulkSendSummary): BulkSendToastPayload => {
+	const title = `Sent ${summary.sent} of ${summary.total}`;
+	if (summary.failures.length === 0) {
+		return {
+			title,
+			description: `${actionName} delivered to ${summary.sent} ${pluralize(summary.sent, 'alert')}.`,
+		};
+	}
+	const shown = summary.failures
+		.slice(0, MAX_LISTED_FAILURES)
+		.map((failure) => `${failure.alertName}: ${failure.reason}`);
+	const remaining = summary.failures.length - shown.length;
+	const suffix = remaining > 0 ? ` (+${remaining} more)` : '';
+	return {
+		title,
+		description: `${actionName} failed for ${summary.failures.length} ${pluralize(summary.failures.length, 'alert')}: ${shown.join('; ')}${suffix}`,
+		variant: 'destructive',
+	};
+};

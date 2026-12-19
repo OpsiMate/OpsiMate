@@ -1,10 +1,18 @@
+import { ActionTypeIcon } from '@/components/Actions/ActionTypeIcon';
 import { PersonPicker } from '@/components/PersonPicker';
 import { Button } from '@/components/ui/button';
+import {
+	DropdownMenu,
+	DropdownMenuContent,
+	DropdownMenuItem,
+	DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useUsers } from '@/hooks/queries/users';
 import { pluralize } from '@/lib/text';
-import { Alert, isAutoFixed } from '@OpsiMate/shared';
-import { BellRing, CheckCircle2, Folder, MessageSquarePlus } from 'lucide-react';
+import { Action, Alert, isAutoFixed } from '@OpsiMate/shared';
+import { BellRing, CheckCircle2, ChevronDown, Folder, MessageSquarePlus, Send } from 'lucide-react';
+import { BulkActionOption } from '../AlertDetails/AlertActionsSection/bulkActionSend';
 
 export interface AlertsSelectionBarProps {
 	selectedAlerts: Alert[];
@@ -31,6 +39,11 @@ export interface AlertsSelectionBarProps {
 	// Opens the incident dialog for the selection: new incident, add to an existing one,
 	// or remove from incidents. The parent passes undefined when the selection does not qualify.
 	onGroupIntoIncident?: () => void;
+	// Configured external actions (Teams / Slack / Jira / HTTP) that match at least one
+	// alert in the current selection.
+	availableActions?: BulkActionOption[];
+	// Opens the action send dialog for the selected action across matching selected alerts.
+	onSendToAction?: (action: Action) => void;
 	// A bulk action is still running: its rows already show the result, but a second
 	// action before it settles could be undone by the first one's rollback or refetch.
 	actionsDisabled?: boolean;
@@ -49,6 +62,8 @@ export const AlertsSelectionBar = ({
 	allMatchingSelected,
 	onSelectAllMatching,
 	onGroupIntoIncident,
+	availableActions = [],
+	onSendToAction,
 	actionsDisabled = false,
 }: AlertsSelectionBarProps) => {
 	const { data: users = [] } = useUsers();
@@ -159,6 +174,34 @@ export const AlertsSelectionBar = ({
 						<Folder className="h-3.5 w-3.5" />
 						Incident
 					</Button>
+				)}
+				{onSendToAction && availableActions.length > 0 && (
+					<DropdownMenu>
+						<DropdownMenuTrigger asChild>
+							<Button variant="outline" size="sm" disabled={actionsDisabled} className="gap-1.5">
+								<Send className="h-3.5 w-3.5" />
+								Send to…
+								<ChevronDown className="h-3.5 w-3.5 opacity-60" />
+							</Button>
+						</DropdownMenuTrigger>
+						<DropdownMenuContent align="start">
+							{availableActions.map(({ action, matchingCount }) => (
+								<DropdownMenuItem
+									key={action.id}
+									onSelect={() => onSendToAction(action)}
+									className="gap-2"
+								>
+									<ActionTypeIcon type={action.type} className="h-4 w-4 shrink-0" />
+									<span className="truncate max-w-[200px]">{action.name}</span>
+									{matchingCount < selectedAlerts.length && (
+										<span className="ml-auto text-xs text-muted-foreground">
+											({matchingCount}/{selectedAlerts.length})
+										</span>
+									)}
+								</DropdownMenuItem>
+							))}
+						</DropdownMenuContent>
+					</DropdownMenu>
 				)}
 				<Button variant="outline" size="sm" onClick={onClearSelection}>
 					Clear selection

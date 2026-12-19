@@ -1,0 +1,477 @@
+import { ActionSendDialog } from '@/components/Alerts/AlertDetails/AlertActionsSection/ActionSendDialog';
+import {
+	BulkActionOption,
+	BulkSendFailure,
+	BulkSendFields,
+	applyEditedHttpFields,
+	availableActionsForSelection,
+	buildSharedActionOverrides,
+	extractEditedHttpFields,
+	formatBulkSendSummaryToast,
+	matchingAlertsForAction,
+} from '@/components/Alerts/AlertDetails/AlertActionsSection/bulkActionSend';
+import { AlertsSelectionBar } from '@/components/Alerts/AlertsSelectionBar/AlertsSelectionBar';
+import type { UserInfo } from '@/hooks/queries/users';
+import {
+	Action,
+	ActionOverrides,
+	ActionPreview,
+	ActionTestResult,
+	Alert,
+	AlertSeverity,
+	AlertStatus,
+	HttpActionConfig,
+	TeamsActionPreview,
+} from '@OpsiMate/shared';
+import userEvent from '@testing-library/user-event';
+import { beforeEach, describe, expect, test, vi } from 'vitest';
+import { act, render, screen, waitFor } from './test-utils';
+
+interface PreviewCallInput {
+	id: number;
+	alert: Alert;
+}
+
+interface RunCallInput {
+	id: number;
+	alert: Alert;
+	overrides: ActionOverrides;
+}
+
+interface DeferredResult {
+	promise: Promise<ActionTestResult>;
+	resolve: (value: ActionTestResult) => void;
+	reject: (reason?: unknown) => void;
+}
+
+const createDeferred = (): DeferredResult => {
+	let resolve!: (value: ActionTestResult) => void;
+	let reject!: (reason?: unknown) => void;
+	const promise = new Promise<ActionTestResult>((res, rej) => {
+		resolve = res;
+		reject = rej;
+	});
+	return { promise, resolve, reject };
+};
+
+const previewMutateAsync = vi.fn<(input: PreviewCallInput) => Promise<ActionPreview>>();
+const runMutateAsync = vi.fn<(input: RunCallInput) => Promise<ActionTestResult>>();
+const toast = vi.fn();
+const onOpenChange = vi.fn<(open: boolean) => void>();
+
+vi.mock('@/hooks/queries/actions', () => ({
+	usePreviewAction: () => ({ mutateAsync: previewMutateAsync, isPending: false }),
+	useRunAction: () => ({ mutateAsync: runMutateAsync, isPending: false }),
+}));
+vi.mock('@/hooks/use-toast', () => ({ useToast: () => ({ toast }) }));
+vi.mock('@/hooks/queries/users', () => ({
+	useUsers: () => ({ data: [] as UserInfo[] }),
+}));
+
+const TIMESTAMP = new Date(0).toISOString();
+
+const makeAlert = (id: string, alertName: string, tags: Record<string, string> = {}): Alert => ({
+	id,
+	alertName,
+	alertUrl: `https://example.com/alerts/${id}`,
+	status: AlertStatus.FIRING,
+	severity: AlertSeverity.CRITICAL,
+	type: 'Custom',
+	tags,
+	startsAt: TIMESTAMP,
+	updatedAt: TIMESTAMP,
+	createdAt: TIMESTAMP,
+	isSilenced: false,
+});
+
+interface MakeActionParams {
+	id: number;
+	name: string;
+	type: Action['type'];
+	config: Action['config'];
+	nameContainsAny?: string[];
+}
+
+const makeAction = ({ id, name, type, config, nameContainsAny }: MakeActionParams): Action => ({
+	id,
+	name,
+	type,
+	config,
+	nameContainsAny,
+	labelMatchers: [],
+	createdAt: TIMESTAMP,
+	updatedAt: TIMESTAMP,
+});
+
+const teamsAction = makeAction({
+	id: 11,
+	name: 'Notify Teams',
+	type: 'teams',
+	config: { webhookUrl: 'https://outlook.office.com/webhook/abc' },
+});
+
+const slackAction = makeAction({
+	id: 12,
+	name: 'Slack DB',
+	type: 'slack',
+	config: {
+		webhookUrl: 'https://hooks.slack.com/services/abc',
+		channel: '#db-ops',
+	},
+	nameContainsAny: ['Database'],
+});
+
+const httpEditableConfig: HttpActionConfig = {
+	url: 'https://hooks.example.com/incident',
+	method: 'POST',
+	editableFields: [{ path: 'comment', label: 'Operator note' }],
+};
+
+const httpEditableAction = makeAction({
+	id: 13,
+	name: 'Trigger webhook',
+	type: 'http',
+	config: httpEditableConfig,
+});
+
+const alertOne = makeAlert('a1', 'Database latency high', { team: 'db' });
+const alertTwo = makeAlert('a2', 'Disk usage critical', { team: 'infra' });
+const alertThree = makeAlert('a3', 'Pod crash loop', { team: 'infra' });
+
+const teamsPreviewFor = (target: Alert): TeamsActionPreview => ({
+	type: 'teams',
+	webhookUrl: 'https://outlook.office.com/webhook/abc',
+	title: `[${target.severity}] ${target.alertName}`,
+	message: `Alert ${target.alertName} is firing`,
+});
+
+const noop = () => {};
+
+beforeEach(() => {
+	previewMutateAsync.mockReset();
+	runMutateAsync.mockReset();
+	toast.mockReset();
+	onOpenChange.mockReset();
+});
+
+describe('bulkActionSend pure helpers', () => {
+	test('filters available actions and counts matching alerts per action', () => {
+		const options = availableActionsForSelection([teamsAction, slackAction], [alertOne, alertTwo]);
+		expect(options).toEqual<BulkActionOption[]>([
+			{ action: teamsAction, matchingCount: 2 },
+			{ action: slackAction, matchingCount: 1 },
+		]);
+		expect(matchingAlertsForAction(slackAction, [alertOne, alertTwo])).toEqual([alertOne]);
+		expect(availableActionsForSelection([slackAction], [alertTwo])).toEqual([]);
+		expect(availableActionsForSelection([teamsAction], [])).toEqual([]);
+	});
+
+	test('buildSharedActionOverrides omits untouched fields and keeps edited ones across action types', () => {
+		const initial: BulkSendFields = {
+			message: 'Alert A',
+			title: 'Title A',
+			summary: 'Summary A',
+			description: 'Desc A',
+			body: '{"a":1}',
+		};
+
+		expect(buildSharedActionOverrides(teamsPreviewFor(alertOne), initial, initial)).toEqual({});
+		expect(
+			buildSharedActionOverrides(teamsPreviewFor(alertOne), initial, {
+				...initial,
+				message: 'Escalating all database alerts',
+			})
+		).toEqual({ message: 'Escalating all database alerts' });
+
+		const slackPreview: ActionPreview = {
+			type: 'slack',
+			webhookUrl: 'https://hooks.slack.com/services/abc',
+			message: 'Alert A',
+		};
+		expect(buildSharedActionOverrides(slackPreview, initial, initial)).toEqual({});
+		expect(buildSharedActionOverrides(slackPreview, initial, { ...initial, message: 'Custom' })).toEqual({
+			message: 'Custom',
+		});
+
+		const jiraPreview: ActionPreview = {
+			type: 'jira',
+			baseUrl: 'https://jira.example.com',
+			projectKey: 'OPS',
+			issueType: 'Bug',
+			summary: 'Summary A',
+			description: 'Desc A',
+		};
+		expect(buildSharedActionOverrides(jiraPreview, initial, { ...initial, description: 'Shared notes' })).toEqual({
+			description: 'Shared notes',
+		});
+	});
+
+	test('extractEditedHttpFields and applyEditedHttpFields patch only edited fields on target alert bodies', () => {
+		const initialBody = JSON.stringify({ alert: 'Database latency high', comment: '' }, null, 2);
+		const editedBody = JSON.stringify({ alert: 'Database latency high', comment: 'Paged on-call' }, null, 2);
+
+		const edits = extractEditedHttpFields(httpEditableAction, initialBody, editedBody);
+		expect(edits).toEqual([{ path: 'comment', value: 'Paged on-call' }]);
+
+		const targetBody = JSON.stringify({ alert: 'Disk usage critical', comment: '' }, null, 2);
+		const patched = applyEditedHttpFields(targetBody, edits ?? []);
+		expect(JSON.parse(patched)).toEqual({
+			alert: 'Disk usage critical',
+			comment: 'Paged on-call',
+		});
+
+		expect(extractEditedHttpFields(teamsAction, initialBody, editedBody)).toBeNull();
+		expect(extractEditedHttpFields(httpEditableAction, 'not-json', editedBody)).toBeNull();
+	});
+
+	test('formatBulkSendSummaryToast formats full success, partial failures, and truncated failure lists', () => {
+		expect(
+			formatBulkSendSummaryToast('Notify Teams', {
+				sent: 12,
+				total: 12,
+				failures: [],
+			})
+		).toEqual({
+			title: 'Sent 12 of 12',
+			description: 'Notify Teams delivered to 12 alerts.',
+		});
+
+		const twoFailures: BulkSendFailure[] = [
+			{ alertId: 'a2', alertName: 'Disk usage critical', reason: 'HTTP 429' },
+			{ alertId: 'a3', alertName: 'Pod crash loop', reason: 'Timed out' },
+		];
+		expect(
+			formatBulkSendSummaryToast('Notify Teams', {
+				sent: 1,
+				total: 3,
+				failures: twoFailures,
+			})
+		).toEqual({
+			title: 'Sent 1 of 3',
+			description: 'Notify Teams failed for 2 alerts: Disk usage critical: HTTP 429; Pod crash loop: Timed out',
+			variant: 'destructive',
+		});
+
+		const sevenFailures: BulkSendFailure[] = Array.from({ length: 7 }, (_, i) => ({
+			alertId: `f-${i + 1}`,
+			alertName: `Alert ${i + 1}`,
+			reason: 'Rejected',
+		}));
+		const truncated = formatBulkSendSummaryToast('Notify Teams', {
+			sent: 0,
+			total: 7,
+			failures: sevenFailures,
+		});
+		expect(truncated.title).toBe('Sent 0 of 7');
+		expect(truncated.variant).toBe('destructive');
+		expect(truncated.description).toContain('(+2 more)');
+	});
+});
+
+describe('AlertsSelectionBar Send to… dropdown', () => {
+	test('hides Send to… when no actions are available', () => {
+		render(
+			<AlertsSelectionBar
+				selectedAlerts={[alertOne, alertTwo]}
+				onClearSelection={noop}
+				onSilenceAll={noop}
+				availableActions={[]}
+			/>
+		);
+		expect(screen.queryByRole('button', { name: /Send to/ })).not.toBeInTheDocument();
+	});
+
+	test('lists available actions with partial match counts and invokes onSendToAction', async () => {
+		const user = userEvent.setup();
+		const onSendToAction = vi.fn<(action: Action) => void>();
+		const options: BulkActionOption[] = [
+			{ action: teamsAction, matchingCount: 2 },
+			{ action: slackAction, matchingCount: 1 },
+		];
+
+		render(
+			<AlertsSelectionBar
+				selectedAlerts={[alertOne, alertTwo]}
+				onClearSelection={noop}
+				onSilenceAll={noop}
+				availableActions={options}
+				onSendToAction={onSendToAction}
+			/>
+		);
+
+		const trigger = screen.getByRole('button', { name: /Send to/ });
+		expect(trigger).toBeEnabled();
+		await user.click(trigger);
+
+		const teamsItem = await screen.findByRole('menuitem', { name: /Notify Teams/ });
+		const slackItem = await screen.findByRole('menuitem', { name: /Slack DB/ });
+		expect(slackItem).toHaveTextContent('(1/2)');
+		expect(teamsItem).not.toHaveTextContent('(2/2)');
+
+		await user.click(teamsItem);
+		expect(onSendToAction).toHaveBeenCalledExactlyOnceWith(teamsAction);
+	});
+
+	test('disables Send to… while another bulk action is in flight', () => {
+		render(
+			<AlertsSelectionBar
+				selectedAlerts={[alertOne, alertTwo]}
+				onClearSelection={noop}
+				onSilenceAll={noop}
+				availableActions={[{ action: teamsAction, matchingCount: 2 }]}
+				onSendToAction={noop}
+				actionsDisabled
+			/>
+		);
+		expect(screen.getByRole('button', { name: /Send to/ })).toBeDisabled();
+	});
+});
+
+describe('ActionSendDialog bulk send', () => {
+	test('sends one message per alert with empty overrides when untouched, shows progress, and closes with summary toast', async () => {
+		const user = userEvent.setup();
+		previewMutateAsync.mockResolvedValueOnce(teamsPreviewFor(alertOne));
+		const firstRun = createDeferred();
+		const secondRun = createDeferred();
+		runMutateAsync.mockReturnValueOnce(firstRun.promise).mockReturnValueOnce(secondRun.promise);
+
+		render(
+			<ActionSendDialog open onOpenChange={onOpenChange} action={teamsAction} alerts={[alertOne, alertTwo]} />
+		);
+
+		expect(await screen.findByText(/deliver.*2 separate messages/i)).toBeInTheDocument();
+		const sendButton = screen.getByRole('button', { name: 'Send to 2 alerts' });
+		await user.click(sendButton);
+
+		// While the first alert is in flight: progress is shown and cancel/send are locked.
+		expect(await screen.findByRole('status')).toHaveTextContent('Sent 0 of 2…');
+		expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled();
+		expect(runMutateAsync).toHaveBeenCalledTimes(1);
+		expect(runMutateAsync).toHaveBeenNthCalledWith(1, {
+			id: teamsAction.id,
+			alert: alertOne,
+			overrides: {},
+		});
+
+		await act(async () => {
+			firstRun.resolve({ ok: true, message: 'Delivered 1' });
+		});
+
+		await waitFor(() => expect(runMutateAsync).toHaveBeenCalledTimes(2));
+		expect(runMutateAsync).toHaveBeenNthCalledWith(2, {
+			id: teamsAction.id,
+			alert: alertTwo,
+			overrides: {},
+		});
+		expect(screen.getByRole('status')).toHaveTextContent('Sent 1 of 2…');
+
+		await act(async () => {
+			secondRun.resolve({ ok: true, message: 'Delivered 2' });
+		});
+
+		await waitFor(() =>
+			expect(toast).toHaveBeenCalledWith({
+				title: 'Sent 2 of 2',
+				description: 'Notify Teams delivered to 2 alerts.',
+			})
+		);
+		expect(onOpenChange).toHaveBeenCalledWith(false);
+	});
+
+	test('applies only edited shared fields across all alerts while preserving per-alert templates for untouched fields', async () => {
+		const user = userEvent.setup();
+		previewMutateAsync.mockResolvedValueOnce(teamsPreviewFor(alertOne));
+		runMutateAsync.mockResolvedValue({ ok: true, message: 'Sent' });
+
+		render(
+			<ActionSendDialog open onOpenChange={onOpenChange} action={teamsAction} alerts={[alertOne, alertTwo]} />
+		);
+
+		const messageInput = await screen.findByRole('textbox', { name: 'Message' });
+		await user.clear(messageInput);
+		await user.type(messageInput, 'Shared incident update');
+		await user.click(screen.getByRole('button', { name: 'Send to 2 alerts' }));
+
+		await waitFor(() => expect(runMutateAsync).toHaveBeenCalledTimes(2));
+		expect(runMutateAsync).toHaveBeenNthCalledWith(1, {
+			id: teamsAction.id,
+			alert: alertOne,
+			overrides: { message: 'Shared incident update' },
+		});
+		expect(runMutateAsync).toHaveBeenNthCalledWith(2, {
+			id: teamsAction.id,
+			alert: alertTwo,
+			overrides: { message: 'Shared incident update' },
+		});
+	});
+
+	test('patches only edited HTTP editableFields onto each alert preview body', async () => {
+		const user = userEvent.setup();
+		previewMutateAsync
+			.mockResolvedValueOnce({
+				type: 'http',
+				url: httpEditableConfig.url,
+				method: 'POST',
+				body: JSON.stringify({ alert: alertOne.alertName, comment: '{{label.comment}}' }, null, 2),
+			})
+			.mockResolvedValueOnce({
+				type: 'http',
+				url: httpEditableConfig.url,
+				method: 'POST',
+				body: JSON.stringify({ alert: alertTwo.alertName, comment: '{{label.comment}}' }, null, 2),
+			});
+		runMutateAsync.mockResolvedValue({ ok: true, message: '200 OK' });
+
+		render(
+			<ActionSendDialog
+				open
+				onOpenChange={onOpenChange}
+				action={httpEditableAction}
+				alerts={[alertOne, alertTwo]}
+			/>
+		);
+
+		const noteInput = await screen.findByRole('textbox', { name: /Operator note/ });
+		await user.type(noteInput, 'Checked by NOC');
+		await user.click(screen.getByRole('button', { name: 'Send to 2 alerts' }));
+
+		await waitFor(() => expect(runMutateAsync).toHaveBeenCalledTimes(2));
+		const firstCallBody = JSON.parse(runMutateAsync.mock.calls[0][0].overrides.body ?? '{}');
+		const secondCallBody = JSON.parse(runMutateAsync.mock.calls[1][0].overrides.body ?? '{}');
+		expect(firstCallBody).toEqual({ alert: 'Database latency high', comment: 'Checked by NOC' });
+		expect(secondCallBody).toEqual({ alert: 'Disk usage critical', comment: 'Checked by NOC' });
+	});
+
+	test('continues on failures, lists failed alerts in the summary toast and inline, and stays open', async () => {
+		const user = userEvent.setup();
+		previewMutateAsync.mockResolvedValueOnce(teamsPreviewFor(alertOne));
+		runMutateAsync
+			.mockResolvedValueOnce({ ok: true, message: 'Sent' })
+			.mockResolvedValueOnce({ ok: false, message: 'Rate limited (429)' })
+			.mockRejectedValueOnce(new Error('Network offline'));
+
+		render(
+			<ActionSendDialog
+				open
+				onOpenChange={onOpenChange}
+				action={teamsAction}
+				alerts={[alertOne, alertTwo, alertThree]}
+			/>
+		);
+
+		await user.click(await screen.findByRole('button', { name: 'Send to 3 alerts' }));
+
+		await waitFor(() =>
+			expect(toast).toHaveBeenCalledWith({
+				title: 'Sent 1 of 3',
+				description:
+					'Notify Teams failed for 2 alerts: Disk usage critical: Rate limited (429); Pod crash loop: Network offline',
+				variant: 'destructive',
+			})
+		);
+		expect(onOpenChange).not.toHaveBeenCalledWith(false);
+		expect(screen.getByText(/Failed to send 2 of 3 alerts/)).toBeInTheDocument();
+		expect(screen.getByText(/Rate limited \(429\)/)).toBeInTheDocument();
+		expect(screen.getByText(/Network offline/)).toBeInTheDocument();
+	});
+});
