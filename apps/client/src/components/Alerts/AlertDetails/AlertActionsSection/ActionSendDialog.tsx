@@ -19,10 +19,8 @@ import {
 	BulkSendFailure,
 	BulkSendFields,
 	BulkSendProgress,
-	EditedHttpField,
 	applyEditedHttpFields,
 	buildSharedActionOverrides,
-	clearUnresolvedFields,
 	extractEditedHttpFields,
 	formatBulkSendSummaryToast,
 	httpConfigOf,
@@ -35,14 +33,6 @@ export interface ActionSendDialogProps {
 	action: Action | null;
 	alert?: Alert;
 	alerts?: Alert[];
-}
-
-interface ResolveBulkItemOverridesParams {
-	targetAction: Action;
-	target: Alert;
-	index: number;
-	sharedOverrides: ActionOverrides;
-	httpFieldEdits: EditedHttpField[] | null;
 }
 
 const EMPTY_FIELDS: BulkSendFields = {
@@ -144,29 +134,22 @@ export const ActionSendDialog = ({ open, onOpenChange, action, alert, alerts }: 
 		}
 	};
 
-	const resolveBulkItemOverrides = async ({
-		targetAction,
-		target,
-		index,
-		sharedOverrides,
-		httpFieldEdits,
-	}: ResolveBulkItemOverridesParams): Promise<ActionOverrides> => {
-		if (httpFieldEdits === null) return sharedOverrides;
-		if (httpFieldEdits.length === 0) return {};
-		if (index === 0) return { body };
-		const targetPreview = await previewMutation.mutateAsync({ id: targetAction.id, alert: target });
-		if (targetPreview?.type !== 'http') return sharedOverrides;
-		const cleanedTargetBody = clearUnresolvedFields(targetPreview.body, targetAction);
-		return { body: applyEditedHttpFields(cleanedTargetBody, httpFieldEdits) };
-	};
-
 	const handleBulkSend = async (targetAction: Action, activePreview: ActionPreview) => {
 		const fields = currentFields();
 		const sharedOverrides = buildSharedActionOverrides(activePreview, initialFields, fields);
 		const httpFieldEdits =
-			activePreview.type === 'http'
-				? extractEditedHttpFields(targetAction, initialFields.body, fields.body)
-				: null;
+			activePreview.type === 'http' ? extractEditedHttpFields(targetAction, initialFields.body, fields.body) : [];
+
+		const resolveBulkItemOverrides = async (target: Alert): Promise<ActionOverrides> => {
+			if (httpFieldEdits.length === 0) return sharedOverrides;
+			// The form blanks unresolved fields. Patch the original preview for every alert.
+			const targetPreview =
+				target === primaryAlert
+					? activePreview
+					: await previewMutation.mutateAsync({ id: targetAction.id, alert: target });
+			if (targetPreview?.type !== 'http') throw new Error('Could not build an HTTP preview for this alert.');
+			return { body: applyEditedHttpFields(targetPreview.body, httpFieldEdits) };
+		};
 
 		const deliveredIds = deliveredAlertIdsRef.current;
 		const failures: BulkSendFailure[] = [];
@@ -176,17 +159,10 @@ export const ActionSendDialog = ({ open, onOpenChange, action, alert, alerts }: 
 		setBulkFailures([]);
 		setBulkProgress({ completed, total });
 
-		for (let index = 0; index < total; index += 1) {
-			const target = targetAlerts[index];
+		for (const target of targetAlerts) {
 			if (deliveredIds.has(target.id)) continue;
 			try {
-				const overrides = await resolveBulkItemOverrides({
-					targetAction,
-					target,
-					index,
-					sharedOverrides,
-					httpFieldEdits,
-				});
+				const overrides = await resolveBulkItemOverrides(target);
 				const result = await runMutation.mutateAsync({ id: targetAction.id, alert: target, overrides });
 				if (result?.ok) {
 					sent += 1;
@@ -224,12 +200,12 @@ export const ActionSendDialog = ({ open, onOpenChange, action, alert, alerts }: 
 	};
 
 	const handleSend = async () => {
-		if (!action || !primaryAlert) return;
-		if (isBulk && preview) {
-			await handleBulkSend(action, preview);
-			return;
-		}
+		if (!action || !primaryAlert || !preview) return;
 		try {
+			if (isBulk) {
+				await handleBulkSend(action, preview);
+				return;
+			}
 			const result = await runMutation.mutateAsync({
 				id: action.id,
 				alert: primaryAlert,

@@ -95,7 +95,7 @@ export const availableActionsForSelection = (actions: Action[], selectedAlerts: 
 // A chosen field whose variable this alert has no value for ({{label.priority}} with no
 // such tag) renders as that placeholder, literally. The sender is about to type it in,
 // so it starts empty rather than making them delete the braces first.
-export const clearUnresolvedFields = (body: string, action: Action): string => {
+const clearUnresolvedFields = (body: string, action: Action): string => {
 	const fields = httpConfigOf(action)?.editableFields ?? [];
 	if (fields.length === 0) return body;
 	let parsed: unknown;
@@ -135,15 +135,13 @@ export const initialFieldsFromPreview = (preview: ActionPreview, action: Action)
 	}
 };
 
-// In single-alert mode every editable field is sent verbatim as an override.
-// In bulk mode, only fields the operator changed relative to the first alert's
-// preview become shared overrides; untouched fields stay omitted so the server
-// renders each alert's own template values.
+// Omit unchanged fields so the server renders each alert's own template values.
+// HTTP bodies are always built per alert because the server replaces them verbatim.
 export const buildSharedActionOverrides = (
 	preview: ActionPreview,
 	initial: BulkSendFields,
 	current: BulkSendFields
-): ActionOverrides => {
+): Omit<ActionOverrides, 'body'> => {
 	switch (preview.type) {
 		case 'slack':
 			return current.message !== initial.message ? { message: current.message } : {};
@@ -160,28 +158,36 @@ export const buildSharedActionOverrides = (
 			return overrides;
 		}
 		case 'http':
-			return current.body !== initial.body ? { body: current.body } : {};
+			return {};
 	}
 };
 
-// For HTTP actions with configured editableFields, extract only the paths the
-// operator modified so each alert keeps its own rendered JSON template for all
-// other fields while receiving the shared edits.
+const parseEditableBody = (body: string): object => {
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(body) as unknown;
+	} catch {
+		throw new Error('Could not apply edited fields because rendered HTTP body is not valid JSON');
+	}
+	if (parsed === null || typeof parsed !== 'object') {
+		throw new Error('Bulk HTTP edits require a JSON object or array.');
+	}
+	return parsed;
+};
+
+// Validate edits before sending to any alert. An untouched body always uses the server template.
 export const extractEditedHttpFields = (
 	action: Action,
 	initialBody: string,
 	currentBody: string
-): EditedHttpField[] | null => {
+): EditedHttpField[] => {
+	if (initialBody === currentBody) return [];
 	const fields = httpConfigOf(action)?.editableFields ?? [];
-	if (fields.length === 0) return null;
-	let initialParsed: unknown;
-	let currentParsed: unknown;
-	try {
-		initialParsed = JSON.parse(initialBody) as unknown;
-		currentParsed = JSON.parse(currentBody) as unknown;
-	} catch {
-		return null;
+	if (fields.length === 0) {
+		throw new Error('Cannot apply bulk HTTP edits because this action has no editable fields.');
 	}
+	const initialParsed = parseEditableBody(initialBody);
+	const currentParsed = parseEditableBody(currentBody);
 	const edits: EditedHttpField[] = [];
 	for (const field of fields) {
 		const before = getAtPath(initialParsed, field.path);
@@ -195,12 +201,7 @@ export const extractEditedHttpFields = (
 
 export const applyEditedHttpFields = (targetBody: string, edits: EditedHttpField[]): string => {
 	if (edits.length === 0) return targetBody;
-	let parsed: unknown;
-	try {
-		parsed = JSON.parse(targetBody) as unknown;
-	} catch {
-		throw new Error('Could not apply edited fields because rendered HTTP body is not valid JSON');
-	}
+	let parsed: unknown = parseEditableBody(targetBody);
 	for (const edit of edits) {
 		parsed = setAtPath(parsed, edit.path, edit.value);
 	}

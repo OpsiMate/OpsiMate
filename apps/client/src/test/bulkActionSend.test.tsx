@@ -126,7 +126,7 @@ const slackAction = makeAction({
 const httpEditableConfig: HttpActionConfig = {
 	url: 'https://hooks.example.com/incident',
 	method: 'POST',
-	editableFields: [{ path: 'comment', label: 'Operator note' }],
+	editableFields: [{ path: '/comment', label: 'Operator note' }],
 };
 
 const httpEditableAction = makeAction({
@@ -206,6 +206,14 @@ describe('bulkActionSend pure helpers', () => {
 		expect(buildSharedActionOverrides(jiraPreview, initial, { ...initial, description: 'Shared notes' })).toEqual({
 			description: 'Shared notes',
 		});
+
+		const httpPreview: ActionPreview = {
+			type: 'http',
+			url: httpEditableConfig.url,
+			method: 'POST',
+			body: initial.body,
+		};
+		expect(buildSharedActionOverrides(httpPreview, initial, { ...initial, body: '{"a":2}' })).toEqual({});
 	});
 
 	test('extractEditedHttpFields and applyEditedHttpFields patch only edited fields on target alert bodies', () => {
@@ -213,19 +221,38 @@ describe('bulkActionSend pure helpers', () => {
 		const editedBody = JSON.stringify({ alert: 'Database latency high', comment: 'Paged on-call' }, null, 2);
 
 		const edits = extractEditedHttpFields(httpEditableAction, initialBody, editedBody);
-		expect(edits).toEqual([{ path: 'comment', value: 'Paged on-call' }]);
+		expect(edits).toEqual([{ path: '/comment', value: 'Paged on-call' }]);
 
 		const targetBody = JSON.stringify({ alert: 'Disk usage critical', comment: '' }, null, 2);
-		const patched = applyEditedHttpFields(targetBody, edits ?? []);
+		const patched = applyEditedHttpFields(targetBody, edits);
 		expect(JSON.parse(patched)).toEqual({
 			alert: 'Disk usage critical',
 			comment: 'Paged on-call',
 		});
+	});
 
-		expect(extractEditedHttpFields(teamsAction, initialBody, editedBody)).toBeNull();
-		expect(extractEditedHttpFields(httpEditableAction, 'not-json', editedBody)).toBeNull();
+	test('preserves per-alert values when an array field is explicitly changed to false', () => {
+		const action = {
+			...httpEditableAction,
+			config: { ...httpEditableConfig, editableFields: [{ path: '/0/notify' }, { path: '/0/team' }] },
+		};
+		const initial = '[{"team":"db","notify":true}]';
+		const edits = extractEditedHttpFields(action, initial, '[{"team":"db","notify":false}]');
+		expect(edits).toEqual([{ path: '/0/notify', value: false }]);
+		expect(JSON.parse(applyEditedHttpFields('[{"team":"infra","notify":true}]', edits))).toEqual([
+			{ team: 'infra', notify: false },
+		]);
+	});
+
+	test('rejects unpatchable HTTP edits but leaves unchanged raw bodies alone', () => {
+		const editedBody = '{"comment":"Paged on-call"}';
+		const initialBody = '{"comment":""}';
+		expect(extractEditedHttpFields(httpEditableAction, 'not-json', 'not-json')).toEqual([]);
+		expect(() => extractEditedHttpFields(httpEditableAction, 'not-json', editedBody)).toThrow(/not valid JSON/);
+		expect(() => extractEditedHttpFields(httpEditableAction, initialBody, 'not-json')).toThrow(/not valid JSON/);
+		expect(() => extractEditedHttpFields(httpEditableAction, 'null', editedBody)).toThrow(/object or array/);
 		expect(applyEditedHttpFields('not-json', [])).toBe('not-json');
-		expect(() => applyEditedHttpFields('not-json', [{ path: 'comment', value: 'Paged on-call' }])).toThrow(
+		expect(() => applyEditedHttpFields('not-json', [{ path: '/comment', value: 'Paged on-call' }])).toThrow(
 			/not valid JSON/
 		);
 	});
@@ -432,33 +459,97 @@ describe('ActionSendDialog bulk send', () => {
 		});
 	});
 
-	test('patches only edited HTTP editableFields onto each alert preview body', async () => {
-		const user = userEvent.setup();
-		previewMutateAsync
-			.mockResolvedValueOnce({
+	test.each([
+		{
+			scenario: 'the primary preview is not valid JSON',
+			action: httpEditableAction,
+			body: 'Database latency high (db)',
+			edited: 'Database latency high (db) - checked',
+			reason: /not valid JSON/i,
+		},
+		{
+			scenario: 'no editable fields are configured',
+			action: { ...httpEditableAction, config: { url: httpEditableConfig.url, method: 'POST' as const } },
+			body: '{"team":"db","comment":""}',
+			edited: '{"team":"db","comment":"checked"}',
+			reason: /no editable fields/i,
+		},
+	])(
+		'blocks a bulk body edit when $scenario but allows the original template',
+		async ({ action, body, edited, reason }) => {
+			const user = userEvent.setup();
+			previewMutateAsync.mockResolvedValueOnce({
 				type: 'http',
 				url: httpEditableConfig.url,
 				method: 'POST',
-				body: JSON.stringify({ alert: alertOne.alertName, comment: '{{label.comment}}' }, null, 2),
-			})
-			.mockResolvedValueOnce({
-				type: 'http',
-				url: httpEditableConfig.url,
-				method: 'POST',
-				body: JSON.stringify({ alert: alertTwo.alertName, comment: '{{label.comment}}' }, null, 2),
+				body,
 			});
+			runMutateAsync.mockResolvedValue({ ok: true, message: '200 OK' });
+			render(<ActionSendDialog open onOpenChange={onOpenChange} action={action} alerts={[alertOne, alertTwo]} />);
+
+			const input = await screen.findByRole('textbox', { name: 'Request body' });
+			const send = screen.getByRole('button', { name: 'Send to 2 alerts' });
+			await user.clear(input);
+			await user.paste(edited);
+			await user.click(send);
+
+			expect(runMutateAsync).not.toHaveBeenCalled();
+			expect(onOpenChange).not.toHaveBeenCalled();
+			expect(toast).toHaveBeenCalledWith(
+				expect.objectContaining({ variant: 'destructive', description: expect.stringMatching(reason) })
+			);
+
+			await user.clear(input);
+			await user.paste(body);
+			await user.click(send);
+			await waitFor(() => expect(runMutateAsync).toHaveBeenCalledTimes(2));
+			expect(runMutateAsync.mock.calls.map(([call]) => call.overrides)).toEqual([{}, {}]);
+			expect(previewMutateAsync).toHaveBeenCalledTimes(1);
+		}
+	);
+
+	test('allows raw edits to a non-JSON HTTP preview for a single selected alert', async () => {
+		const user = userEvent.setup();
+		previewMutateAsync.mockResolvedValueOnce({
+			type: 'http',
+			url: httpEditableConfig.url,
+			method: 'POST',
+			body: 'Database latency high',
+		});
+		runMutateAsync.mockResolvedValue({ ok: true, message: '200 OK' });
+		render(<ActionSendDialog open onOpenChange={onOpenChange} action={httpEditableAction} alerts={[alertOne]} />);
+
+		await user.type(await screen.findByRole('textbox', { name: 'Request body' }), ' - checked');
+		await user.click(screen.getByRole('button', { name: 'Send' }));
+		expect(runMutateAsync).toHaveBeenCalledExactlyOnceWith({
+			id: httpEditableAction.id,
+			alert: alertOne,
+			overrides: { body: 'Database latency high - checked' },
+		});
+	});
+
+	test('patches only /comment and preserves the unresolved /ticket on both raw HTTP previews', async () => {
+		const user = userEvent.setup();
+		const action = {
+			...httpEditableAction,
+			config: {
+				...httpEditableConfig,
+				editableFields: [{ path: '/comment', label: 'Operator note' }, { path: '/ticket' }],
+			},
+		};
+		previewMutateAsync.mockImplementation(async ({ alert }) => ({
+			type: 'http',
+			url: httpEditableConfig.url,
+			method: 'POST',
+			body: JSON.stringify({ alert: alert.alertName, comment: '{{label.comment}}', ticket: '{{label.ticket}}' }),
+		}));
 		runMutateAsync.mockResolvedValue({ ok: true, message: '200 OK' });
 
-		render(
-			<ActionSendDialog
-				open
-				onOpenChange={onOpenChange}
-				action={httpEditableAction}
-				alerts={[alertOne, alertTwo]}
-			/>
-		);
+		render(<ActionSendDialog open onOpenChange={onOpenChange} action={action} alerts={[alertOne, alertTwo]} />);
 
 		const noteInput = await screen.findByRole('textbox', { name: /Operator note/ });
+		expect(noteInput).toHaveValue('');
+		expect(screen.getByRole('textbox', { name: 'ticket' })).toHaveValue('');
 		expect(
 			screen.getByText(/Unedited HTTP placeholders resolve on the server for each alert/i)
 		).toBeInTheDocument();
@@ -466,10 +557,11 @@ describe('ActionSendDialog bulk send', () => {
 		await user.click(screen.getByRole('button', { name: 'Send to 2 alerts' }));
 
 		await waitFor(() => expect(runMutateAsync).toHaveBeenCalledTimes(2));
-		const firstCallBody = JSON.parse(runMutateAsync.mock.calls[0][0].overrides.body ?? '{}');
-		const secondCallBody = JSON.parse(runMutateAsync.mock.calls[1][0].overrides.body ?? '{}');
-		expect(firstCallBody).toEqual({ alert: 'Database latency high', comment: 'Checked by NOC' });
-		expect(secondCallBody).toEqual({ alert: 'Disk usage critical', comment: 'Checked by NOC' });
+		expect(previewMutateAsync.mock.calls.map(([call]) => call.alert)).toEqual([alertOne, alertTwo]);
+		expect(runMutateAsync.mock.calls.map(([call]) => JSON.parse(call.overrides.body ?? '{}'))).toEqual([
+			{ alert: alertOne.alertName, comment: 'Checked by NOC', ticket: '{{label.ticket}}' },
+			{ alert: alertTwo.alertName, comment: 'Checked by NOC', ticket: '{{label.ticket}}' },
+		]);
 	});
 
 	test('reports a failed HTTP patch instead of sending an unedited body when target preview is invalid JSON', async () => {
@@ -517,6 +609,40 @@ describe('ActionSendDialog bulk send', () => {
 			overrides: { body: JSON.stringify({ alert: 'Database latency high', comment: 'Checked by NOC' }, null, 2) },
 		});
 		expect(onOpenChange).not.toHaveBeenCalledWith(false);
+	});
+
+	test('retries only the affected alert when its preview is unexpectedly non-HTTP', async () => {
+		const user = userEvent.setup();
+		const preview: ActionPreview = {
+			type: 'http',
+			url: httpEditableConfig.url,
+			method: 'POST',
+			body: '{"team":"db","comment":""}',
+		};
+		previewMutateAsync
+			.mockResolvedValueOnce(preview)
+			.mockResolvedValueOnce(teamsPreviewFor(alertTwo))
+			.mockResolvedValueOnce({ ...preview, body: '{"team":"infra","comment":""}' });
+		runMutateAsync.mockResolvedValue({ ok: true, message: '200 OK' });
+		render(
+			<ActionSendDialog
+				open
+				onOpenChange={onOpenChange}
+				action={httpEditableAction}
+				alerts={[alertOne, alertTwo]}
+			/>
+		);
+
+		await user.type(await screen.findByRole('textbox', { name: /Operator note/ }), 'Checked');
+		await user.click(screen.getByRole('button', { name: 'Send to 2 alerts' }));
+		const retry = await screen.findByRole('button', { name: 'Retry 1 failed alert' });
+		expect(runMutateAsync).toHaveBeenCalledTimes(1);
+		expect(runMutateAsync.mock.calls[0][0].alert).toEqual(alertOne);
+		await user.click(retry);
+		expect(runMutateAsync).toHaveBeenCalledTimes(2);
+		const retried = runMutateAsync.mock.calls[1][0];
+		expect(retried.alert).toEqual(alertTwo);
+		expect(JSON.parse(retried.overrides.body ?? '{}')).toEqual({ team: 'infra', comment: 'Checked' });
 	});
 
 	test('labels progress as Processed even when the first attempt fails', async () => {
