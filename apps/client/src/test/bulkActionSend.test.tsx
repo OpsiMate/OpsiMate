@@ -6,11 +6,13 @@ import {
 	applyEditedHttpFields,
 	availableActionsForSelection,
 	buildSharedActionOverrides,
+	canOfferBulkSend,
 	extractEditedHttpFields,
 	formatBulkSendSummaryToast,
 	matchingAlertsForAction,
 } from '@/components/Alerts/AlertDetails/AlertActionsSection/bulkActionSend';
 import { AlertsSelectionBar } from '@/components/Alerts/AlertsSelectionBar/AlertsSelectionBar';
+import { alertsByIdPreferringActive, resolveSelected } from '@/components/Alerts/alertsCsv.utils';
 import type { UserInfo } from '@/hooks/queries/users';
 import {
 	Action,
@@ -222,6 +224,31 @@ describe('bulkActionSend pure helpers', () => {
 
 		expect(extractEditedHttpFields(teamsAction, initialBody, editedBody)).toBeNull();
 		expect(extractEditedHttpFields(httpEditableAction, 'not-json', editedBody)).toBeNull();
+		expect(applyEditedHttpFields('not-json', [])).toBe('not-json');
+		expect(() => applyEditedHttpFields('not-json', [{ path: 'comment', value: 'Paged on-call' }])).toThrow(
+			/not valid JSON/
+		);
+	});
+
+	test('canOfferBulkSend hides sends for armed query scopes, playground mode, or empty selections', () => {
+		expect(canOfferBulkSend({ isPlayground: false, allMatchingSelected: false, selectedCount: 2 })).toBe(true);
+		expect(canOfferBulkSend({ isPlayground: false, allMatchingSelected: true, selectedCount: 2 })).toBe(false);
+		expect(canOfferBulkSend({ isPlayground: true, allMatchingSelected: false, selectedCount: 2 })).toBe(false);
+		expect(canOfferBulkSend({ isPlayground: false, allMatchingSelected: false, selectedCount: 0 })).toBe(false);
+	});
+
+	test('resolving selected alerts against current rows updates action matching and target snapshots', () => {
+		const staleSelected = [makeAlert('a2', 'Disk usage critical', { team: 'infra' })];
+		expect(availableActionsForSelection([slackAction], staleSelected)).toEqual([]);
+
+		const refreshedRow = makeAlert('a2', 'Database disk usage critical', { team: 'db' });
+		const currentById = alertsByIdPreferringActive([refreshedRow], []);
+		const resolved = resolveSelected(staleSelected, currentById);
+
+		expect(availableActionsForSelection([slackAction], resolved)).toEqual([
+			{ action: slackAction, matchingCount: 1 },
+		]);
+		expect(matchingAlertsForAction(slackAction, resolved)).toEqual([refreshedRow]);
 	});
 
 	test('formatBulkSendSummaryToast formats full success, partial failures, and truncated failure lists', () => {
@@ -344,7 +371,7 @@ describe('ActionSendDialog bulk send', () => {
 		await user.click(sendButton);
 
 		// While the first alert is in flight: progress is shown and cancel/send are locked.
-		expect(await screen.findByRole('status')).toHaveTextContent('Sent 0 of 2…');
+		expect(await screen.findByRole('status')).toHaveTextContent('Processed 0 of 2…');
 		expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled();
 		expect(runMutateAsync).toHaveBeenCalledTimes(1);
 		expect(runMutateAsync).toHaveBeenNthCalledWith(1, {
@@ -363,7 +390,7 @@ describe('ActionSendDialog bulk send', () => {
 			alert: alertTwo,
 			overrides: {},
 		});
-		expect(screen.getByRole('status')).toHaveTextContent('Sent 1 of 2…');
+		expect(screen.getByRole('status')).toHaveTextContent('Processed 1 of 2…');
 
 		await act(async () => {
 			secondRun.resolve({ ok: true, message: 'Delivered 2' });
@@ -432,6 +459,9 @@ describe('ActionSendDialog bulk send', () => {
 		);
 
 		const noteInput = await screen.findByRole('textbox', { name: /Operator note/ });
+		expect(
+			screen.getByText(/Unedited HTTP placeholders resolve on the server for each alert/i)
+		).toBeInTheDocument();
 		await user.type(noteInput, 'Checked by NOC');
 		await user.click(screen.getByRole('button', { name: 'Send to 2 alerts' }));
 
@@ -442,13 +472,95 @@ describe('ActionSendDialog bulk send', () => {
 		expect(secondCallBody).toEqual({ alert: 'Disk usage critical', comment: 'Checked by NOC' });
 	});
 
-	test('continues on failures, lists failed alerts in the summary toast and inline, and stays open', async () => {
+	test('reports a failed HTTP patch instead of sending an unedited body when target preview is invalid JSON', async () => {
+		const user = userEvent.setup();
+		previewMutateAsync
+			.mockResolvedValueOnce({
+				type: 'http',
+				url: httpEditableConfig.url,
+				method: 'POST',
+				body: JSON.stringify({ alert: alertOne.alertName, comment: '{{label.comment}}' }, null, 2),
+			})
+			.mockResolvedValueOnce({
+				type: 'http',
+				url: httpEditableConfig.url,
+				method: 'POST',
+				body: '{"alert": "Bad "quote"", "comment": ""}',
+			});
+		runMutateAsync.mockResolvedValue({ ok: true, message: '200 OK' });
+
+		render(
+			<ActionSendDialog
+				open
+				onOpenChange={onOpenChange}
+				action={httpEditableAction}
+				alerts={[alertOne, alertTwo]}
+			/>
+		);
+
+		const noteInput = await screen.findByRole('textbox', { name: /Operator note/ });
+		await user.type(noteInput, 'Checked by NOC');
+		await user.click(screen.getByRole('button', { name: 'Send to 2 alerts' }));
+
+		await waitFor(() =>
+			expect(toast).toHaveBeenCalledWith({
+				title: 'Sent 1 of 2',
+				description:
+					'Trigger webhook failed for 1 alert: Disk usage critical: Could not apply edited fields because rendered HTTP body is not valid JSON',
+				variant: 'destructive',
+			})
+		);
+		expect(runMutateAsync).toHaveBeenCalledTimes(1);
+		expect(runMutateAsync).toHaveBeenCalledWith({
+			id: httpEditableAction.id,
+			alert: alertOne,
+			overrides: { body: JSON.stringify({ alert: 'Database latency high', comment: 'Checked by NOC' }, null, 2) },
+		});
+		expect(onOpenChange).not.toHaveBeenCalledWith(false);
+	});
+
+	test('labels progress as Processed even when the first attempt fails', async () => {
+		const user = userEvent.setup();
+		previewMutateAsync.mockResolvedValueOnce(teamsPreviewFor(alertOne));
+		const firstRun = createDeferred();
+		const secondRun = createDeferred();
+		runMutateAsync.mockReturnValueOnce(firstRun.promise).mockReturnValueOnce(secondRun.promise);
+
+		render(
+			<ActionSendDialog open onOpenChange={onOpenChange} action={teamsAction} alerts={[alertOne, alertTwo]} />
+		);
+
+		await user.click(await screen.findByRole('button', { name: 'Send to 2 alerts' }));
+		await act(async () => {
+			firstRun.resolve({ ok: false, message: 'HTTP 500' });
+		});
+
+		await waitFor(() => expect(runMutateAsync).toHaveBeenCalledTimes(2));
+		expect(screen.getByRole('status')).toHaveTextContent('Processed 1 of 2…');
+		expect(screen.getByRole('status')).not.toHaveTextContent('Sent 1 of 2…');
+
+		await act(async () => {
+			secondRun.resolve({ ok: true, message: 'Delivered' });
+		});
+
+		await waitFor(() =>
+			expect(toast).toHaveBeenCalledWith({
+				title: 'Sent 1 of 2',
+				description: 'Notify Teams failed for 1 alert: Database latency high: HTTP 500',
+				variant: 'destructive',
+			})
+		);
+	});
+
+	test('continues on failures, lists failed alerts inline, and skips already-delivered targets on retry', async () => {
 		const user = userEvent.setup();
 		previewMutateAsync.mockResolvedValueOnce(teamsPreviewFor(alertOne));
 		runMutateAsync
 			.mockResolvedValueOnce({ ok: true, message: 'Sent' })
 			.mockResolvedValueOnce({ ok: false, message: 'Rate limited (429)' })
-			.mockRejectedValueOnce(new Error('Network offline'));
+			.mockRejectedValueOnce(new Error('Network offline'))
+			.mockResolvedValueOnce({ ok: true, message: 'Sent on retry' })
+			.mockResolvedValueOnce({ ok: true, message: 'Sent on retry' });
 
 		render(
 			<ActionSendDialog
@@ -473,5 +585,18 @@ describe('ActionSendDialog bulk send', () => {
 		expect(screen.getByText(/Failed to send 2 of 3 alerts/)).toBeInTheDocument();
 		expect(screen.getByText(/Rate limited \(429\)/)).toBeInTheDocument();
 		expect(screen.getByText(/Network offline/)).toBeInTheDocument();
+
+		// Retry only sends the two failed alerts and never duplicates alertOne.
+		await user.click(screen.getByRole('button', { name: 'Retry 2 failed alerts' }));
+
+		await waitFor(() =>
+			expect(toast).toHaveBeenLastCalledWith({
+				title: 'Sent 3 of 3',
+				description: 'Notify Teams delivered to 3 alerts.',
+			})
+		);
+		expect(runMutateAsync).toHaveBeenCalledTimes(5);
+		expect(runMutateAsync.mock.calls.slice(3).map((call) => call[0].alert.id)).toEqual(['a2', 'a3']);
+		expect(onOpenChange).toHaveBeenCalledWith(false);
 	});
 });

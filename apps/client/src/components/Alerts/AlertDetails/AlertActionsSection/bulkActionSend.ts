@@ -45,12 +45,27 @@ export interface BulkSendToastPayload {
 	variant?: 'destructive';
 }
 
+export interface BulkSendAvailabilityParams {
+	isPlayground: boolean;
+	allMatchingSelected: boolean;
+	selectedCount: number;
+}
+
 export interface EditedHttpField {
 	path: string;
 	value: unknown;
 }
 
 const MAX_LISTED_FAILURES = 5;
+
+// Bulk action sends dispatch over the loaded selection snapshot, so keep them hidden
+// while an armed "all matching" query scope is active: equal counts do not prove that
+// the loaded selection matches the server's full query membership.
+export const canOfferBulkSend = ({
+	isPlayground,
+	allMatchingSelected,
+	selectedCount,
+}: BulkSendAvailabilityParams): boolean => !isPlayground && !allMatchingSelected && selectedCount > 0;
 
 export const httpConfigOf = (action: Action | null): HttpActionConfig | null =>
 	action?.type === 'http' ? (action.config as HttpActionConfig) : null;
@@ -184,7 +199,7 @@ export const applyEditedHttpFields = (targetBody: string, edits: EditedHttpField
 	try {
 		parsed = JSON.parse(targetBody) as unknown;
 	} catch {
-		return targetBody;
+		throw new Error('Could not apply edited fields because rendered HTTP body is not valid JSON');
 	}
 	for (const edit of edits) {
 		parsed = setAtPath(parsed, edit.path, edit.value);

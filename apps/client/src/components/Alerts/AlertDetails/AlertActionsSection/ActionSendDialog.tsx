@@ -59,6 +59,7 @@ export const ActionSendDialog = ({ open, onOpenChange, action, alert, alerts }: 
 	const runMutation = useRunAction();
 
 	const targetAlerts = alerts && alerts.length > 0 ? alerts : alert ? [alert] : [];
+	const targetAlertsKey = targetAlerts.map((item) => item.id).join(',');
 	const primaryAlert = targetAlerts[0] ?? null;
 	const isBulk = targetAlerts.length > 1;
 
@@ -68,6 +69,7 @@ export const ActionSendDialog = ({ open, onOpenChange, action, alert, alerts }: 
 	const [bulkProgress, setBulkProgress] = useState<BulkSendProgress | null>(null);
 	const [bulkFailures, setBulkFailures] = useState<BulkSendFailure[]>([]);
 	const mountedRef = useRef(true);
+	const deliveredAlertIdsRef = useRef<Set<string>>(new Set());
 
 	// Editable fields (only the relevant ones are used per action type)
 	const [message, setMessage] = useState('');
@@ -85,6 +87,7 @@ export const ActionSendDialog = ({ open, onOpenChange, action, alert, alerts }: 
 
 	useEffect(() => {
 		if (!open || !action || !primaryAlert) return;
+		deliveredAlertIdsRef.current = new Set();
 		let cancelled = false;
 		setPreview(null);
 		setInitialFields(EMPTY_FIELDS);
@@ -113,9 +116,9 @@ export const ActionSendDialog = ({ open, onOpenChange, action, alert, alerts }: 
 		return () => {
 			cancelled = true;
 		};
-		// previewMutation is stable; re-run when the dialog opens or the target action/first alert changes.
+		// previewMutation is stable; re-run when the dialog opens or the target action/selection changes.
 		// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [open, action?.id, primaryAlert?.id]);
+	}, [open, action?.id, primaryAlert?.id, targetAlertsKey]);
 
 	const currentFields = (): BulkSendFields => ({
 		message,
@@ -165,14 +168,17 @@ export const ActionSendDialog = ({ open, onOpenChange, action, alert, alerts }: 
 				? extractEditedHttpFields(targetAction, initialFields.body, fields.body)
 				: null;
 
+		const deliveredIds = deliveredAlertIdsRef.current;
 		const failures: BulkSendFailure[] = [];
-		let sent = 0;
+		let sent = targetAlerts.filter((item) => deliveredIds.has(item.id)).length;
 		const total = targetAlerts.length;
+		let completed = sent;
 		setBulkFailures([]);
-		setBulkProgress({ completed: 0, total });
+		setBulkProgress({ completed, total });
 
 		for (let index = 0; index < total; index += 1) {
 			const target = targetAlerts[index];
+			if (deliveredIds.has(target.id)) continue;
 			try {
 				const overrides = await resolveBulkItemOverrides({
 					targetAction,
@@ -184,6 +190,7 @@ export const ActionSendDialog = ({ open, onOpenChange, action, alert, alerts }: 
 				const result = await runMutation.mutateAsync({ id: targetAction.id, alert: target, overrides });
 				if (result?.ok) {
 					sent += 1;
+					deliveredIds.add(target.id);
 				} else {
 					failures.push({
 						alertId: target.id,
@@ -198,8 +205,9 @@ export const ActionSendDialog = ({ open, onOpenChange, action, alert, alerts }: 
 					reason: err instanceof Error ? err.message : 'Unknown error',
 				});
 			}
+			completed += 1;
 			if (mountedRef.current) {
-				setBulkProgress({ completed: index + 1, total });
+				setBulkProgress({ completed, total });
 			}
 		}
 
@@ -302,9 +310,16 @@ export const ActionSendDialog = ({ open, onOpenChange, action, alert, alerts }: 
 
 	const sendLabel = bulkProgress
 		? `Sending ${Math.min(bulkProgress.completed + 1, bulkProgress.total)} of ${bulkProgress.total}…`
-		: isBulk
-			? `Send to ${targetAlerts.length} ${pluralize(targetAlerts.length, 'alert')}`
-			: 'Send';
+		: isBulk && bulkFailures.length > 0
+			? `Retry ${bulkFailures.length} failed ${pluralize(bulkFailures.length, 'alert')}`
+			: isBulk
+				? `Send to ${targetAlerts.length} ${pluralize(targetAlerts.length, 'alert')}`
+				: 'Send';
+
+	const bulkHttpNote =
+		action?.type === 'http'
+			? ' Unedited HTTP placeholders resolve on the server for each alert; missing values remain as literal placeholders.'
+			: '';
 
 	return (
 		<Dialog open={open} onOpenChange={handleDialogOpenChange}>
@@ -316,7 +331,7 @@ export const ActionSendDialog = ({ open, onOpenChange, action, alert, alerts }: 
 					</DialogTitle>
 					<DialogDescription>
 						{isBulk && primaryAlert
-							? `Previewing "${primaryAlert.alertName}". Sending delivers ${targetAlerts.length} separate messages (one per selected alert). Unedited fields keep each alert's template values; edited fields apply to all ${targetAlerts.length} alerts.`
+							? `Previewing "${primaryAlert.alertName}". Sending delivers ${targetAlerts.length} separate messages (one per selected alert). Unedited fields keep each alert's template values; edited fields apply to all ${targetAlerts.length} alerts.${bulkHttpNote}`
 							: 'Review and edit the message below before sending.'}
 					</DialogDescription>
 				</DialogHeader>
@@ -331,7 +346,7 @@ export const ActionSendDialog = ({ open, onOpenChange, action, alert, alerts }: 
 					>
 						<Loader2 className="h-4 w-4 animate-spin" />
 						<span>
-							Sent {bulkProgress.completed} of {bulkProgress.total}…
+							Processed {bulkProgress.completed} of {bulkProgress.total}…
 						</span>
 					</div>
 				)}

@@ -67,6 +67,7 @@ import { AlertDetailsPanel } from './AlertDetails';
 import { ActionSendDialog } from './AlertDetails/AlertActionsSection/ActionSendDialog';
 import {
 	availableActionsForSelection,
+	canOfferBulkSend,
 	matchingAlertsForAction,
 } from './AlertDetails/AlertActionsSection/bulkActionSend';
 import { AlertsSelectionBar } from './AlertsSelectionBar';
@@ -1334,16 +1335,23 @@ const Alerts = () => {
 	const { data: configuredActions = [] } = useActions();
 	const [pendingBulkAction, setPendingBulkAction] = useState<Action | null>(null);
 	const [pendingBulkActionAlerts, setPendingBulkActionAlerts] = useState<Alert[]>([]);
-	const canBulkSendActions =
-		!isPlaygroundMode() &&
-		selectedAlerts.length > 0 &&
-		!(allMatchingSelected && (bulkMatchCount ?? 0) > selectedAlerts.length);
+	// Resolve selected IDs against currently loaded rows so action matching and dialog
+	// target snapshots reflect recent polling updates (same pattern as handleExportCsv).
+	const resolvedSelectedAlerts = useMemo(
+		() => (selectedAlerts.length > 0 ? resolveSelected(selectedAlerts, exportAlertsById) : []),
+		[selectedAlerts, exportAlertsById]
+	);
+	const canBulkSendActions = canOfferBulkSend({
+		isPlayground: isPlaygroundMode(),
+		allMatchingSelected,
+		selectedCount: resolvedSelectedAlerts.length,
+	});
 	const bulkSendActions = useMemo(
-		() => (canBulkSendActions ? availableActionsForSelection(configuredActions, selectedAlerts) : []),
-		[canBulkSendActions, configuredActions, selectedAlerts]
+		() => (canBulkSendActions ? availableActionsForSelection(configuredActions, resolvedSelectedAlerts) : []),
+		[canBulkSendActions, configuredActions, resolvedSelectedAlerts]
 	);
 	const handleOpenBulkSendAction = (action: Action) => {
-		const targets = matchingAlertsForAction(action, selectedAlerts);
+		const targets = matchingAlertsForAction(action, resolvedSelectedAlerts);
 		if (targets.length === 0) return;
 		setPendingBulkAction(action);
 		setPendingBulkActionAlerts(targets);
