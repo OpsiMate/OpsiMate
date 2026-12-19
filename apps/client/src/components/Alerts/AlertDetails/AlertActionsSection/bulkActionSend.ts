@@ -175,6 +175,11 @@ const parseEditableBody = (body: string): object => {
 	return parsed;
 };
 
+// A child edit also changes its serialized parent, which would copy untouched siblings.
+// JSON Pointer escapes slashes in keys as ~1, so only a literal slash starts a new segment.
+const hasOverlappingPaths = (paths: string[]): boolean =>
+	paths.some((path, i) => paths.some((parent, j) => i !== j && (path === parent || path.startsWith(`${parent}/`))));
+
 // Validate edits before sending to any alert. An untouched body always uses the server template.
 export const extractEditedHttpFields = (
 	action: Action,
@@ -185,6 +190,11 @@ export const extractEditedHttpFields = (
 	const fields = httpConfigOf(action)?.editableFields ?? [];
 	if (fields.length === 0) {
 		throw new Error('Cannot apply bulk HTTP edits because this action has no editable fields.');
+	}
+	if (hasOverlappingPaths(fields.map((field) => field.path))) {
+		throw new Error(
+			'Cannot apply bulk HTTP edits because editable field paths overlap. Remove the edits or send alerts individually.'
+		);
 	}
 	const initialParsed = parseEditableBody(initialBody);
 	const currentParsed = parseEditableBody(currentBody);

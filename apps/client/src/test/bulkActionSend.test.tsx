@@ -136,6 +136,11 @@ const httpEditableAction = makeAction({
 	config: httpEditableConfig,
 });
 
+const httpActionWithPaths = (...paths: string[]): Action => ({
+	...httpEditableAction,
+	config: { ...httpEditableConfig, editableFields: paths.map((path) => ({ path })) },
+});
+
 const alertOne = makeAlert('a1', 'Database latency high', { team: 'db' });
 const alertTwo = makeAlert('a2', 'Disk usage critical', { team: 'infra' });
 const alertThree = makeAlert('a3', 'Pod crash loop', { team: 'infra' });
@@ -242,6 +247,23 @@ describe('bulkActionSend pure helpers', () => {
 		expect(JSON.parse(applyEditedHttpFields('[{"team":"infra","notify":true}]', edits))).toEqual([
 			{ team: 'infra', notify: false },
 		]);
+	});
+
+	test.each([
+		['/labels/site', '/labels'],
+		['', '/labels/site'],
+		['/labels/site', '/labels/site'],
+	])('rejects overlapping editable paths "%s" and "%s"', (first, second) => {
+		const action = httpActionWithPaths(first, second);
+		expect(() => extractEditedHttpFields(action, '{"labels":{"site":"a"}}', '{"labels":{"site":"b"}}')).toThrow(
+			/overlap/i
+		);
+	});
+
+	test('keeps /a independent of /ab and keys containing an escaped slash', () => {
+		const action = httpActionWithPaths('/a', '/ab', '/a~1b');
+		const edits = extractEditedHttpFields(action, '{"a":1,"ab":2,"a/b":3}', '{"a":4,"ab":2,"a/b":3}');
+		expect(JSON.parse(applyEditedHttpFields('{"a":5,"ab":6,"a/b":7}', edits))).toEqual({ a: 4, ab: 6, 'a/b': 7 });
 	});
 
 	test('rejects unpatchable HTTP edits but leaves unchanged raw bodies alone', () => {
@@ -507,6 +529,55 @@ describe('ActionSendDialog bulk send', () => {
 			expect(previewMutateAsync).toHaveBeenCalledTimes(1);
 		}
 	);
+
+	test('blocks a child edit before copying the primary team through /labels but allows an untouched bulk send', async () => {
+		const user = userEvent.setup();
+		const action = httpActionWithPaths('/labels', '/labels/site');
+		previewMutateAsync.mockImplementation(async ({ alert }) => ({
+			type: 'http',
+			url: httpEditableConfig.url,
+			method: 'POST',
+			body: JSON.stringify({ labels: { team: alert.tags.team, site: 'east' } }, null, 2),
+		}));
+		runMutateAsync.mockResolvedValue({ ok: true, message: '200 OK' });
+		render(<ActionSendDialog open onOpenChange={onOpenChange} action={action} alerts={[alertOne, alertTwo]} />);
+
+		const site = await screen.findByRole('textbox', { name: /site/ });
+		const send = screen.getByRole('button', { name: 'Send to 2 alerts' });
+		await user.type(site, '1');
+		await user.click(send);
+		expect(runMutateAsync).not.toHaveBeenCalled();
+		expect(toast).toHaveBeenCalledWith(
+			expect.objectContaining({ variant: 'destructive', description: expect.stringMatching(/overlap/i) })
+		);
+
+		await user.type(site, '{Backspace}');
+		await user.click(send);
+		await waitFor(() => expect(runMutateAsync).toHaveBeenCalledTimes(2));
+		expect(runMutateAsync.mock.calls.map(([call]) => call.overrides)).toEqual([{}, {}]);
+		expect(previewMutateAsync).toHaveBeenCalledTimes(1);
+	});
+
+	test('allows a single alert to edit a child even when its parent is editable', async () => {
+		const user = userEvent.setup();
+		const action = httpActionWithPaths('/labels', '/labels/site');
+		previewMutateAsync.mockResolvedValueOnce({
+			type: 'http',
+			url: httpEditableConfig.url,
+			method: 'POST',
+			body: '{"labels":{"team":"db","site":"east"}}',
+		});
+		runMutateAsync.mockResolvedValue({ ok: true, message: '200 OK' });
+		render(<ActionSendDialog open onOpenChange={onOpenChange} action={action} alert={alertOne} />);
+
+		await user.type(await screen.findByRole('textbox', { name: /site/ }), '1');
+		await user.click(screen.getByRole('button', { name: 'Send' }));
+		expect(runMutateAsync).toHaveBeenCalledExactlyOnceWith({
+			id: action.id,
+			alert: alertOne,
+			overrides: { body: JSON.stringify({ labels: { team: 'db', site: 'east1' } }, null, 2) },
+		});
+	});
 
 	test('allows raw edits to a non-JSON HTTP preview for a single selected alert', async () => {
 		const user = userEvent.setup();
