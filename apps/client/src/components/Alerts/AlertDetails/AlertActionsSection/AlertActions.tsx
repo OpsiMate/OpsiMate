@@ -2,24 +2,18 @@ import { ActionTypeIcon } from '@/components/Actions/ActionTypeIcon';
 import { Button } from '@/components/ui/button';
 import { useActions } from '@/hooks/queries/actions';
 import { ROUTES } from '@/lib/routes';
-import { Action, Alert, criteriaMatchesAlert } from '@OpsiMate/shared';
+import { Action, Alert } from '@OpsiMate/shared';
 import { Zap } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { CollapsibleSection } from '../CollapsibleSection';
 import { ActionSendDialog } from './ActionSendDialog';
 import { ACTIONS_SECTION_TITLE, MANAGE_ACTIONS_LABEL } from './AlertActions.constants';
+import { actionMatchesAlert } from './bulkActionSend';
 
 interface AlertActionsProps {
 	alert: Alert;
 }
-
-// An action is offered on an alert when the shared matcher says so (see
-// criteriaMatchesAlert in @OpsiMate/shared): name substrings OR together, label groups
-// OR together, and the two AND. Unlike mute policies and enrichments, an action with NO
-// criteria is offered everywhere — that is the "applies to all alerts" case.
-const actionMatchesAlert = (action: Action, alert: Alert): boolean =>
-	criteriaMatchesAlert(action, alert, { emptyCriteriaMatches: true });
 
 // The custom-actions section: a CollapsibleSection like the others, so the header's
 // expand/collapse-all controls fold it too. Open by default — it sits in the pinned

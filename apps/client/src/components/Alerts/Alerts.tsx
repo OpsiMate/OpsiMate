@@ -12,6 +12,7 @@ import { useDashboard } from '@/context/DashboardContext';
 import { deserializeTimeRange, readLegacySeverityColors, serializeTimeRange } from '@/context/DashboardContext.utils';
 import { FilterChange, diffFilterChanges, splitOwnerPaneCounts } from './Alerts.utils';
 import { ViewNotice, ViewNoticeAction } from './ViewNotice';
+import { useActions } from '@/hooks/queries/actions';
 import {
 	useAlertFacets,
 	useAlertGroupSummaries,
@@ -38,7 +39,14 @@ import { pluralize } from '@/lib/text';
 import { getCurrentUser } from '@/lib/auth';
 import { isPlaygroundMode } from '@/lib/playground';
 import { cn } from '@/lib/utils';
-import { AiFilterResult, Alert, AUTO_FIX_RESOLVE_REFUSED, isAutoFixed, IncidentSummary } from '@OpsiMate/shared';
+import {
+	Action,
+	AiFilterResult,
+	Alert,
+	AUTO_FIX_RESOLVE_REFUSED,
+	isAutoFixed,
+	IncidentSummary,
+} from '@OpsiMate/shared';
 import {
 	Bell,
 	BellOff,
@@ -56,6 +64,12 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertsFilterPanel } from '.';
 import { AlertDetailsPanel } from './AlertDetails';
+import { ActionSendDialog } from './AlertDetails/AlertActionsSection/ActionSendDialog';
+import {
+	availableActionsForSelection,
+	canOfferBulkSend,
+	matchingAlertsForAction,
+} from './AlertDetails/AlertActionsSection/bulkActionSend';
 import { AlertsSelectionBar } from './AlertsSelectionBar';
 import { ConfirmAlertActionDialog, PendingAlertAction } from './ConfirmAlertActionDialog';
 import { AlertsTable } from './AlertsTable';
@@ -1318,6 +1332,30 @@ const Alerts = () => {
 		!isPlaygroundMode() &&
 		selectedAlerts.length > 0 &&
 		!(allMatchingSelected && (bulkMatchCount ?? 0) > selectedAlerts.length);
+	const { data: configuredActions = [] } = useActions();
+	const [pendingBulkAction, setPendingBulkAction] = useState<Action | null>(null);
+	const [pendingBulkActionAlerts, setPendingBulkActionAlerts] = useState<Alert[]>([]);
+	// Resolve selected IDs against currently loaded rows so action matching and dialog
+	// target snapshots reflect recent polling updates (same pattern as handleExportCsv).
+	const resolvedSelectedAlerts = useMemo(
+		() => (selectedAlerts.length > 0 ? resolveSelected(selectedAlerts, exportAlertsById) : []),
+		[selectedAlerts, exportAlertsById]
+	);
+	const canBulkSendActions = canOfferBulkSend({
+		isPlayground: isPlaygroundMode(),
+		allMatchingSelected,
+		selectedCount: resolvedSelectedAlerts.length,
+	});
+	const bulkSendActions = useMemo(
+		() => (canBulkSendActions ? availableActionsForSelection(configuredActions, resolvedSelectedAlerts) : []),
+		[canBulkSendActions, configuredActions, resolvedSelectedAlerts]
+	);
+	const handleOpenBulkSendAction = (action: Action) => {
+		const targets = matchingAlertsForAction(action, resolvedSelectedAlerts);
+		if (targets.length === 0) return;
+		setPendingBulkAction(action);
+		setPendingBulkActionAlerts(targets);
+	};
 	// Members are being dragged: the tables show the "out of the incident" drop zone.
 	const draggingMembers = alertDrag.dragging?.some((alert) => alert.incidentId != null) ?? false;
 	// Unowned alerts are being dragged: the Assigned pane can take them; owned ones: the
@@ -1722,6 +1760,10 @@ const Alerts = () => {
 											onGroupIntoIncident={
 												canOpenIncidentDialog ? () => openIncidentDialog('create') : undefined
 											}
+											availableActions={bulkSendActions}
+											onSendToAction={
+												bulkSendActions.length > 0 ? handleOpenBulkSendAction : undefined
+											}
 											onSilenceAll={confirmSilenceAllSelected}
 											onUnsilenceAll={handleUnsilenceAllSelected}
 											onAssignOwnerAll={handleAssignOwnerAllSelected}
@@ -1881,6 +1923,17 @@ const Alerts = () => {
 				</div>
 
 				<ConfirmAlertActionDialog pending={pendingAction} onClose={() => setPendingAction(null)} />
+				<ActionSendDialog
+					open={!!pendingBulkAction}
+					onOpenChange={(open) => {
+						if (!open) {
+							setPendingBulkAction(null);
+							setPendingBulkActionAlerts([]);
+						}
+					}}
+					action={pendingBulkAction}
+					alerts={pendingBulkActionAlerts}
+				/>
 				<IncidentDialog
 					target={incidentDialogTarget}
 					onOpenChange={(open) => {

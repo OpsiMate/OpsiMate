@@ -1,3 +1,4 @@
+import { ActionTypeIcon } from '@/components/Actions/ActionTypeIcon';
 import { Button } from '@/components/ui/button';
 import {
 	Dialog,
@@ -7,55 +8,58 @@ import {
 	DialogHeader,
 	DialogTitle,
 } from '@/components/ui/dialog';
-import { useToast } from '@/hooks/use-toast';
 import { usePreviewAction, useRunAction } from '@/hooks/queries/actions';
-import { Action, ActionOverrides, ActionPreview, Alert, HttpActionConfig } from '@OpsiMate/shared';
+import { useToast } from '@/hooks/use-toast';
+import { pluralize } from '@/lib/text';
+import { Action, ActionOverrides, ActionPreview, Alert } from '@OpsiMate/shared';
 import { Loader2, Send } from 'lucide-react';
-import { useEffect, useState } from 'react';
-import { ActionTypeIcon } from '@/components/Actions/ActionTypeIcon';
+import { useEffect, useRef, useState } from 'react';
 import { HttpPreviewFields, JiraPreviewFields, SlackPreviewFields, TeamsPreviewFields } from './ActionPreviewFields';
-import { getAtPath, setAtPath } from '@/lib/jsonFields';
+import {
+	BulkSendFailure,
+	BulkSendFields,
+	BulkSendProgress,
+	applyEditedHttpFields,
+	buildSharedActionOverrides,
+	extractEditedHttpFields,
+	formatBulkSendSummaryToast,
+	httpConfigOf,
+	initialFieldsFromPreview,
+} from './bulkActionSend';
 
-const httpConfigOf = (action: Action | null): HttpActionConfig | null =>
-	action?.type === 'http' ? (action.config as HttpActionConfig) : null;
-
-// A chosen field whose variable this alert has no value for ({{label.priority}} with no
-// such tag) renders as that placeholder, literally. The sender is about to type it in,
-// so it starts empty rather than making them delete the braces first.
-const clearUnresolvedFields = (body: string, action: Action): string => {
-	const fields = httpConfigOf(action)?.editableFields ?? [];
-	if (fields.length === 0) return body;
-	let parsed: unknown;
-	try {
-		parsed = JSON.parse(body) as unknown;
-	} catch {
-		return body;
-	}
-	let changed = false;
-	for (const field of fields) {
-		const value = getAtPath(parsed, field.path);
-		if (typeof value === 'string' && /^\{\{\s*[\w.]+\s*\}\}$/.test(value)) {
-			parsed = setAtPath(parsed, field.path, '');
-			changed = true;
-		}
-	}
-	return changed ? JSON.stringify(parsed, null, 2) : body;
-};
-
-interface ActionSendDialogProps {
+export interface ActionSendDialogProps {
 	open: boolean;
 	onOpenChange: (open: boolean) => void;
 	action: Action | null;
-	alert: Alert;
+	alert?: Alert;
+	alerts?: Alert[];
 }
 
-export const ActionSendDialog = ({ open, onOpenChange, action, alert }: ActionSendDialogProps) => {
+const EMPTY_FIELDS: BulkSendFields = {
+	message: '',
+	title: '',
+	summary: '',
+	description: '',
+	body: '',
+};
+
+export const ActionSendDialog = ({ open, onOpenChange, action, alert, alerts }: ActionSendDialogProps) => {
 	const { toast } = useToast();
 	const previewMutation = usePreviewAction();
 	const runMutation = useRunAction();
 
+	const targetAlerts = alerts && alerts.length > 0 ? alerts : alert ? [alert] : [];
+	const targetAlertsKey = targetAlerts.map((item) => item.id).join(',');
+	const primaryAlert = targetAlerts[0] ?? null;
+	const isBulk = targetAlerts.length > 1;
+
 	const [preview, setPreview] = useState<ActionPreview | null>(null);
+	const [initialFields, setInitialFields] = useState<BulkSendFields>(EMPTY_FIELDS);
 	const [error, setError] = useState<string | null>(null);
+	const [bulkProgress, setBulkProgress] = useState<BulkSendProgress | null>(null);
+	const [bulkFailures, setBulkFailures] = useState<BulkSendFailure[]>([]);
+	const mountedRef = useRef(true);
+	const deliveredAlertIdsRef = useRef<Set<string>>(new Set());
 
 	// Editable fields (only the relevant ones are used per action type)
 	const [message, setMessage] = useState('');
@@ -65,37 +69,56 @@ export const ActionSendDialog = ({ open, onOpenChange, action, alert }: ActionSe
 	const [body, setBody] = useState('');
 
 	useEffect(() => {
-		if (!open || !action) return;
-		setPreview(null);
-		setError(null);
-		previewMutation
-			.mutateAsync({ id: action.id, alert })
-			.then((p) => {
-				if (!p) throw new Error('Failed to build preview');
-				setPreview(p);
-				switch (p.type) {
-					case 'slack':
-						setMessage(p.message);
-						break;
-					case 'teams':
-						setTitle(p.title);
-						setMessage(p.message);
-						break;
-					case 'jira':
-						setSummary(p.summary);
-						setDescription(p.description);
-						break;
-					case 'http':
-						setBody(clearUnresolvedFields(p.body, action));
-						break;
-				}
-			})
-			.catch((err) => setError(err instanceof Error ? err.message : 'Failed to build preview'));
-		// previewMutation is stable; re-run when the dialog opens or the target action/alert changes.
-		// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [open, action?.id, alert?.id]);
+		mountedRef.current = true;
+		return () => {
+			mountedRef.current = false;
+		};
+	}, []);
 
-	const buildOverrides = (): ActionOverrides => {
+	useEffect(() => {
+		if (!open || !action || !primaryAlert) return;
+		deliveredAlertIdsRef.current = new Set();
+		let cancelled = false;
+		setPreview(null);
+		setInitialFields(EMPTY_FIELDS);
+		setError(null);
+		setBulkProgress(null);
+		setBulkFailures([]);
+		previewMutation
+			.mutateAsync({ id: action.id, alert: primaryAlert })
+			.then((p) => {
+				if (cancelled) return;
+				if (!p) throw new Error('Failed to build preview');
+				const nextFields = initialFieldsFromPreview(p, action);
+				setPreview(p);
+				setInitialFields(nextFields);
+				setMessage(nextFields.message);
+				setTitle(nextFields.title);
+				setSummary(nextFields.summary);
+				setDescription(nextFields.description);
+				setBody(nextFields.body);
+			})
+			.catch((err) => {
+				if (!cancelled) {
+					setError(err instanceof Error ? err.message : 'Failed to build preview');
+				}
+			});
+		return () => {
+			cancelled = true;
+		};
+		// previewMutation is stable; re-run when the dialog opens or the target action/selection changes.
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, [open, action?.id, primaryAlert?.id, targetAlertsKey]);
+
+	const currentFields = (): BulkSendFields => ({
+		message,
+		title,
+		summary,
+		description,
+		body,
+	});
+
+	const buildSingleOverrides = (): ActionOverrides => {
 		if (!preview) return {};
 		switch (preview.type) {
 			case 'slack':
@@ -111,10 +134,83 @@ export const ActionSendDialog = ({ open, onOpenChange, action, alert }: ActionSe
 		}
 	};
 
+	const handleBulkSend = async (targetAction: Action, activePreview: ActionPreview) => {
+		const fields = currentFields();
+		const sharedOverrides = buildSharedActionOverrides(activePreview, initialFields, fields);
+		const httpFieldEdits =
+			activePreview.type === 'http' ? extractEditedHttpFields(targetAction, initialFields.body, fields.body) : [];
+
+		const resolveBulkItemOverrides = async (target: Alert): Promise<ActionOverrides> => {
+			if (httpFieldEdits.length === 0) return sharedOverrides;
+			// The form blanks unresolved fields. Patch the original preview for every alert.
+			const targetPreview =
+				target === primaryAlert
+					? activePreview
+					: await previewMutation.mutateAsync({ id: targetAction.id, alert: target });
+			if (targetPreview?.type !== 'http') throw new Error('Could not build an HTTP preview for this alert.');
+			return { body: applyEditedHttpFields(targetPreview.body, httpFieldEdits) };
+		};
+
+		const deliveredIds = deliveredAlertIdsRef.current;
+		const failures: BulkSendFailure[] = [];
+		let sent = targetAlerts.filter((item) => deliveredIds.has(item.id)).length;
+		const total = targetAlerts.length;
+		let completed = sent;
+		setBulkFailures([]);
+		setBulkProgress({ completed, total });
+
+		for (const target of targetAlerts) {
+			if (deliveredIds.has(target.id)) continue;
+			try {
+				const overrides = await resolveBulkItemOverrides(target);
+				const result = await runMutation.mutateAsync({ id: targetAction.id, alert: target, overrides });
+				if (result?.ok) {
+					sent += 1;
+					deliveredIds.add(target.id);
+				} else {
+					failures.push({
+						alertId: target.id,
+						alertName: target.alertName,
+						reason: result?.message || 'Unknown error',
+					});
+				}
+			} catch (err) {
+				failures.push({
+					alertId: target.id,
+					alertName: target.alertName,
+					reason: err instanceof Error ? err.message : 'Unknown error',
+				});
+			}
+			completed += 1;
+			if (mountedRef.current) {
+				setBulkProgress({ completed, total });
+			}
+		}
+
+		if (mountedRef.current) {
+			setBulkProgress(null);
+			setBulkFailures(failures);
+		}
+
+		toast(formatBulkSendSummaryToast(targetAction.name, { sent, total, failures }));
+
+		if (failures.length === 0 && mountedRef.current) {
+			onOpenChange(false);
+		}
+	};
+
 	const handleSend = async () => {
-		if (!action) return;
+		if (!action || !primaryAlert || !preview) return;
 		try {
-			const result = await runMutation.mutateAsync({ id: action.id, alert, overrides: buildOverrides() });
+			if (isBulk) {
+				await handleBulkSend(action, preview);
+				return;
+			}
+			const result = await runMutation.mutateAsync({
+				id: action.id,
+				alert: primaryAlert,
+				overrides: buildSingleOverrides(),
+			});
 			if (!result) throw new Error('Unknown error');
 			toast({
 				title: result.ok ? `${action.name} sent` : `${action.name} failed`,
@@ -131,7 +227,13 @@ export const ActionSendDialog = ({ open, onOpenChange, action, alert }: ActionSe
 		}
 	};
 
-	const isLoading = previewMutation.isPending && !preview;
+	const isSending = bulkProgress !== null || runMutation.isPending;
+	const isLoading = previewMutation.isPending && !preview && bulkProgress === null;
+
+	const handleDialogOpenChange = (nextOpen: boolean) => {
+		if (!nextOpen && isSending) return;
+		onOpenChange(nextOpen);
+	};
 
 	const renderFields = (shown: ActionPreview) => {
 		switch (shown.type) {
@@ -182,30 +284,76 @@ export const ActionSendDialog = ({ open, onOpenChange, action, alert }: ActionSe
 		return <div className="space-y-4 py-1">{renderFields(preview)}</div>;
 	};
 
+	const sendLabel = bulkProgress
+		? `Sending ${Math.min(bulkProgress.completed + 1, bulkProgress.total)} of ${bulkProgress.total}…`
+		: isBulk && bulkFailures.length > 0
+			? `Retry ${bulkFailures.length} failed ${pluralize(bulkFailures.length, 'alert')}`
+			: isBulk
+				? `Send to ${targetAlerts.length} ${pluralize(targetAlerts.length, 'alert')}`
+				: 'Send';
+
+	const bulkHttpNote =
+		action?.type === 'http'
+			? ' Unedited HTTP placeholders resolve on the server for each alert; missing values remain as literal placeholders.'
+			: '';
+
 	return (
-		<Dialog open={open} onOpenChange={onOpenChange}>
+		<Dialog open={open} onOpenChange={handleDialogOpenChange}>
 			<DialogContent className="max-w-xl max-h-[90vh] overflow-y-auto">
 				<DialogHeader>
 					<DialogTitle className="flex items-center gap-2">
 						{action && <ActionTypeIcon type={action.type} className="h-5 w-5" />}
 						{action?.name ?? 'Run action'}
 					</DialogTitle>
-					<DialogDescription>Review and edit the message below before sending.</DialogDescription>
+					<DialogDescription>
+						{isBulk && primaryAlert
+							? `Previewing "${primaryAlert.alertName}". Sending delivers ${targetAlerts.length} separate messages (one per selected alert). Unedited fields keep each alert's template values; edited fields apply to all ${targetAlerts.length} alerts.${bulkHttpNote}`
+							: 'Review and edit the message below before sending.'}
+					</DialogDescription>
 				</DialogHeader>
 
 				{renderPreview()}
 
+				{bulkProgress && (
+					<div
+						className="flex items-center gap-2 text-sm text-muted-foreground"
+						role="status"
+						aria-live="polite"
+					>
+						<Loader2 className="h-4 w-4 animate-spin" />
+						<span>
+							Processed {bulkProgress.completed} of {bulkProgress.total}…
+						</span>
+					</div>
+				)}
+
+				{bulkFailures.length > 0 && (
+					<div className="rounded-md border border-destructive/40 bg-destructive/5 p-3 text-sm space-y-1">
+						<p className="font-medium text-destructive">
+							Failed to send {bulkFailures.length} of {targetAlerts.length}{' '}
+							{pluralize(targetAlerts.length, 'alert')}:
+						</p>
+						<ul className="list-disc pl-5 space-y-0.5 text-xs text-destructive">
+							{bulkFailures.map((failure) => (
+								<li key={failure.alertId}>
+									<span className="font-medium">{failure.alertName}:</span> {failure.reason}
+								</li>
+							))}
+						</ul>
+					</div>
+				)}
+
 				<DialogFooter>
-					<Button variant="outline" onClick={() => onOpenChange(false)} disabled={runMutation.isPending}>
+					<Button variant="outline" onClick={() => handleDialogOpenChange(false)} disabled={isSending}>
 						Cancel
 					</Button>
-					<Button onClick={handleSend} disabled={!!error || !preview || runMutation.isPending}>
-						{runMutation.isPending ? (
+					<Button onClick={handleSend} disabled={!!error || !preview || isSending}>
+						{isSending ? (
 							<Loader2 className="h-4 w-4 mr-1 animate-spin" />
 						) : (
 							<Send className="h-4 w-4 mr-1" />
 						)}
-						Send
+						{sendLabel}
 					</Button>
 				</DialogFooter>
 			</DialogContent>
