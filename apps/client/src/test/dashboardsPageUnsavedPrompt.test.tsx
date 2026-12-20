@@ -5,7 +5,8 @@ import { MemoryRouter, useLocation } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Dashboards } from '@/components/Dashboards/Dashboards';
 import type { Dashboard, DashboardTagsResponse } from '@/hooks/queries/dashboards/dashboards.types';
-import { DashboardProvider, DashboardState, useDashboard } from '@/context/DashboardContext';
+import { DashboardProvider, DashboardState } from '@/context/DashboardContext';
+import { useDashboard } from '@/context/useDashboard';
 import { DASHBOARD_BASELINE_STORAGE_KEY, saveToStorage } from '@/context/DashboardContext.utils';
 
 // Opening a dashboard from the Dashboards page replaces the open one. With unsaved changes

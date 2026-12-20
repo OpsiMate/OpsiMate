@@ -3,7 +3,8 @@ import { BucketGranularity, DurationDayPoint } from '@OpsiMate/shared';
 import { useState } from 'react';
 import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { formatBucketTick, formatDurationMs } from '../analytics.utils';
-import { axisTick, ChartCard, tooltipStyle } from './chartTheme';
+import { axisTick, tooltipStyle } from './chartTheme.constants';
+import { ChartCard } from './chartTheme';
 
 // One line on the trend chart (e.g. a tag value, or the single headline series).
 export interface TrendSeries {

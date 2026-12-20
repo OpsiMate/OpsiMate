@@ -1,5 +1,5 @@
 import { ExternalLink } from 'lucide-react';
-import { integrationDefinitions, normalizeIntegration } from '../IntegrationAvatar';
+import { integrationDefinitions, normalizeIntegration } from '../IntegrationAvatar.utils';
 
 export interface AlertLinkIconProps {
 	icon?: string;

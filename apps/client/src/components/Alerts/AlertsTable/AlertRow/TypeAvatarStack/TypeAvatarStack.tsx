@@ -1,6 +1,7 @@
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { Alert } from '@OpsiMate/shared';
-import { getIntegrationLabel, IntegrationAvatar, resolveAlertIntegration } from '../../../IntegrationAvatar';
+import { IntegrationAvatar } from '../../../IntegrationAvatar';
+import { getIntegrationLabel, resolveAlertIntegration } from '../../../IntegrationAvatar.utils';
 
 export interface TypeAvatarStackProps {
 	alert: Alert;

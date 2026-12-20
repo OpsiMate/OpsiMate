@@ -1,5 +1,5 @@
 import { DashboardTimeRange, isQuickTimePreset, Logger } from '@OpsiMate/shared';
-import { DashboardState, TimeRange } from './DashboardContext';
+import type { DashboardState, TimeRange } from './DashboardContext.types';
 
 const logger = new Logger('DashboardContext.utils');
 

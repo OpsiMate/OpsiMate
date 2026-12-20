@@ -1,6 +1,7 @@
 import { WeekdayVolumePoint } from '@OpsiMate/shared';
 import { Bar, BarChart, CartesianGrid, Cell, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
-import { axisTick, ChartCard, tooltipStyle } from './chartTheme';
+import { axisTick, tooltipStyle } from './chartTheme.constants';
+import { ChartCard } from './chartTheme';
 
 const WEEKDAY_LABELS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 

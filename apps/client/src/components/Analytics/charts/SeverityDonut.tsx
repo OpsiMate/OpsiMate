@@ -1,7 +1,8 @@
 import { SeveritySlice } from '@OpsiMate/shared';
 import { Cell, Pie, PieChart, ResponsiveContainer, Tooltip } from 'recharts';
 import { SEVERITY_COLORS } from '../analytics.utils';
-import { ChartCard, tooltipStyle } from './chartTheme';
+import { tooltipStyle } from './chartTheme.constants';
+import { ChartCard } from './chartTheme';
 
 interface SeverityDonutProps {
 	data: SeveritySlice[];

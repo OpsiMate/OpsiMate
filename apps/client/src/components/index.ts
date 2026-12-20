@@ -22,7 +22,9 @@ export { default as ResetPasswordByEmailForm } from './ResetPasswordByEmailForm'
 export { default as ResetPasswordByEmailInvalid } from './ResetPasswordByEmailInvalid';
 export { default as ResetPasswordByEmailSuccess } from './ResetPasswordByEmailSuccess';
 export { ResetPasswordModal } from './ResetPasswordModal';
-export { ValidationFeedback, validationRules } from './ValidationFeedback';
+export { ValidationFeedback } from './ValidationFeedback';
+export { validationRules } from './ValidationFeedback.utils';
+export type { ValidationRule } from './ValidationFeedback.types';
 
 export * from './Profile';
 export * from './shared';

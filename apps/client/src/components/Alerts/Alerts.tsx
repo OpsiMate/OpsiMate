@@ -8,7 +8,7 @@ import {
 	DropdownMenuRadioItem,
 	DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import { useDashboard } from '@/context/DashboardContext';
+import { useDashboard } from '@/context/useDashboard';
 import { deserializeTimeRange, readLegacySeverityColors, serializeTimeRange } from '@/context/DashboardContext.utils';
 import { FilterChange, diffFilterChanges, splitOwnerPaneCounts } from './Alerts.utils';
 import { ViewNotice, ViewNoticeAction } from './ViewNotice';

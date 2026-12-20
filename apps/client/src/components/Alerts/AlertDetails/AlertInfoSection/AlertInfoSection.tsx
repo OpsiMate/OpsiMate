@@ -4,7 +4,8 @@ import { useSetAlertOwner, useSetResolvedAlertOwner } from '@/hooks/queries/aler
 import { useUsers } from '@/hooks/queries/users';
 import { Alert } from '@OpsiMate/shared';
 import { Sparkle } from 'lucide-react';
-import { IntegrationAvatar, resolveAlertIntegration } from '../../IntegrationAvatar';
+import { IntegrationAvatar } from '../../IntegrationAvatar';
+import { resolveAlertIntegration } from '../../IntegrationAvatar.utils';
 import { AlertLabelsPopover } from '../AlertLabelsPopover';
 import { AlertTeamPopover } from '../AlertTeamPopover';
 import { FixBadge } from '../../FixBadge';

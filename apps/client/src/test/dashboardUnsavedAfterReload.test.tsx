@@ -1,7 +1,8 @@
 import { act, renderHook } from '@testing-library/react';
 import { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
-import { DashboardProvider, DashboardState, useDashboard } from '@/context/DashboardContext';
+import { DashboardProvider, DashboardState } from '@/context/DashboardContext';
+import { useDashboard } from '@/context/useDashboard';
 import {
 	DASHBOARD_BASELINE_STORAGE_KEY,
 	DASHBOARD_STORAGE_KEY,

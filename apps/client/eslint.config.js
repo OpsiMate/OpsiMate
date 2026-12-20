@@ -45,7 +45,7 @@ export default tseslint.config(
 			'react-hooks/static-components': 'warn',
 			'react-hooks/purity': 'warn',
 
-			'react-refresh/only-export-components': ['warn', { allowConstantExport: true }],
+			'react-refresh/only-export-components': ['error', { allowConstantExport: true }],
 
 			// TypeScript rules
 			'@typescript-eslint/no-unused-vars': [
@@ -127,6 +127,14 @@ export default tseslint.config(
 			'max-lines-per-function': 'off',
 			'max-lines': 'off',
 			'max-nested-callbacks': 'off',
+		},
+	},
+	// Vendored shadcn/ui primitives export variants (and hooks like useSidebar) next to
+	// components by design; do not restructure them for Fast Refresh.
+	{
+		files: ['src/components/ui/**'],
+		rules: {
+			'react-refresh/only-export-components': 'off',
 		},
 	}
 );

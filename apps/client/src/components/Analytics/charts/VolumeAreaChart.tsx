@@ -1,7 +1,8 @@
 import { BucketGranularity, DayVolumePoint } from '@OpsiMate/shared';
 import { Area, CartesianGrid, ComposedChart, Line, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { formatBucketTick, SEVERITY_COLORS } from '../analytics.utils';
-import { axisTick, ChartCard, tooltipStyle } from './chartTheme';
+import { axisTick, tooltipStyle } from './chartTheme.constants';
+import { ChartCard } from './chartTheme';
 
 // Alert volume per bucket, stacked by severity, with resolutions overlaid as a dashed
 // line — the "are we keeping up" read at a glance.
