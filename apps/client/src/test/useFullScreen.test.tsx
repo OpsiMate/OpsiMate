@@ -165,6 +165,32 @@ describe('useFullScreen', () => {
 		expect(result.current.fullScreen).toBe(true);
 	});
 
+	test('disabling before the browser request settles still exits browser fullscreen once it does', async () => {
+		let settle: (() => void) | null = null;
+		requestFullscreen.mockImplementationOnce(
+			() =>
+				new Promise<void>((resolve) => {
+					settle = () => {
+						setBrowserFullscreen(true);
+						resolve();
+					};
+				})
+		);
+		const { result } = renderHook(() => useFullScreen());
+		act(() => result.current.toggleFullScreen());
+		// Disabled while the request is still pending: nothing to exit yet.
+		act(() => result.current.toggleFullScreen());
+		expect(result.current.fullScreen).toBe(false);
+		expect(exitFullscreen).not.toHaveBeenCalled();
+
+		await act(async () => {
+			settle?.();
+			await Promise.resolve();
+			await Promise.resolve();
+		});
+		expect(exitFullscreen).toHaveBeenCalledTimes(1);
+	});
+
 	test('a storage that throws even on read still lets the page render, with the mode off', () => {
 		const getItem = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
 			throw new DOMException('blocked', 'SecurityError');

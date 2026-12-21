@@ -19,11 +19,12 @@ export const FULL_SCREEN_STORAGE_KEY = 'opsimate-alerts-full-screen';
 // F toggles it from the keyboard, the way video players do — but never while typing:
 // a text field, a textarea, anything contentEditable, or any modifier held, is left alone.
 // Best effort: absent in some browsers/embeds, and the promise rejects when the gesture
-// does not qualify. Neither outcome is an error for the page layout.
-const requestBrowserFullscreen = (): void => {
+// does not qualify. Neither outcome is an error for the page layout. The settled
+// promise is returned so a disable can wait for a request still in flight.
+const requestBrowserFullscreen = (): Promise<void> => {
 	const request = document.documentElement.requestFullscreen as (() => Promise<void>) | undefined;
-	if (!request) return;
-	request.call(document.documentElement).catch((): void => undefined);
+	if (!request) return Promise.resolve();
+	return request.call(document.documentElement).catch((): void => undefined);
 };
 
 const exitBrowserFullscreen = (): void => {
@@ -67,11 +68,27 @@ export const useFullScreen = () => {
 		setFullScreen(next);
 	};
 
+	// The browser request still in flight, if any: an enable followed at once by a disable
+	// must not leave the browser in fullscreen with the mode off, so the disable waits for
+	// the request to settle and then exits if it went through.
+	const pendingRequest = useRef<Promise<void>>(Promise.resolve());
+
 	const toggleFullScreen = (): void => {
 		const next = !fullScreen;
 		apply(next);
-		if (next) requestBrowserFullscreen();
-		else if (document.fullscreenElement) exitBrowserFullscreen();
+		if (next) {
+			pendingRequest.current = requestBrowserFullscreen();
+			return;
+		}
+		// Already in browser fullscreen: leave it now. Otherwise a request may still be in
+		// flight; leave once it has settled, if it went through.
+		if (document.fullscreenElement) {
+			exitBrowserFullscreen();
+			return;
+		}
+		void pendingRequest.current.then(() => {
+			if (document.fullscreenElement) exitBrowserFullscreen();
+		});
 	};
 
 	const latest = useRef({ fullScreen, toggleFullScreen });
