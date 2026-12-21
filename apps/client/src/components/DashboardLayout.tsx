@@ -10,9 +10,12 @@ const SIDEBAR_COLLAPSED_STORAGE_KEY = 'sidebarCollapsed';
 
 interface DashboardLayoutProps {
 	children: React.ReactNode;
+	// Full screen: no navigation sidebar, no mobile header, no playground banner — the
+	// page's own content is all there is (the alerts page's wallboard mode).
+	fullScreen?: boolean;
 }
 
-export const DashboardLayout = ({ children }: DashboardLayoutProps) => {
+export const DashboardLayout = ({ children, fullScreen = false }: DashboardLayoutProps) => {
 	const [isSidebarCollapsed, setSidebarCollapsed] = useState(
 		() => localStorage.getItem(SIDEBAR_COLLAPSED_STORAGE_KEY) === 'true'
 	);
@@ -35,6 +38,14 @@ export const DashboardLayout = ({ children }: DashboardLayoutProps) => {
 		window.addEventListener('resize', handleResize);
 		return () => window.removeEventListener('resize', handleResize);
 	}, [isSidebarCollapsed]);
+
+	if (fullScreen) {
+		return (
+			<div className="flex flex-col h-screen">
+				<main className="h-full overflow-auto w-full bg-background">{children}</main>
+			</div>
+		);
+	}
 
 	return (
 		<div className="flex flex-col h-screen">

@@ -19,6 +19,20 @@ afterEach(() => {
 	}
 });
 
+describe('DashboardLayout full screen', () => {
+	test('renders only the page content: no sidebar, no sidebar toggle', () => {
+		render(
+			<DashboardLayout fullScreen>
+				<div data-testid="page">table</div>
+			</DashboardLayout>
+		);
+		expect(screen.getByTestId('page')).toBeInTheDocument();
+		expect(screen.queryByRole('button', { name: /sidebar/i })).not.toBeInTheDocument();
+		expect(screen.queryByRole('navigation')).not.toBeInTheDocument();
+		expect(screen.queryByText('OpsiMate')).not.toBeInTheDocument();
+	});
+});
+
 describe('DashboardLayout sidebar preference', () => {
 	test.each(['not json', 'false', null, '"yes"'])(
 		'renders expanded without throwing when the saved preference is %s',

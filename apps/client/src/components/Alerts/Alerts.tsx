@@ -49,6 +49,8 @@ import {
 	FoldHorizontal,
 	Filter,
 	LayoutList,
+	Maximize2,
+	Minimize2,
 	Palette,
 	Search,
 	WrapText,
@@ -87,6 +89,7 @@ import {
 	useColumnManagement,
 	useExpandRows,
 	useFilterPanelCollapsed,
+	useFullScreen,
 	useIncidentActions,
 } from './hooks';
 
@@ -422,6 +425,8 @@ const Alerts = () => {
 	const { splitByAssignment, severityColors } = dashboardState;
 	const { expandRows, toggleExpandRows } = useExpandRows();
 	const { filterPanelCollapsed, toggleFilterPanelCollapsed } = useFilterPanelCollapsed();
+	// Full screen: the toolbar and the table (and the details panel) are all that's left.
+	const { fullScreen, toggleFullScreen } = useFullScreen();
 
 	const allAlerts = useMemo(() => [...alerts, ...resolvedAlerts], [alerts, resolvedAlerts]);
 	// Members of an open incident resolve to alert objects through this (loaded rows
@@ -1368,7 +1373,7 @@ const Alerts = () => {
 		[activeTotal, resolvedTotal, hasStatusFilter, statusAwareActiveCount]
 	);
 	return (
-		<DashboardLayout>
+		<DashboardLayout fullScreen={fullScreen}>
 			<DndContext
 				sensors={alertDrag.sensors}
 				collisionDetection={(args) => preferSpecificTargets(pointerWithin(args))}
@@ -1377,52 +1382,63 @@ const Alerts = () => {
 				onDragCancel={alertDrag.onDragCancel}
 			>
 				<div className="flex h-full">
-					<FilterSidebar collapsed={filterPanelCollapsed} onToggle={toggleFilterPanelCollapsed}>
-						<AlertsFilterPanel
-							alerts={currentAlertData}
-							serverFacets={
-								activeTab === AlertTab.Active
-									? activeFacets.data
-									: activeTab === AlertTab.Resolved
-										? resolvedFacets.data
-										: mergeFacetsResponses(suspendedActiveFacets.data, resolvedFacets.data)
-							}
-							filters={dashboardState.filters}
-							onFilterChange={handleFilterChange}
-							collapsed={filterPanelCollapsed}
-							tagKeys={tagKeys}
-							hideStatusFilter={activeTab !== AlertTab.Active}
-						/>
-					</FilterSidebar>
+					{/* Filters stay applied in full screen; only the panel goes. */}
+					{!fullScreen && (
+						<FilterSidebar collapsed={filterPanelCollapsed} onToggle={toggleFilterPanelCollapsed}>
+							<AlertsFilterPanel
+								alerts={currentAlertData}
+								serverFacets={
+									activeTab === AlertTab.Active
+										? activeFacets.data
+										: activeTab === AlertTab.Resolved
+											? resolvedFacets.data
+											: mergeFacetsResponses(suspendedActiveFacets.data, resolvedFacets.data)
+								}
+								filters={dashboardState.filters}
+								onFilterChange={handleFilterChange}
+								collapsed={filterPanelCollapsed}
+								tagKeys={tagKeys}
+								hideStatusFilter={activeTab !== AlertTab.Active}
+							/>
+						</FilterSidebar>
+					)}
 
 					<div className="flex-1 flex min-h-0 overflow-hidden">
-						<div className={cn('flex flex-col p-4 min-h-0 transition-all duration-300', 'flex-1 min-w-0')}>
-							<div className="shrink-0 mb-4">
-								<DashboardHeader
-									dashboardName={dashboardState.name}
-									onDashboardNameChange={(name) => updateDashboardField('name', name)}
-									onDashboardNameBlur={() => {
-										// Not while Save as is opening: the blur-save writes the WHOLE view
-										// over the source dashboard, the one write Save as promises not to
-										// make. The typed name reaches the dialog's own Name field instead.
-										if (showSaveAs) return;
-										if (dashboardState.name && dashboardState.name !== initialState.name) {
-											handleSaveDashboard();
-										}
-									}}
-									isDirty={isDirty}
-									onSave={handleSaveDashboard}
-									onSaveAs={dashboardState.id ? () => setShowSaveAs(true) : undefined}
-									onSettingsClick={() => setShowDashboardSettings(true)}
-									isRefreshing={isRefreshing}
-									onRefresh={handleManualRefresh}
-									dashboards={dashboards}
-									onDashboardSelect={handleDashboardSelect}
-									onNewDashboard={handleNewDashboard}
-									isDraft={!dashboardState.id}
-								/>
+						<div
+							className={cn(
+								'flex flex-col min-h-0 transition-all duration-300',
+								'flex-1 min-w-0',
+								fullScreen ? 'p-2' : 'p-4'
+							)}
+						>
+							<div className={cn('shrink-0', fullScreen ? 'mb-2' : 'mb-4')}>
+								{!fullScreen && (
+									<DashboardHeader
+										dashboardName={dashboardState.name}
+										onDashboardNameChange={(name) => updateDashboardField('name', name)}
+										onDashboardNameBlur={() => {
+											// Not while Save as is opening: the blur-save writes the WHOLE view
+											// over the source dashboard, the one write Save as promises not to
+											// make. The typed name reaches the dialog's own Name field instead.
+											if (showSaveAs) return;
+											if (dashboardState.name && dashboardState.name !== initialState.name) {
+												handleSaveDashboard();
+											}
+										}}
+										isDirty={isDirty}
+										onSave={handleSaveDashboard}
+										onSaveAs={dashboardState.id ? () => setShowSaveAs(true) : undefined}
+										onSettingsClick={() => setShowDashboardSettings(true)}
+										isRefreshing={isRefreshing}
+										onRefresh={handleManualRefresh}
+										dashboards={dashboards}
+										onDashboardSelect={handleDashboardSelect}
+										onNewDashboard={handleNewDashboard}
+										isDraft={!dashboardState.id}
+									/>
+								)}
 
-								<div className="mt-3 flex flex-wrap items-center gap-4">
+								<div className={cn('flex flex-wrap items-center gap-4', !fullScreen && 'mt-3')}>
 									<DropdownMenu>
 										<DropdownMenuTrigger asChild>
 											<Button
@@ -1593,6 +1609,31 @@ const Alerts = () => {
 										value={dashboardState.timeRange ?? createEmptyTimeRange()}
 										onChange={(range) => updateDashboardField('timeRange', range)}
 									/>
+
+									{/* Full screen for a NOC wallboard: navigation, dashboard header and
+									    filter panel go; the toolbar, the table and the details panel stay.
+									    The browser's own fullscreen is requested too, so Esc brings
+									    everything back at once. */}
+									<Button
+										variant={fullScreen ? 'default' : 'outline'}
+										size="sm"
+										onClick={toggleFullScreen}
+										className="gap-1.5 shrink-0"
+										title={
+											fullScreen
+												? 'Exit full screen (Esc)'
+												: 'Full screen: only the toolbar and the table, for a wallboard'
+										}
+										aria-pressed={fullScreen}
+										aria-label={fullScreen ? 'Exit full screen' : 'Full screen'}
+									>
+										{fullScreen ? (
+											<Minimize2 className="h-4 w-4" />
+										) : (
+											<Maximize2 className="h-4 w-4" />
+										)}
+										<span className="hidden lg:inline">Full screen</span>
+									</Button>
 								</div>
 							</div>
 
