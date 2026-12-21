@@ -1,7 +1,14 @@
 import { describe, expect, test } from 'vitest';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { looksLikeJson, renderJsonTemplate, validateJsonTemplate } from '@OpsiMate/shared';
+import {
+	looksLikeJson,
+	parseJsonTemplate,
+	RawPlaceholder,
+	renderJsonTemplate,
+	serializeJsonTemplate,
+	validateJsonTemplate,
+} from '@OpsiMate/shared';
 import { buildAlertContext, executeAction, ExecutableAction, renderHttpBody } from '../src/bl/actions/actionExecutor';
 
 // The JSON body template of an HTTP action: whatever an alert's fields contain — quotes,
@@ -131,5 +138,102 @@ describe('over the wire', () => {
 			server.closeAllConnections();
 			await new Promise<void>((resolve) => server.close(() => resolve()));
 		}
+	});
+});
+
+interface ParsedTemplateObject {
+	title: string;
+	count: RawPlaceholder;
+	tags: Array<string | RawPlaceholder>;
+	nested: ParsedTemplateNested;
+}
+
+interface ParsedTemplateNested {
+	enabled: boolean;
+	retries: number;
+	note: string | null;
+}
+
+describe('parseJsonTemplate', () => {
+	test('parses plain JSON values and keeps placeholders inside strings', () => {
+		expect(parseJsonTemplate('"hello"')).toBe('hello');
+		expect(parseJsonTemplate('"Alert {{name}} is {{status}}"')).toBe('Alert {{name}} is {{status}}');
+		expect(parseJsonTemplate('{"{{label.env}}_env":true}')).toEqual({ '{{label.env}}_env': true });
+	});
+
+	test('turns bare placeholders into RawPlaceholder instances across objects and arrays', () => {
+		const parsed = parseJsonTemplate(
+			'{"title":"{{name}}","count":{{count}},"tags":["prod",{{env}}],"nested":{"enabled":true,"retries":2,"note":null}}'
+		) as ParsedTemplateObject;
+
+		expect(parsed.title).toBe('{{name}}');
+		expect(parsed.count).toBeInstanceOf(RawPlaceholder);
+		expect(parsed.count.key).toBe('count');
+		expect(parsed.tags[0]).toBe('prod');
+		expect(parsed.tags[1]).toBeInstanceOf(RawPlaceholder);
+		expect((parsed.tags[1] as RawPlaceholder).key).toBe('env');
+		expect(parsed.nested).toEqual({ enabled: true, retries: 2, note: null });
+	});
+
+	test('throws when the template is not valid JSON', () => {
+		expect(() => parseJsonTemplate('not json {{id}}')).toThrow();
+	});
+});
+
+interface NestedMetaFixture {
+	region: string;
+	count: RawPlaceholder;
+	flags: boolean[];
+}
+
+interface NestedObjectFixture {
+	service: string;
+	message: string;
+	meta: NestedMetaFixture;
+}
+
+interface CompactFixture {
+	id: string;
+	count: RawPlaceholder;
+}
+
+describe('serializeJsonTemplate', () => {
+	test('round-trips a plain string through parseJsonTemplate', () => {
+		const input = 'plain string with "quotes" and \\backslash';
+		const serialized = serializeJsonTemplate(input);
+
+		expect(serialized).toBe(JSON.stringify(input));
+		expect(parseJsonTemplate(serialized)).toEqual(input);
+	});
+
+	test('round-trips a placeholder inside a string through parseJsonTemplate', () => {
+		const input = 'Alert {{name}} is {{status}}';
+		const serialized = serializeJsonTemplate(input);
+
+		expect(serialized).toBe('"Alert {{name}} is {{status}}"');
+		expect(parseJsonTemplate(serialized)).toEqual(input);
+	});
+
+	test('round-trips a nested object with placeholders and RawPlaceholder values', () => {
+		const input: NestedObjectFixture = {
+			service: 'api-gateway',
+			message: 'Host {{host}} reported {{summary}}',
+			meta: {
+				region: 'us-east-1',
+				count: new RawPlaceholder('label.count'),
+				flags: [true, false],
+			},
+		};
+		const serialized = serializeJsonTemplate(input);
+
+		expect(serialized).toContain('"count": {{label.count}}');
+		expect(parseJsonTemplate(serialized)).toEqual(input);
+	});
+
+	test('respects the pretty flag for formatting', () => {
+		const input: CompactFixture = { id: 'a-1', count: new RawPlaceholder('count') };
+
+		expect(serializeJsonTemplate(input)).toBe('{\n  "id": "a-1",\n  "count": {{count}}\n}');
+		expect(serializeJsonTemplate(input, false)).toBe('{"id":"a-1","count":{{count}}}');
 	});
 });
