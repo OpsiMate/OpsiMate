@@ -1,6 +1,7 @@
 import { DashboardLayout } from '@/components/DashboardLayout';
 import { FilterSidebar } from '@/components/shared';
 import { Button } from '@/components/ui/button';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import {
 	DropdownMenu,
 	DropdownMenuContent,
@@ -1612,28 +1613,36 @@ const Alerts = () => {
 
 									{/* Full screen for a NOC wallboard: navigation, dashboard header and
 									    filter panel go; the toolbar, the table and the details panel stay.
-									    The browser's own fullscreen is requested too, so Esc brings
-									    everything back at once. */}
-									<Button
-										variant={fullScreen ? 'default' : 'outline'}
-										size="sm"
-										onClick={toggleFullScreen}
-										className="gap-1.5 shrink-0"
-										title={
-											fullScreen
-												? 'Exit full screen (Esc)'
-												: 'Full screen: only the toolbar and the table, for a wallboard'
-										}
-										aria-pressed={fullScreen}
-										aria-label={fullScreen ? 'Exit full screen' : 'Full screen'}
-									>
-										{fullScreen ? (
-											<Minimize2 className="h-4 w-4" />
-										) : (
-											<Maximize2 className="h-4 w-4" />
-										)}
-										<span className="hidden lg:inline">Full screen</span>
-									</Button>
+									    Not one more labelled button in the row — a quiet icon at the edge,
+									    where a window's own controls sit, with F as the shortcut and Esc
+									    (the browser's own fullscreen exit) as the way back. */}
+									<Tooltip>
+										<TooltipTrigger asChild>
+											<Button
+												variant="ghost"
+												size="icon"
+												onClick={toggleFullScreen}
+												className={cn(
+													'ml-auto h-8 w-8 shrink-0 rounded-md text-muted-foreground hover:bg-muted hover:text-foreground',
+													fullScreen && 'text-foreground'
+												)}
+												aria-pressed={fullScreen}
+												aria-label={fullScreen ? 'Exit full screen' : 'Full screen'}
+											>
+												{fullScreen ? (
+													<Minimize2 className="h-4 w-4" />
+												) : (
+													<Maximize2 className="h-4 w-4" />
+												)}
+											</Button>
+										</TooltipTrigger>
+										<TooltipContent side="bottom" className="flex items-center gap-2">
+											{fullScreen ? 'Exit full screen' : 'Full screen'}
+											<kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+												{fullScreen ? 'Esc' : 'F'}
+											</kbd>
+										</TooltipContent>
+									</Tooltip>
 								</div>
 							</div>
 

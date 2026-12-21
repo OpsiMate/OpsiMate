@@ -74,6 +74,46 @@ describe('useFullScreen', () => {
 		expect(localStorage.getItem(FULL_SCREEN_STORAGE_KEY)).toBe('false');
 	});
 
+	test('F toggles it, except while typing or with a modifier held', () => {
+		const { result } = renderHook(() => useFullScreen());
+		const press = (target: EventTarget, init: KeyboardEventInit = {}) =>
+			act(() => {
+				target.dispatchEvent(new KeyboardEvent('keydown', { key: 'f', bubbles: true, ...init }));
+			});
+
+		press(document.body);
+		expect(result.current.fullScreen).toBe(true);
+		press(document.body);
+		expect(result.current.fullScreen).toBe(false);
+
+		const input = document.createElement('input');
+		document.body.appendChild(input);
+		press(input);
+		expect(result.current.fullScreen).toBe(false);
+		input.remove();
+
+		const editable = document.createElement('div');
+		Object.defineProperty(editable, 'isContentEditable', { value: true });
+		document.body.appendChild(editable);
+		press(editable);
+		expect(result.current.fullScreen).toBe(false);
+		editable.remove();
+
+		const dialog = document.createElement('div');
+		dialog.setAttribute('role', 'dialog');
+		const inside = document.createElement('button');
+		dialog.appendChild(inside);
+		document.body.appendChild(dialog);
+		press(inside);
+		expect(result.current.fullScreen).toBe(false);
+		dialog.remove();
+
+		press(document.body, { metaKey: true });
+		press(document.body, { ctrlKey: true });
+		press(document.body, { shiftKey: true, key: 'F' });
+		expect(result.current.fullScreen).toBe(false);
+	});
+
 	test('works where the browser refuses or lacks the Fullscreen API', () => {
 		Object.defineProperty(document.documentElement, 'requestFullscreen', { configurable: true, value: undefined });
 		const { result } = renderHook(() => useFullScreen());
