@@ -44,7 +44,12 @@ export const useFullScreen = () => {
 	const [fullScreen, setFullScreen] = useState(() => localStorage.getItem(FULL_SCREEN_STORAGE_KEY) === 'true');
 
 	const apply = (next: boolean) => {
-		localStorage.setItem(FULL_SCREEN_STORAGE_KEY, String(next));
+		// The preference is a convenience; a full or blocked storage must not stop the toggle.
+		try {
+			localStorage.setItem(FULL_SCREEN_STORAGE_KEY, String(next));
+		} catch {
+			// remembered next time, if storage allows
+		}
 		setFullScreen(next);
 	};
 
@@ -64,15 +69,24 @@ export const useFullScreen = () => {
 		return () => document.removeEventListener('fullscreenchange', onFullscreenChange);
 	}, [fullScreen]);
 
-	const latestToggle = useRef(toggleFullScreen);
-	latestToggle.current = toggleFullScreen;
+	const latest = useRef({ fullScreen, toggleFullScreen });
+	latest.current = { fullScreen, toggleFullScreen };
 	useEffect(() => {
 		const onKeyDown = (event: KeyboardEvent) => {
-			if (event.key !== 'f' && event.key !== 'F') return;
-			if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
 			if (event.defaultPrevented || event.repeat || isTyping(event.target)) return;
-			event.preventDefault();
-			latestToggle.current();
+			if (event.key === 'f' || event.key === 'F') {
+				if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+				event.preventDefault();
+				latest.current.toggleFullScreen();
+				return;
+			}
+			// Esc: while the browser is in fullscreen it handles the key itself and the
+			// fullscreenchange listener follows; when the layout is in this mode on its own
+			// (restored after a reload, or the browser refused), Esc has to work too — the
+			// hint promises it. Not with a dialog or menu open: Esc is theirs (isTyping).
+			if (event.key === 'Escape' && latest.current.fullScreen && !document.fullscreenElement) {
+				latest.current.toggleFullScreen();
+			}
 		};
 		document.addEventListener('keydown', onKeyDown);
 		return () => document.removeEventListener('keydown', onKeyDown);

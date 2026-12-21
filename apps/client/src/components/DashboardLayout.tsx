@@ -39,78 +39,81 @@ export const DashboardLayout = ({ children, fullScreen = false }: DashboardLayou
 		return () => window.removeEventListener('resize', handleResize);
 	}, [isSidebarCollapsed]);
 
-	if (fullScreen) {
-		return (
-			<div className="flex flex-col h-screen">
-				<main className="h-full overflow-auto w-full bg-background">{children}</main>
-			</div>
-		);
-	}
-
 	return (
+		// One tree for both modes: in full screen the chrome is left out with conditionals
+		// that keep every sibling's position, so the page content (`children`) stays mounted
+		// across a toggle and keeps its state — an unsent comment, the open details tab.
 		<div className="flex flex-col h-screen">
-			{showPlaygroundBanner && <PlaygroundBanner />}
+			{!fullScreen && showPlaygroundBanner && <PlaygroundBanner />}
 			{/* Mobile Header */}
-			<div className="md:hidden flex items-center justify-between p-4 border-b border-border">
-				<Button
-					variant="ghost"
-					size="icon"
-					onClick={() => setMobileSidebarOpen(true)}
-					className="h-9 w-9 rounded-md"
-				>
-					<Menu className="h-5 w-5" />
-					<span className="sr-only">Toggle Menu</span>
-				</Button>
-				<h1 className="text-lg font-semibold text-foreground">OpsiMate</h1>
-			</div>
+			{!fullScreen && (
+				<div className="md:hidden flex items-center justify-between p-4 border-b border-border">
+					<Button
+						variant="ghost"
+						size="icon"
+						onClick={() => setMobileSidebarOpen(true)}
+						className="h-9 w-9 rounded-md"
+					>
+						<Menu className="h-5 w-5" />
+						<span className="sr-only">Toggle Menu</span>
+					</Button>
+					<h1 className="text-lg font-semibold text-foreground">OpsiMate</h1>
+				</div>
+			)}
 
 			{/* Mobile Sidebar (Overlay) */}
-			<div
-				className={`md:hidden fixed inset-0 z-40 bg-black/40 transition-opacity duration-200 ${mobileSidebarOpen ? 'opacity-100' : 'opacity-0 pointer-events-none'}`}
-				onClick={() => setMobileSidebarOpen(false)}
-			>
+			{!fullScreen && (
 				<div
-					className={`fixed left-0 top-0 h-full z-50 bg-card w-72 shadow-xl transition-transform duration-200 ${mobileSidebarOpen ? 'translate-x-0' : '-translate-x-full'}`}
-					onClick={(e) => e.stopPropagation()}
+					className={`md:hidden fixed inset-0 z-40 bg-black/40 transition-opacity duration-200 ${mobileSidebarOpen ? 'opacity-100' : 'opacity-0 pointer-events-none'}`}
+					onClick={() => setMobileSidebarOpen(false)}
 				>
-					<LeftSidebar collapsed={false} />
-					<button
-						className="absolute top-4 right-4 p-1.5 rounded-full hover:bg-muted transition-colors"
-						onClick={() => setMobileSidebarOpen(false)}
-						aria-label="Close sidebar"
+					<div
+						className={`fixed left-0 top-0 h-full z-50 bg-card w-72 shadow-xl transition-transform duration-200 ${mobileSidebarOpen ? 'translate-x-0' : '-translate-x-full'}`}
+						onClick={(e) => e.stopPropagation()}
 					>
-						<X className="h-5 w-5" />
-					</button>
+						<LeftSidebar collapsed={false} />
+						<button
+							className="absolute top-4 right-4 p-1.5 rounded-full hover:bg-muted transition-colors"
+							onClick={() => setMobileSidebarOpen(false)}
+							aria-label="Close sidebar"
+						>
+							<X className="h-5 w-5" />
+						</button>
+					</div>
 				</div>
-			</div>
+			)}
 
 			{/* Main Content Area */}
 			<div className="flex flex-1 overflow-hidden">
 				{/* Desktop Sidebar */}
-				<div
-					className={cn(
-						'bg-background border-r border-border transition-all duration-300 ease-in-out hidden md:block',
-						isSidebarCollapsed ? 'w-[70px]' : 'w-[207px]'
-					)}
-				>
-					<LeftSidebar collapsed={isSidebarCollapsed} />
-				</div>
+				{!fullScreen && (
+					<div
+						className={cn(
+							'bg-background border-r border-border transition-all duration-300 ease-in-out hidden md:block',
+							isSidebarCollapsed ? 'w-[70px]' : 'w-[207px]'
+						)}
+					>
+						<LeftSidebar collapsed={isSidebarCollapsed} />
+					</div>
+				)}
 
 				<div className="flex-1 min-w-0 relative bg-background w-full">
 					{/* Desktop Sidebar Toggle Button */}
-					<Button
-						onClick={() => setSidebarCollapsed(!isSidebarCollapsed)}
-						variant="ghost"
-						size="icon"
-						aria-label={isSidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-						className="z-10 absolute top-1/2 -left-4 -translate-y-1/2 border bg-background hover:bg-muted rounded-full h-8 w-8 hidden md:flex items-center justify-center p-0! text-foreground"
-					>
-						{isSidebarCollapsed ? (
-							<ChevronRight className="h-4 w-4" />
-						) : (
-							<ChevronLeft className="h-4 w-4" />
-						)}
-					</Button>
+					{!fullScreen && (
+						<Button
+							onClick={() => setSidebarCollapsed(!isSidebarCollapsed)}
+							variant="ghost"
+							size="icon"
+							aria-label={isSidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+							className="z-10 absolute top-1/2 -left-4 -translate-y-1/2 border bg-background hover:bg-muted rounded-full h-8 w-8 hidden md:flex items-center justify-center p-0! text-foreground"
+						>
+							{isSidebarCollapsed ? (
+								<ChevronRight className="h-4 w-4" />
+							) : (
+								<ChevronLeft className="h-4 w-4" />
+							)}
+						</Button>
+					)}
 					<main className="h-full overflow-auto w-full">{children}</main>
 				</div>
 			</div>

@@ -114,6 +114,51 @@ describe('useFullScreen', () => {
 		expect(result.current.fullScreen).toBe(false);
 	});
 
+	test('Esc leaves the mode when the browser is not in fullscreen (after a reload, or a refused request)', () => {
+		localStorage.setItem(FULL_SCREEN_STORAGE_KEY, 'true');
+		const { result } = renderHook(() => useFullScreen());
+		expect(result.current.fullScreen).toBe(true);
+
+		// With a dialog open, Esc belongs to the dialog.
+		const dialog = document.createElement('div');
+		dialog.setAttribute('role', 'dialog');
+		const inside = document.createElement('button');
+		dialog.appendChild(inside);
+		document.body.appendChild(dialog);
+		act(() => {
+			inside.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+		});
+		expect(result.current.fullScreen).toBe(true);
+		dialog.remove();
+
+		act(() => {
+			document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+		});
+		expect(result.current.fullScreen).toBe(false);
+		expect(exitFullscreen).not.toHaveBeenCalled();
+
+		// While the browser IS in fullscreen, Esc is the browser's: the hook waits for
+		// fullscreenchange instead of toggling on its own.
+		act(() => result.current.toggleFullScreen());
+		setBrowserFullscreen(true);
+		act(() => {
+			document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+		});
+		expect(result.current.fullScreen).toBe(true);
+	});
+
+	test('a full or blocked storage does not stop the toggle', () => {
+		const setItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+			throw new DOMException('quota', 'QuotaExceededError');
+		});
+		const { result } = renderHook(() => useFullScreen());
+		act(() => result.current.toggleFullScreen());
+		expect(result.current.fullScreen).toBe(true);
+		act(() => result.current.toggleFullScreen());
+		expect(result.current.fullScreen).toBe(false);
+		setItem.mockRestore();
+	});
+
 	test('works where the browser refuses or lacks the Fullscreen API', () => {
 		Object.defineProperty(document.documentElement, 'requestFullscreen', { configurable: true, value: undefined });
 		const { result } = renderHook(() => useFullScreen());
