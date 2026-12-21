@@ -47,6 +47,7 @@ import {
 	ChevronDown,
 	Download,
 	Filter,
+	FoldHorizontal,
 	LayoutList,
 	Maximize2,
 	Minimize2,
@@ -1561,8 +1562,27 @@ const Alerts = () => {
 											}
 											expandRows={expandRows}
 											onToggleExpandRows={toggleExpandRows}
-											onFitColumns={fitAllColumns}
 										/>
+
+										{/* One click: every visible column takes the width of its widest loaded
+										    value (Summary stays flexible). Measured over the rows the table shows —
+										    both panes in the split view — and saved as manual widths, so the Save
+										    icon lights up and "Reset column widths" undoes it. A frequent action,
+										    so it stays out of the Display menu as its own icon. */}
+										<Tooltip>
+											<TooltipTrigger asChild>
+												<Button
+													variant="ghost"
+													size="icon"
+													onClick={fitAllColumns}
+													className="h-8 w-8 shrink-0 rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
+													aria-label="Fit columns to content"
+												>
+													<FoldHorizontal className="h-4 w-4" />
+												</Button>
+											</TooltipTrigger>
+											<TooltipContent side="bottom">Fit columns to content</TooltipContent>
+										</Tooltip>
 
 										{/* The export follows the tab the user is on; the tooltip names both the
 										    scope and its limit (loaded rows only, and how many matching alerts

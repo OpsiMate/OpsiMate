@@ -2,8 +2,9 @@ import { AlertsDisplayMenu } from '@/components/Alerts/AlertsDisplayMenu';
 import { describe, expect, test, vi } from 'vitest';
 import { fireEvent, render, screen } from './test-utils';
 
-// The toolbar's Display menu: the view toggles that used to be three buttons, plus Fit
-// columns. Toggles keep the menu open (people set several at once); Fit closes it.
+// The toolbar's Display menu: the view toggles that used to be three buttons. Toggles
+// keep the menu open (people set several at once). Fit columns is a frequent one-shot
+// action and lives on the toolbar as its own icon, not in here.
 
 const renderMenu = (overrides: Partial<Parameters<typeof AlertsDisplayMenu>[0]> = {}) => {
 	const props = {
@@ -13,7 +14,6 @@ const renderMenu = (overrides: Partial<Parameters<typeof AlertsDisplayMenu>[0]> 
 		onToggleSeverityColors: vi.fn(),
 		expandRows: false,
 		onToggleExpandRows: vi.fn(),
-		onFitColumns: vi.fn(),
 		...overrides,
 	};
 	render(<AlertsDisplayMenu {...props} />);
@@ -28,13 +28,13 @@ const open = () => {
 };
 
 describe('AlertsDisplayMenu', () => {
-	test('lists the three toggles and Fit columns, with the current state', () => {
+	test('lists the three toggles with their current state, and nothing else', () => {
 		renderMenu({ severityColors: true });
 		open();
 		expect(screen.getByRole('menuitemcheckbox', { name: 'Split by owner' })).not.toBeChecked();
 		expect(screen.getByRole('menuitemcheckbox', { name: 'Severity colors' })).toBeChecked();
 		expect(screen.getByRole('menuitemcheckbox', { name: 'Expand rows' })).not.toBeChecked();
-		expect(screen.getByRole('menuitem', { name: 'Fit columns to content' })).toBeInTheDocument();
+		expect(screen.queryByRole('menuitem')).not.toBeInTheDocument();
 	});
 
 	test('the trigger says how many toggles are on', () => {
@@ -42,16 +42,16 @@ describe('AlertsDisplayMenu', () => {
 		expect(screen.getByRole('button', { name: 'Display options, 2 on' })).toHaveTextContent('2');
 	});
 
-	test('a toggle calls its handler and keeps the menu open; Fit calls its handler and closes', () => {
+	test('a toggle calls its handler and keeps the menu open for the next one', () => {
 		const props = renderMenu();
 		open();
 		fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'Expand rows' }));
 		expect(props.onToggleExpandRows).toHaveBeenCalledTimes(1);
 		expect(screen.getByRole('menu')).toBeInTheDocument();
 
-		fireEvent.click(screen.getByRole('menuitem', { name: 'Fit columns to content' }));
-		expect(props.onFitColumns).toHaveBeenCalledTimes(1);
-		expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+		fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'Severity colors' }));
+		expect(props.onToggleSeverityColors).toHaveBeenCalledTimes(1);
+		expect(screen.getByRole('menu')).toBeInTheDocument();
 	});
 
 	test('Split by owner is offered only where the parent offers it', () => {

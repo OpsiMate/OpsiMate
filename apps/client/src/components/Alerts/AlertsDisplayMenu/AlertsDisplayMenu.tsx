@@ -3,13 +3,10 @@ import {
 	DropdownMenu,
 	DropdownMenuCheckboxItem,
 	DropdownMenuContent,
-	DropdownMenuItem,
 	DropdownMenuLabel,
-	DropdownMenuSeparator,
 	DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import { cn } from '@/lib/utils';
-import { Columns2, FoldHorizontal, Palette, SlidersHorizontal, WrapText } from 'lucide-react';
+import { Columns2, Palette, SlidersHorizontal, WrapText } from 'lucide-react';
 
 export interface AlertsDisplayMenuProps {
 	// Offered only where the split applies (the Active view); undefined hides the item.
@@ -19,14 +16,14 @@ export interface AlertsDisplayMenuProps {
 	onToggleSeverityColors: () => void;
 	expandRows: boolean;
 	onToggleExpandRows: () => void;
-	onFitColumns: () => void;
 }
 
 // How the table is shown, in one menu: the three view toggles that used to be three
-// toolbar buttons, and the one-shot "fit columns". What the table shows (view, search,
-// time, silenced) stays out on the toolbar — those are the questions a NOC asks all day;
-// these are set once and left. The trigger carries how many toggles are on, so a saved
-// view's "severity colors + split" is visible without opening the menu.
+// toolbar buttons. What the table shows (view, search, time, silenced) stays out on the
+// toolbar — those are the questions a NOC asks all day; these are set once and left.
+// One-shot actions (fit columns, export) are not settings and stay out too. The trigger
+// carries how many toggles are on, so a saved view's "severity colors + split" is
+// visible without opening the menu.
 export const AlertsDisplayMenu = ({
 	splitByOwner,
 	onToggleSplitByOwner,
@@ -34,7 +31,6 @@ export const AlertsDisplayMenu = ({
 	onToggleSeverityColors,
 	expandRows,
 	onToggleExpandRows,
-	onFitColumns,
 }: AlertsDisplayMenuProps) => {
 	const offersSplit = splitByOwner !== undefined && onToggleSplitByOwner !== undefined;
 	const onCount = [offersSplit && splitByOwner, severityColors, expandRows].filter(Boolean).length;
@@ -92,11 +88,6 @@ export const AlertsDisplayMenu = ({
 					<WrapText className="h-4 w-4 text-muted-foreground" />
 					<span className="flex-1">Expand rows</span>
 				</DropdownMenuCheckboxItem>
-				<DropdownMenuSeparator />
-				<DropdownMenuItem onSelect={onFitColumns} className={cn('gap-2')}>
-					<FoldHorizontal className="h-4 w-4 text-muted-foreground" />
-					<span className="flex-1">Fit columns to content</span>
-				</DropdownMenuItem>
 			</DropdownMenuContent>
 		</DropdownMenu>
 	);
