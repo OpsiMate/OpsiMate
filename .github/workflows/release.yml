@@ -196,7 +196,7 @@ jobs:
           done
 
       - name: Update Release Draft
-        uses: release-drafter/release-drafter@v7
+        uses: release-drafter/release-drafter@v8
         with:
           config-name: release-drafter.yml
           # The drafter's templates always say "next patch", but the version job
