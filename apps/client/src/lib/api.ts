@@ -40,6 +40,7 @@ import {
 	CreateIncidentPayload,
 	Incident,
 	IncidentSummary,
+	UndoIncidentResult,
 	UpdateIncidentPayload,
 	UpdateAiConfig,
 	AlertAnalytics,
@@ -560,6 +561,7 @@ export const incidentsApi = {
 	removeIncidentAlerts: (id: number, alertIds: string[]) =>
 		apiRequest<RemoveIncidentAlertsResult>(`/incidents/${id}/alerts/remove`, 'POST', { alertIds }),
 	deleteIncident: (id: number) => apiRequest<void>(`/incidents/${id}`, 'DELETE'),
+	undoIncidentAction: (undoToken: string) => apiRequest<UndoIncidentResult>('/incidents/undo', 'POST', { undoToken }),
 };
 
 export type OncallTeamPayload = {
