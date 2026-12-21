@@ -39,7 +39,8 @@ export const IncidentPanel = ({
 	const unloadedCount = incident.alertIds.length - members.length;
 	// Same hook (and saved width) as the alert details panel: the two are exclusive and
 	// swap in place, so they must not jump in width when one replaces the other.
-	const { width, panelRef, startResizing, resetWidth } = useResizablePanelWidth();
+	const { width, minWidth, maxWidth, panelRef, startResizing, resetWidth, onKeyDown } =
+		useResizablePanelWidth();
 
 	return (
 		<div
@@ -51,6 +52,10 @@ export const IncidentPanel = ({
 			<PanelResizeHandle
 				onPointerDown={startResizing}
 				onDoubleClick={resetWidth}
+				onKeyDown={onKeyDown}
+				valueNow={width}
+				valueMin={minWidth}
+				valueMax={maxWidth}
 				ariaLabel="Resize incident panel"
 			/>
 			<div className="px-4 py-3 shrink-0 flex items-center justify-between border-b">
