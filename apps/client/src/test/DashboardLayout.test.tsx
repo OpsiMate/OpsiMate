@@ -1,6 +1,13 @@
+import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { DashboardLayout } from '@/components/DashboardLayout';
 import { fireEvent, render, screen } from './test-utils';
+
+// Stands in for the alerts page: local state that must survive a full-screen toggle.
+const Draft = () => {
+	const [text, setText] = useState('');
+	return <input aria-label="Draft" value={text} onChange={(e) => setText(e.target.value)} />;
+};
 
 let originalSidebarCollapsed: string | null;
 
@@ -17,6 +24,45 @@ afterEach(() => {
 	} else {
 		localStorage.setItem('sidebarCollapsed', originalSidebarCollapsed);
 	}
+});
+
+describe('DashboardLayout full screen', () => {
+	test('renders only the page content: no sidebar, no sidebar toggle', () => {
+		render(
+			<DashboardLayout fullScreen>
+				<div data-testid="page">table</div>
+			</DashboardLayout>
+		);
+		expect(screen.getByTestId('page')).toBeInTheDocument();
+		expect(screen.queryByRole('button', { name: /sidebar/i })).not.toBeInTheDocument();
+		expect(screen.queryByRole('navigation')).not.toBeInTheDocument();
+		expect(screen.queryByText('OpsiMate')).not.toBeInTheDocument();
+	});
+
+	test('toggling keeps the page content mounted, so its state survives', () => {
+		const { rerender } = render(
+			<DashboardLayout>
+				<Draft />
+			</DashboardLayout>
+		);
+		fireEvent.change(screen.getByLabelText('Draft'), { target: { value: 'half-written comment' } });
+
+		rerender(
+			<DashboardLayout fullScreen>
+				<Draft />
+			</DashboardLayout>
+		);
+		expect(screen.getByLabelText('Draft')).toHaveValue('half-written comment');
+		expect(screen.queryByRole('button', { name: /sidebar/i })).not.toBeInTheDocument();
+
+		rerender(
+			<DashboardLayout>
+				<Draft />
+			</DashboardLayout>
+		);
+		expect(screen.getByLabelText('Draft')).toHaveValue('half-written comment');
+		expect(screen.getByRole('button', { name: 'Collapse sidebar' })).toBeInTheDocument();
+	});
 });
 
 describe('DashboardLayout sidebar preference', () => {
