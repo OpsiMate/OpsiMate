@@ -1,25 +1,10 @@
-import { EditSecretDialog } from '@/components/EditSecretDialog';
 import { BULK_ROLE_CHANGE_LABEL, USER_ROLE_LABEL_PREFIX } from './Settings.constants';
-import {
-	Dialog,
-	DialogContent,
-	DialogDescription,
-	DialogFooter,
-	DialogHeader,
-	DialogTitle,
-	DialogTrigger,
-} from '@/components/ui/dialog';
-import { FileDropzone } from '@/components/ui/file-dropzone';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
-import { useToast } from '@/hooks/use-toast';
-import { formatDateTime, formatLongDateTime, formatRelativeTime, parseUTCDate } from '@/lib/datetime';
-import { createSecretOnServer, deleteSecretOnServer, getSecretsFromServer } from '@/lib/sslKeys';
+import { formatLongDateTime } from '@/lib/datetime';
 import { pluralize } from '@/lib/text';
-import { Logger, SecretMetadata, SecretType } from '@OpsiMate/shared';
+import { Logger } from '@OpsiMate/shared';
 import {
 	CalendarClock,
-	Check,
 	DatabaseBackup,
 	Edit,
 	FileText,
@@ -29,17 +14,18 @@ import {
 	Trash2,
 	Users,
 	Webhook,
-	X,
 } from 'lucide-react';
 import { RetentionSettings } from '../components/Settings/RetentionSettings';
 import { DailyResetSettings } from '../components/Settings/DailyResetSettings';
 import { AiSettings } from '../components/Settings/AiSettings';
+import { AuditLogTable } from '../components/Settings/AuditLogTable';
 import { CallbackSettings } from '../components/Settings/CallbackSettings';
 import { LdapSettings } from '../components/Settings/LdapSettings';
 import { RootCauseGuide } from '../components/Settings/AiSettings/RootCauseGuide';
 import { McpGuide } from '../components/Settings/AiSettings/McpGuide';
 import { SettingsSectionHeader } from '../components/Settings/SettingsSectionHeader';
-import React, { useCallback, useEffect, useId, useMemo, useState } from 'react';
+import { AddSecretButton, SslKeysTable } from '../components/Settings/SecretsSettings';
+import React, { useCallback, useEffect, useState } from 'react';
 import { AddUserModal } from '../components/AddUserModal';
 import { CustomFieldsTable } from '../components/CustomFieldsTable';
 import { DashboardLayout } from '../components/DashboardLayout';
@@ -57,14 +43,13 @@ import {
 	AlertDialogTitle,
 	AlertDialogTrigger,
 } from '../components/ui/alert-dialog';
-import { Badge, type BadgeProps } from '../components/ui/badge';
+import { Badge } from '../components/ui/badge';
 import { Button } from '../components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/card';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../components/ui/select';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../components/ui/table';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../components/ui/tabs';
 import { useFormErrors } from '../hooks/useFormErrors';
-import { useAuditLogs } from '@/hooks/queries/audit/useAuditLogs';
 import { apiRequest } from '../lib/api';
 import { getCurrentUser } from '../lib/auth';
 import { Role, User } from '../types';
@@ -149,6 +134,7 @@ const Settings: React.FC = () => {
 				handleApiResponse(response);
 			}
 		} catch (error) {
+			logger.error('Failed to fetch users', error);
 			handleApiResponse({
 				success: false,
 				error: 'Failed to fetch users',
@@ -177,6 +163,7 @@ const Settings: React.FC = () => {
 				handleApiResponse(response);
 			}
 		} catch (error) {
+			logger.error('Failed to update user role', error);
 			handleApiResponse({
 				success: false,
 				error: 'Failed to update user role',
@@ -254,6 +241,7 @@ const Settings: React.FC = () => {
 				handleApiResponse(response);
 			}
 		} catch (error) {
+			logger.error('Failed to delete user', error);
 			handleApiResponse({ success: false, error: 'Failed to delete user' });
 		} finally {
 			setDeleting(false);
@@ -764,535 +752,3 @@ const Settings: React.FC = () => {
 };
 
 export default Settings;
-
-interface ActionBadgeProps {
-	variant: BadgeProps['variant'];
-	className: string;
-}
-
-export const AuditLogTable: React.FC = () => {
-	const pageSizeId = useId();
-	const [page, setPage] = useState(1);
-	const [pageSize, setPageSize] = useState(10);
-	const { data, isLoading, error } = useAuditLogs(page, pageSize);
-	const logs = data?.logs ?? [];
-	const total = data?.total ?? 0;
-
-	const totalPages = Math.ceil(total / pageSize);
-
-	const getActionBadgeProps = (action: string): ActionBadgeProps => {
-		switch (action) {
-			case 'CREATE':
-				return { variant: 'secondary', className: 'bg-green-100 text-green-800 border-green-200' };
-			case 'UPDATE':
-				return {
-					variant: 'secondary',
-					className: 'bg-yellow-100 text-yellow-800 border-yellow-200',
-				};
-			case 'DELETE':
-				return { variant: 'destructive', className: '' };
-			default:
-				return { variant: 'outline', className: '' };
-		}
-	};
-
-	const handlePageChange = (newPage: number) => {
-		setPage(newPage);
-	};
-
-	const handlePageSizeChange = (newSize: number) => {
-		setPageSize(newSize);
-		setPage(1);
-	};
-
-	const renderPageNumbers = () => {
-		return Array.from({ length: Math.min(5, totalPages) }, (_, i) => {
-			let pageNum;
-			if (totalPages <= 5) {
-				pageNum = i + 1;
-			} else if (page <= 3) {
-				pageNum = i + 1;
-			} else if (page >= totalPages - 2) {
-				pageNum = totalPages - 4 + i;
-			} else {
-				pageNum = page - 2 + i;
-			}
-
-			return (
-				<Button
-					key={pageNum}
-					variant={page === pageNum ? 'default' : 'outline'}
-					size="sm"
-					onClick={() => handlePageChange(pageNum)}
-					className="min-w-[40px]"
-				>
-					{pageNum}
-				</Button>
-			);
-		});
-	};
-
-	return (
-		<div>
-			<div className="flex justify-end items-center mb-4">
-				<div className="flex items-center gap-2">
-					<label htmlFor={pageSizeId} className="text-sm text-muted-foreground">
-						Items per page:
-					</label>
-					<select
-						id={pageSizeId}
-						value={pageSize}
-						onChange={(e) => handlePageSizeChange(Number(e.target.value))}
-						className="border rounded px-3 py-1 text-sm"
-					>
-						{[5, 10, 15, 20].map((size) => (
-							<option key={size} value={size}>
-								{size}
-							</option>
-						))}
-					</select>
-				</div>
-			</div>
-
-			{isLoading ? (
-				<div className="py-8 text-center">Loading audit logs...</div>
-			) : error ? (
-				<ErrorAlert message={error.message} className="mb-4" />
-			) : (
-				<>
-					{logs.length === 0 ? (
-						<div className="py-8 text-center text-muted-foreground">No audit logs found.</div>
-					) : (
-						<Table>
-							<TableHeader>
-								<TableRow>
-									<TableHead>Time</TableHead>
-									<TableHead>Action</TableHead>
-									<TableHead>Resource</TableHead>
-									<TableHead>Resource Name</TableHead>
-									<TableHead>User</TableHead>
-								</TableRow>
-							</TableHeader>
-							<TableBody>
-								{logs.map((log) => {
-									const actionProps = getActionBadgeProps(log.actionType);
-									return (
-										<TableRow key={log.id}>
-											<TableCell>
-												<span title={formatDateTime(parseUTCDate(log.timestamp))}>
-													{formatRelativeTime(parseUTCDate(log.timestamp))}
-												</span>
-											</TableCell>
-											<TableCell>
-												<Badge variant={actionProps.variant} className={actionProps.className}>
-													{log.actionType}
-												</Badge>
-											</TableCell>
-											<TableCell>
-												<Badge variant="secondary">{log.resourceType}</Badge>
-											</TableCell>
-											<TableCell>{log.resourceName || '-'}</TableCell>
-											<TableCell>{log.userName || '-'}</TableCell>
-										</TableRow>
-									);
-								})}
-							</TableBody>
-						</Table>
-					)}
-
-					{totalPages > 1 && (
-						<div className="flex justify-center items-center gap-3 mt-6 pt-4 border-t">
-							<Button
-								variant="outline"
-								size="sm"
-								onClick={() => handlePageChange(Math.max(1, page - 1))}
-								disabled={page === 1}
-							>
-								&larr; Previous
-							</Button>
-
-							<div className="flex items-center gap-2">{renderPageNumbers()}</div>
-
-							<Button
-								variant="outline"
-								size="sm"
-								onClick={() => handlePageChange(Math.min(totalPages, page + 1))}
-								disabled={page === totalPages}
-							>
-								Next &rarr;
-							</Button>
-						</div>
-					)}
-				</>
-			)}
-		</div>
-	);
-};
-
-interface AddSecretButtonProps {
-	triggerText?: string;
-	secretType?: SecretType;
-	onSecretCreated?: (secretId?: number) => void;
-	children?: React.ReactNode;
-	className?: string;
-}
-
-export const AddSecretButton: React.FC<AddSecretButtonProps> = ({
-	triggerText = 'Add Secret',
-	secretType: defaultSecretType = SecretType.SSH,
-	onSecretCreated,
-	children,
-	className,
-}) => {
-	const secretTypeId = useId();
-	const [open, setOpen] = useState(false);
-	const [uploading, setUploading] = useState(false);
-	const [fileName, setFileName] = useState<string | null>(null);
-	const [displayName, setDisplayName] = useState<string>('');
-	const [secretType, setSecretType] = useState<SecretType>(defaultSecretType);
-	const [selectedFile, setSelectedFile] = useState<File | null>(null);
-	const [isFileValid, setIsFileValid] = useState<boolean | null>(null);
-	const { toast } = useToast();
-
-	const handleFile = async (file: File) => {
-		setIsFileValid(true);
-		setSelectedFile(file);
-		setFileName(file.name);
-	};
-
-	const handleSave = async () => {
-		if (!selectedFile) return;
-
-		setUploading(true);
-		try {
-			const name = displayName.trim() || fileName || 'key';
-			const result = await createSecretOnServer(name, selectedFile, secretType);
-
-			if (result.success) {
-				toast({
-					title: 'Success',
-					description: 'Secret created successfully',
-				});
-
-				if (onSecretCreated) {
-					onSecretCreated(result.id);
-				}
-
-				window.dispatchEvent(new Event('secrets-updated'));
-				setOpen(false);
-				resetForm();
-			} else {
-				toast({
-					title: 'Error',
-					description: result.error || 'Failed to create secret',
-					variant: 'destructive',
-				});
-			}
-		} catch (error) {
-			logger.error('Error creating SSL key:', error);
-			toast({
-				title: 'Error',
-				description: 'An unexpected error occurred while creating the secret',
-				variant: 'destructive',
-			});
-		} finally {
-			setUploading(false);
-		}
-	};
-
-	const resetForm = () => {
-		setFileName(null);
-		setDisplayName('');
-		setSecretType(defaultSecretType);
-		setSelectedFile(null);
-		setIsFileValid(null);
-	};
-
-	return (
-		<Dialog
-			open={open}
-			onOpenChange={(newOpen) => {
-				setOpen(newOpen);
-				if (!newOpen) {
-					resetForm();
-				}
-			}}
-		>
-			<DialogTrigger asChild>
-				{children || (
-					<Button className={className}>
-						<Plus className="h-4 w-4 mr-2" />
-						{triggerText}
-					</Button>
-				)}
-			</DialogTrigger>
-			<DialogContent>
-				<DialogHeader>
-					<DialogTitle>Add Secret</DialogTitle>
-					<DialogDescription>
-						Upload a secret file (SSH key or kubeconfig). It will be encrypted and stored securely.
-					</DialogDescription>
-				</DialogHeader>
-				<div className="space-y-3">
-					<div className="space-y-2">
-						<Label htmlFor="secret-name">Secret name</Label>
-						<Input
-							id="secret-name"
-							placeholder="My SSH Key"
-							value={displayName}
-							onChange={(e) => setDisplayName(e.target.value)}
-						/>
-					</div>
-					<div className="space-y-2">
-						<Label htmlFor={secretTypeId}>Type</Label>
-						<Select value={secretType} onValueChange={(value) => setSecretType(value as SecretType)}>
-							<SelectTrigger id={secretTypeId}>
-								<SelectValue placeholder="Select type" />
-							</SelectTrigger>
-							<SelectContent>
-								<SelectItem value={SecretType.SSH}>SSH Key</SelectItem>
-								<SelectItem value={SecretType.KUBECONFIG}>Kubeconfig</SelectItem>
-							</SelectContent>
-						</Select>
-					</div>
-					<FileDropzone
-						id="secret-upload"
-						accept="*"
-						loading={uploading}
-						onFile={handleFile}
-						multiple={false}
-					/>
-					{fileName && (
-						<div className="space-y-2">
-							<div className="flex items-center gap-2 text-sm">
-								<span>
-									Selected: <b>{fileName}</b>
-								</span>
-								{isFileValid !== null &&
-									(isFileValid ? (
-										<Check className="h-4 w-4 text-green-600" />
-									) : (
-										<X className="h-4 w-4 text-red-600" />
-									))}
-							</div>
-							{isFileValid === false && (
-								<div className="flex items-start gap-2 p-3 bg-red-50 border border-red-200 rounded-md">
-									<X className="h-4 w-4 text-red-500 mt-0.5 shrink-0" />
-									<div className="text-sm text-red-700">
-										<p className="font-medium">Invalid file format</p>
-										<p className="text-red-600 mt-1">
-											This file doesn't appear to be a valid secret file. Please ensure you're
-											uploading an SSH key or kubeconfig file.
-										</p>
-									</div>
-								</div>
-							)}
-						</div>
-					)}
-				</div>
-				<DialogFooter>
-					<Button variant="ghost" onClick={() => setOpen(false)}>
-						Cancel
-					</Button>
-					<Button disabled={!fileName || isFileValid === false} onClick={handleSave}>
-						Save
-					</Button>
-				</DialogFooter>
-			</DialogContent>
-		</Dialog>
-	);
-};
-
-const SslKeysTable: React.FC = () => {
-	const [secrets, setSecrets] = useState<SecretMetadata[]>([]);
-	const [loading, setLoading] = useState(true);
-	const [error, setError] = useState<string | null>(null);
-	const [deleting, setDeleting] = useState<number | null>(null);
-	const [editingSecret, setEditingSecret] = useState<SecretMetadata | null>(null);
-	const { toast } = useToast();
-	const [searchQuery, setSearchQuery] = useState('');
-
-	const filteredSecrets = useMemo(() => {
-		const query = searchQuery.trim().toLowerCase();
-		if (!query) return secrets;
-
-		return secrets.filter((secret) => {
-			const nameMatch = secret.name.toLowerCase().includes(query);
-			return nameMatch;
-		});
-	}, [secrets, searchQuery]);
-
-	const loadSecrets = async () => {
-		setLoading(true);
-		try {
-			const secretsData = await getSecretsFromServer();
-			setSecrets(secretsData);
-			setError(null);
-		} catch (error) {
-			logger.error('Error loading secrets:', error);
-			setError('Failed to load secrets');
-		} finally {
-			setLoading(false);
-		}
-	};
-
-	const handleDeleteSecret = async (secretId: number) => {
-		setDeleting(secretId);
-		try {
-			const result = await deleteSecretOnServer(secretId);
-			if (result.success) {
-				toast({
-					title: 'Success',
-					description: 'Secret deleted successfully',
-				});
-				loadSecrets(); // Refresh the list
-			} else {
-				toast({
-					title: 'Error',
-					description: result.error || 'Failed to delete secret',
-					variant: 'destructive',
-				});
-			}
-		} catch (error) {
-			logger.error('Error deleting SSL key:', error);
-			toast({
-				title: 'Error',
-				description: 'An unexpected error occurred while deleting the secret',
-				variant: 'destructive',
-			});
-		} finally {
-			setDeleting(null);
-		}
-	};
-
-	useEffect(() => {
-		loadSecrets();
-
-		// Listen for updates
-		const handleSecretsUpdated = () => {
-			loadSecrets();
-		};
-
-		window.addEventListener('secrets-updated', handleSecretsUpdated);
-		return () => window.removeEventListener('secrets-updated', handleSecretsUpdated);
-	}, []);
-
-	if (loading) return <div className="py-6 text-center">Loading secrets...</div>;
-	if (error) return <div className="py-6 text-center text-red-600">{error}</div>;
-	if (!secrets.length) return <div className="py-6 text-center text-muted-foreground">No secrets added yet.</div>;
-
-	return (
-		<>
-			<div className="relative w-full md:w-96 mb-4">
-				<Input
-					placeholder="Search by secret name or provider..."
-					value={searchQuery}
-					onChange={(e) => setSearchQuery(e.target.value)}
-					className="pr-8"
-				/>
-
-				{searchQuery && (
-					<button
-						onClick={() => setSearchQuery('')}
-						className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
-						aria-label="Clear search"
-					>
-						×
-					</button>
-				)}
-			</div>
-
-			<Table>
-				<TableHeader>
-					<TableRow>
-						<TableHead>Secret Name</TableHead>
-						<TableHead>Type</TableHead>
-						<TableHead>Actions</TableHead>
-					</TableRow>
-				</TableHeader>
-				<TableBody>
-					{filteredSecrets.length === 0 ? (
-						<TableRow>
-							<TableCell colSpan={4} className="text-center text-muted-foreground">
-								No secrets match your search.
-							</TableCell>
-						</TableRow>
-					) : (
-						filteredSecrets.map((secret) => (
-							<TableRow key={secret.id}>
-								<TableCell>
-									<b>{secret.name}</b>
-								</TableCell>
-								<TableCell>
-									<Badge variant={secret.type === 'kubeconfig' ? 'secondary' : 'default'}>
-										{secret.type === 'kubeconfig' ? 'Kubeconfig' : 'SSH Key'}
-									</Badge>
-								</TableCell>
-								<TableCell>
-									<div className="flex items-center gap-2">
-										<Button
-											variant="ghost"
-											size="sm"
-											className="text-muted-foreground hover:text-blue-600 hover:bg-blue-50 transition-colors"
-											title="Edit secret"
-											onClick={() => setEditingSecret(secret)}
-										>
-											<Edit className="h-4 w-4" />
-										</Button>
-										<AlertDialog>
-											<AlertDialogTrigger asChild>
-												<Button
-													variant="ghost"
-													size="sm"
-													className="text-muted-foreground hover:text-red-600 hover:bg-red-50 transition-colors"
-													title="Delete SSL key"
-													disabled={deleting === secret.id}
-												>
-													<Trash2 className="h-4 w-4" />
-												</Button>
-											</AlertDialogTrigger>
-											<AlertDialogContent>
-												<AlertDialogHeader>
-													<AlertDialogTitle>Delete Secret</AlertDialogTitle>
-													<AlertDialogDescription>
-														Are you sure you want to delete "<b>{secret.name}</b>"? This
-														action cannot be undone and will permanently remove the secret
-														file.
-													</AlertDialogDescription>
-												</AlertDialogHeader>
-												<AlertDialogFooter>
-													<AlertDialogCancel disabled={deleting === secret.id}>
-														Cancel
-													</AlertDialogCancel>
-													<AlertDialogAction
-														className="bg-red-600 hover:bg-red-700 focus:ring-red-400"
-														disabled={deleting === secret.id}
-														onClick={() => handleDeleteSecret(secret.id)}
-													>
-														{deleting === secret.id ? 'Deleting...' : 'Delete'}
-													</AlertDialogAction>
-												</AlertDialogFooter>
-											</AlertDialogContent>
-										</AlertDialog>
-									</div>
-								</TableCell>
-							</TableRow>
-						))
-					)}
-				</TableBody>
-			</Table>
-
-			{editingSecret && (
-				<EditSecretDialog
-					secret={editingSecret}
-					open={!!editingSecret}
-					onClose={() => setEditingSecret(null)}
-					onSuccess={() => {
-						loadSecrets();
-						setEditingSecret(null);
-					}}
-				/>
-			)}
-		</>
-	);
-};

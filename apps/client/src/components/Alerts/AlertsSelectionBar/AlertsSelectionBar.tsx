@@ -1,21 +1,10 @@
 import { PersonPicker } from '@/components/PersonPicker';
-import {
-	AlertDialog,
-	AlertDialogAction,
-	AlertDialogCancel,
-	AlertDialogContent,
-	AlertDialogDescription,
-	AlertDialogFooter,
-	AlertDialogHeader,
-	AlertDialogTitle,
-} from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useUsers } from '@/hooks/queries/users';
 import { pluralize } from '@/lib/text';
 import { Alert, isAutoFixed } from '@OpsiMate/shared';
-import { BellRing, CheckCircle2, Folder, MessageSquarePlus, Trash2 } from 'lucide-react';
-import { useState } from 'react';
+import { BellRing, CheckCircle2, Folder, MessageSquarePlus } from 'lucide-react';
 
 export interface AlertsSelectionBarProps {
 	selectedAlerts: Alert[];
@@ -27,7 +16,6 @@ export interface AlertsSelectionBarProps {
 	onResolveAll?: () => void;
 	// Adds the same comment to every selected alert (opens the comment dialog).
 	onCommentAll?: () => void;
-	onDeleteAll?: () => void;
 	// True when the current view has matching alerts that are NOT loaded (the "N of M"
 	// banner is showing). Bulk actions apply only to the loaded selection, so the scope
 	// must be explicit — otherwise "Silence" on a select-all reads as "silence every
@@ -56,7 +44,6 @@ export const AlertsSelectionBar = ({
 	onAssignOwnerAll,
 	onResolveAll,
 	onCommentAll,
-	onDeleteAll,
 	hasUnloadedMatches,
 	matchingTotal,
 	allMatchingSelected,
@@ -65,7 +52,6 @@ export const AlertsSelectionBar = ({
 	actionsDisabled = false,
 }: AlertsSelectionBarProps) => {
 	const { data: users = [] } = useUsers();
-	const [confirmDelete, setConfirmDelete] = useState(false);
 
 	if (selectedAlerts.length === 0) {
 		return null;
@@ -74,8 +60,8 @@ export const AlertsSelectionBar = ({
 	// Silence/unsilence are offered only on uniform selections: all-active gets
 	// "Silence", all-silenced gets "Unsilence", a mixed selection gets neither — the
 	// outcome of a bulk action on a mix is too easy to misread. Named for the action
-	// alone, like Resolve and Delete: the count beside them says what it applies to, and
-	// "all" belongs to the "Select all N matching" link.
+	// alone, like Resolve: the count beside them says what it applies to, and "all"
+	// belongs to the "Select all N matching" link.
 	const allNotSilenced = selectedAlerts.every((alert) => !alert.isSilenced);
 	const allSilenced = selectedAlerts.every((alert) => alert.isSilenced);
 	// Resolve is for the whole selection or not at all: one alert its source fixes on its
@@ -108,7 +94,7 @@ export const AlertsSelectionBar = ({
 					<Tooltip>
 						<TooltipTrigger asChild>
 							<span className="inline-flex" tabIndex={0}>
-								<Button variant="outline" size="sm" disabled className="gap-1.5">
+								<Button variant="success" size="sm" disabled className="gap-1.5">
 									<CheckCircle2 className="h-3.5 w-3.5" />
 									Resolve
 								</Button>
@@ -123,7 +109,7 @@ export const AlertsSelectionBar = ({
 				)}
 				{onResolveAll && autoFixedCount === 0 && (
 					<Button
-						variant="outline"
+						variant="success"
 						size="sm"
 						onClick={onResolveAll}
 						disabled={actionsDisabled}
@@ -174,18 +160,6 @@ export const AlertsSelectionBar = ({
 						Incident
 					</Button>
 				)}
-				{onDeleteAll && (
-					<Button
-						variant="outline"
-						size="sm"
-						onClick={() => setConfirmDelete(true)}
-						disabled={actionsDisabled}
-						className="gap-1.5 text-destructive hover:text-destructive"
-					>
-						<Trash2 className="h-3.5 w-3.5" />
-						Delete
-					</Button>
-				)}
 				<Button variant="outline" size="sm" onClick={onClearSelection}>
 					Clear selection
 				</Button>
@@ -225,32 +199,6 @@ export const AlertsSelectionBar = ({
 					</span>
 				)}
 			</span>
-
-			<AlertDialog open={confirmDelete} onOpenChange={setConfirmDelete}>
-				<AlertDialogContent>
-					<AlertDialogHeader>
-						<AlertDialogTitle>
-							Delete {selectedAlerts.length} {pluralize(selectedAlerts.length, 'alert')}?
-						</AlertDialogTitle>
-						<AlertDialogDescription>
-							This permanently deletes the selected {pluralize(selectedAlerts.length, 'alert')} — they
-							will not appear in the resolved list. This cannot be undone.
-						</AlertDialogDescription>
-					</AlertDialogHeader>
-					<AlertDialogFooter>
-						<AlertDialogCancel>Cancel</AlertDialogCancel>
-						<AlertDialogAction
-							onClick={() => {
-								setConfirmDelete(false);
-								onDeleteAll?.();
-							}}
-							className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-						>
-							Delete
-						</AlertDialogAction>
-					</AlertDialogFooter>
-				</AlertDialogContent>
-			</AlertDialog>
 		</div>
 	);
 };

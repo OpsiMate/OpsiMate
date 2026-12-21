@@ -113,6 +113,7 @@ export const AlertsTable = ({
 	// owned by the page toolbar so every table on the page follows the same toggle.
 	expandRows = false,
 	heading,
+	headingClassName,
 }: AlertsTableProps) => {
 	// The single scroll container (both axes): the virtualizer's scroll element and the
 	// width reference for content-aware column sizing.
@@ -460,7 +461,12 @@ export const AlertsTable = ({
 			) : (
 				<div className="border rounded-lg overflow-hidden flex-1 flex flex-col min-h-0">
 					{heading && (
-						<div className="flex items-center gap-2 px-3 py-1.5 border-b shrink-0 bg-muted/30">
+						<div
+							className={cn(
+								'flex items-center gap-2 px-3 py-1.5 border-b shrink-0 bg-muted/30',
+								headingClassName
+							)}
+						>
 							{heading}
 						</div>
 					)}
@@ -730,7 +736,6 @@ export const AlertsTable = ({
 									isResolved={isResolved}
 									severityColors={severityColors}
 									actionsColumnWidth={actionsColumnWidth}
-									isDragging={isDragging}
 									onDragStart={handleDragStart}
 									onDragEnter={handleDragEnter}
 									onDragEnd={() => handleDragEnd(handleSelectAlert)}

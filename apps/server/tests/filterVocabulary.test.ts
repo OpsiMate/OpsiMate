@@ -1,4 +1,10 @@
-import { AlertFacetsResult, buildVocabulary, sanitizeFilters, validateFilters } from '@OpsiMate/shared';
+import {
+	AlertFacetsResult,
+	buildVocabulary,
+	knownFilterValues,
+	sanitizeFilters,
+	validateFilters,
+} from '@OpsiMate/shared';
 import { describe, expect, test } from 'vitest';
 
 // The filter vocabulary shared by the AI filter-from-text feature (drops what it cannot
@@ -96,5 +102,35 @@ describe('sanitizeFilters (the AI feature keeps dropping silently)', () => {
 		expect(vocabulary.severity).toEqual(['Critical', 'Warning', 'Info']);
 		expect(vocabulary['tagKey:env']).toEqual(['prod', 'staging']);
 		expect(vocabulary.alertName).toBeUndefined();
+	});
+});
+
+describe('knownFilterValues', () => {
+	const emptyFacets: AlertFacetsResult = { facets: {}, total: 0, silencedTotal: 0, tagKeys: [] };
+
+	test('a field with static values only returns the static enum', () => {
+		expect(knownFilterValues('status', emptyFacets)).toEqual(['Firing', 'Muted', 'Silenced', 'Resolved']);
+		expect(knownFilterValues('severity', emptyFacets)).toEqual(['Critical', 'Warning', 'Info']);
+	});
+
+	test('a field whose values come only from facets returns the facet values', () => {
+		expect(knownFilterValues('type', facets)).toEqual(['Custom']);
+		expect(knownFilterValues('tagKey:env', facets)).toEqual(['prod', 'staging']);
+	});
+
+	test('a field with both returns each value once, static values first', () => {
+		const severityFacets: AlertFacetsResult = {
+			...facets,
+			facets: { ...facets.facets, severity: { Warning: 2, Critical: 1, Custom: 3 } },
+		};
+		// Static values come first in enum order, duplicates are dropped, and the
+		// facet-only Custom value is retained after them.
+		expect(knownFilterValues('severity', severityFacets)).toEqual(['Critical', 'Warning', 'Info', 'Custom']);
+		expect(knownFilterValues('status', facets)).toEqual(['Firing', 'Muted', 'Silenced', 'Resolved']);
+	});
+
+	test('an unknown field has no known values', () => {
+		expect(knownFilterValues('priority', facets)).toEqual([]);
+		expect(knownFilterValues('priority', emptyFacets)).toEqual([]);
 	});
 });

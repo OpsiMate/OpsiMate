@@ -5,11 +5,12 @@ import { TooltipProvider } from '@/components/ui/tooltip';
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { getUserRole } from '@/lib/auth';
 import { AlertsSelectionBar } from '@/components/Alerts/AlertsSelectionBar/AlertsSelectionBar';
+import type { UserInfo } from '@/hooks/queries/users';
 
 vi.mock('@/lib/auth', () => ({ getUserRole: vi.fn(), getCurrentUser: vi.fn(() => null) }));
 
 vi.mock('@/hooks/queries/users', () => ({
-	useUsers: () => ({ data: [] }),
+	useUsers: () => ({ data: [] as UserInfo[] }),
 }));
 
 const alert = (id: string): Alert => ({
@@ -29,7 +30,7 @@ const alert = (id: string): Alert => ({
 
 const noop = () => {};
 
-const renderBar = (actionsDisabled = false, canDelete = true) =>
+const renderBar = (actionsDisabled = false) =>
 	render(
 		<AlertsSelectionBar
 			selectedAlerts={[alert('a1'), alert('a2')]}
@@ -38,13 +39,12 @@ const renderBar = (actionsDisabled = false, canDelete = true) =>
 			onAssignOwnerAll={noop}
 			onResolveAll={noop}
 			onCommentAll={noop}
-			onDeleteAll={canDelete ? noop : undefined}
 			actionsDisabled={actionsDisabled}
 		/>
 	);
 
 const actionButtons = () =>
-	['Assign Owner', 'Silence', 'Resolve', 'Comment', 'Delete'].map((name) =>
+	['Assign Owner', 'Silence', 'Resolve', 'Comment'].map((name) =>
 		screen.getByRole('button', { name: new RegExp(name) })
 	);
 
@@ -52,21 +52,15 @@ beforeEach(() => {
 	vi.resetAllMocks();
 });
 
-describe('AlertsSelectionBar delete permissions', () => {
-	test('shows Delete for Admin', () => {
+describe('AlertsSelectionBar bulk actions', () => {
+	// Permanent deletion is API-only (#1535): the bar never offers it, not even to an Admin.
+	test('offers no Delete action, even for Admin', () => {
 		vi.mocked(getUserRole).mockReturnValue(Role.Admin);
 
 		renderBar();
 
-		expect(screen.getByRole('button', { name: /^Delete$/ })).toBeInTheDocument();
-	});
-
-	test('hides Delete for Editor', () => {
-		vi.mocked(getUserRole).mockReturnValue(Role.Editor);
-
-		renderBar(false, false);
-
-		expect(screen.queryByRole('button', { name: /^Delete$/ })).not.toBeInTheDocument();
+		expect(screen.queryByRole('button', { name: /Delete/ })).not.toBeInTheDocument();
+		expect(screen.getByRole('button', { name: 'Resolve' })).toBeInTheDocument();
 	});
 });
 

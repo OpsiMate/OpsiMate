@@ -3,6 +3,8 @@ import { authenticateJWT } from '../../middleware/auth';
 import { ActionController } from './actions/controller';
 import createActionRouter from './actions/router';
 import { AlertController } from './alerts/controller';
+import { AlertCommentsController } from './alerts/commentsController';
+import { AlertWebhookController } from './alerts/webhookController';
 import alertRouter from './alerts/router';
 import { AuditController } from './audit/controller';
 import createAuditRouter from './audit/router';
@@ -42,6 +44,8 @@ export default function createV1Router(
 	tagController: TagController,
 	integrationController: IntegrationController,
 	alertController: AlertController,
+	alertWebhookController: AlertWebhookController,
+	alertCommentsController: AlertCommentsController,
 	usersController: UsersController,
 	auditController: AuditController, // optional for backward compatibility
 	secretsController: SecretsController,
@@ -75,7 +79,7 @@ export default function createV1Router(
 	router.use('/dashboards', dashboardRouter(dashboardController));
 	router.use('/tags', tagRouter(tagController));
 	router.use('/integrations', integrationRouter(integrationController));
-	router.use('/alerts', alertRouter(alertController));
+	router.use('/alerts', alertRouter(alertController, alertWebhookController, alertCommentsController));
 	router.use('/secrets', createSecretsRouter(secretsController));
 	router.use('/custom-fields', createCustomFieldsRouter(customFieldsController));
 	router.use('/mute-policies', createMutePolicyRouter(mutePolicyController));

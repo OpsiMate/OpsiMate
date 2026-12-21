@@ -105,7 +105,7 @@ const Oncall = () => {
 			});
 		} catch (err) {
 			if (createdTeamId !== null) {
-				await deleteTeam.mutateAsync(createdTeamId).catch(() => undefined);
+				await deleteTeam.mutateAsync(createdTeamId).catch((): undefined => undefined);
 			}
 			toast({
 				title: 'Failed to save team',

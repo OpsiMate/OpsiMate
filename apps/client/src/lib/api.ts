@@ -487,36 +487,6 @@ export const alertsApi = {
 		return apiRequest<AlertAnalytics>(`/alerts/analytics?${params.toString()}`);
 	},
 
-	// Get alerts by tag
-	async getAlertsByTag(tag: string): Promise<ApiResponse<{ alerts: SharedAlert[] }>> {
-		const response = await this.getAllAlerts();
-		if (response.success && response.data) {
-			const filteredAlerts = response.data.alerts.filter((alert) => alert.tag === tag);
-			return {
-				success: true,
-				data: { alerts: filteredAlerts },
-			};
-		}
-		return response;
-	},
-
-	// Get alerts by multiple tags (for services with multiple tags)
-	async getAlertsByTags(tags: string[]): Promise<ApiResponse<{ alerts: SharedAlert[] }>> {
-		const response = await this.getAllAlerts();
-		if (response.success && response.data) {
-			const filteredAlerts = response.data.alerts.filter((alert) => tags.includes(alert.tag));
-			// Remove duplicates
-			const uniqueAlerts = filteredAlerts.filter(
-				(alert, index, self) => index === self.findIndex((a) => a.id === alert.id)
-			);
-			return {
-				success: true,
-				data: { alerts: uniqueAlerts },
-			};
-		}
-		return response;
-	},
-
 	// Get resolved alerts; same query contract as the active list.
 	async getAllResolvedAlerts(params?: AlertQueryParams): Promise<ApiResponse<AlertListResponse>> {
 		return await apiRequest<AlertListResponse>(`/alerts/resolved${alertQueryString(params)}`);

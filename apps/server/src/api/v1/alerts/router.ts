@@ -1,8 +1,14 @@
 import { Router } from 'express';
 import { AlertController } from './controller';
+import { AlertCommentsController } from './commentsController';
+import { AlertWebhookController } from './webhookController';
 import { requireAdmin } from '../../../middleware/auth';
 
-export default function createAlertRouter(controller: AlertController) {
+export default function createAlertRouter(
+	controller: AlertController,
+	webhookController: AlertWebhookController,
+	commentsController: AlertCommentsController
+) {
 	const router = Router();
 
 	// CRUD
@@ -44,10 +50,10 @@ export default function createAlertRouter(controller: AlertController) {
 	router.patch('/:id/owner', controller.setAlertOwner.bind(controller));
 
 	// Alert Comments
-	router.get('/:alertId/comments', controller.getCommentsByAlertId.bind(controller));
-	router.post('/:alertId/comments', controller.createComment.bind(controller));
-	router.patch('/comments/:commentId', controller.updateComment.bind(controller));
-	router.delete('/comments/:commentId', controller.deleteComment.bind(controller));
+	router.get('/:alertId/comments', commentsController.getCommentsByAlertId.bind(commentsController));
+	router.post('/:alertId/comments', commentsController.createComment.bind(commentsController));
+	router.patch('/comments/:commentId', commentsController.updateComment.bind(commentsController));
+	router.delete('/comments/:commentId', commentsController.deleteComment.bind(commentsController));
 
 	// Alert History
 	router.get('/:alertId/history', controller.getAlertHistory.bind(controller));
@@ -59,12 +65,12 @@ export default function createAlertRouter(controller: AlertController) {
 	router.post('/:alertId/root-cause/rating', controller.rateRootCause.bind(controller));
 
 	// Create custom alerts
-	router.post('/custom/datadog', controller.createCustomDatadogAlert.bind(controller));
-	router.post('/custom/grafana', controller.createCustomGrafanaAlert.bind(controller));
-	router.post('/custom/gcp', controller.createCustomGCPAlert.bind(controller));
-	router.post('/custom/uptimekuma', controller.createUptimeKumaAlert.bind(controller));
-	router.post('/custom/zabbix', controller.createZabbixAlert.bind(controller));
-	router.post('/custom', controller.createCustomAlert.bind(controller));
+	router.post('/custom/datadog', webhookController.createCustomDatadogAlert.bind(webhookController));
+	router.post('/custom/grafana', webhookController.createCustomGrafanaAlert.bind(webhookController));
+	router.post('/custom/gcp', webhookController.createCustomGCPAlert.bind(webhookController));
+	router.post('/custom/uptimekuma', webhookController.createUptimeKumaAlert.bind(webhookController));
+	router.post('/custom/zabbix', webhookController.createZabbixAlert.bind(webhookController));
+	router.post('/custom', webhookController.createCustomAlert.bind(webhookController));
 
 	return router;
 }

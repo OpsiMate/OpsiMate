@@ -1,20 +1,12 @@
-import { AUTH_TOKEN_STORAGE_KEY } from '@/lib/auth';
-import { useCallback } from 'react';
 import { DashboardLayout } from '@/components/DashboardLayout';
 import { ProfileContent, ProfileLoadingState, ProfileErrorState } from '@/components/Profile/components';
 import { useProfileData, useProfileEdit } from '@/components/Profile/hooks';
-import { ROUTES } from '@/lib/routes';
 
 const Profile: React.FC = () => {
 	const { profile, loading, setProfile } = useProfileData();
 
 	const { isEditing, saving, formData, errors, generalError, setFormData, handleEdit, handleCancel, handleSave } =
 		useProfileEdit({ profile, setProfile });
-
-	const handleLogout = useCallback(() => {
-		localStorage.removeItem(AUTH_TOKEN_STORAGE_KEY);
-		window.location.href = ROUTES.login;
-	}, []);
 
 	if (loading) {
 		return <ProfileLoadingState />;
@@ -41,7 +33,6 @@ const Profile: React.FC = () => {
 					onSave={handleSave}
 					onCancel={handleCancel}
 					onEdit={handleEdit}
-					onLogout={handleLogout}
 				/>
 			</div>
 		</DashboardLayout>

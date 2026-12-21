@@ -7,7 +7,8 @@ import { EditProfileForm } from '@/components/Profile/components/EditProfileForm
 import { OncallTeamFormDialog } from '@/components/Oncall/OncallTeamFormDialog';
 import { ZabbixSetupModal } from '@/components/Integrations/ZabbixSetupModal/ZabbixSetupModal';
 import * as api from '@/lib/api';
-import Settings, { AddSecretButton } from '@/pages/Settings';
+import { AddSecretButton } from '@/components/Settings/SecretsSettings';
+import Settings from '@/pages/Settings';
 import type { User } from '@/types';
 import { render, screen, waitFor, within } from './test-utils';
 

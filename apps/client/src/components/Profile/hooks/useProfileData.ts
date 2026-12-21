@@ -56,6 +56,7 @@ export const useProfileData = (): UseProfileDataReturn => {
 					}
 				}
 			} catch (error) {
+				logger.error('Failed to load profile', error);
 				handleApiResponse({
 					success: false,
 					error: 'Failed to load profile',

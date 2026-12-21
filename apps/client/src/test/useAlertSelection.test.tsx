@@ -82,7 +82,7 @@ describe('useAlertSelection handleSelectAll', () => {
 	});
 
 	test('adds each row exactly once when the selection partially overlaps', () => {
-		const onSelectAlerts = vi.fn();
+		const onSelectAlerts = vi.fn<(alerts: Alert[]) => void>();
 		const { result } = renderSelection({
 			sortedAlerts: activeRows,
 			// One row of this table is already picked, plus a row from the other table —

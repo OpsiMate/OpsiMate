@@ -1,6 +1,6 @@
-import { QueryClient } from '@tanstack/react-query';
+import { QueryClient, QueryKey } from '@tanstack/react-query';
 import { describe, expect, test } from 'vitest';
-import { Alert, AlertGroupSummaryNode } from '@OpsiMate/shared';
+import { Alert, AlertGroupSummaryNode, AlertListQuery } from '@OpsiMate/shared';
 import {
 	applyToAlertCaches,
 	removeAlertsFromCache,
@@ -26,16 +26,29 @@ const node = (value: string, count: number): AlertGroupSummaryNode => ({
 const counts = (nodes: AlertGroupSummaryNode[] | undefined) =>
 	Object.fromEntries((nodes ?? []).map((n) => [n.value, n.count]));
 
-const scope = { filters: { severity: ['critical'] }, from: '2026-11-01T00:00:00Z', to: null, search: undefined };
+const scope: Pick<AlertListQuery, 'filters' | 'from' | 'to' | 'search'> = {
+	filters: { severity: ['critical'] },
+	from: '2026-11-01T00:00:00Z',
+	to: null,
+	search: undefined,
+};
 const listKey = ['alerts', 'api', { ...scope, sort: 'startsAt' }] as const;
 const otherListKey = ['alerts', 'api', { ...scope, sort: 'severity' }] as const;
-const summariesKey = (groupBy: string[], filters: unknown = scope.filters) =>
-	['alerts', 'groups', 'active', groupBy, filters, scope.from, null, null] as const;
+const summariesKey = (groupBy: string[], filters: unknown = scope.filters): QueryKey => [
+	'alerts',
+	'groups',
+	'active',
+	groupBy,
+	filters,
+	scope.from,
+	null,
+	null,
+];
 const ownerSummariesKey = summariesKey(['owner']);
 const otherScopeSummariesKey = summariesKey(['owner'], { severity: ['warning'] });
 const nestedOwnerSummariesKey = summariesKey(['owner', 'severity']);
 const severitySummariesKey = summariesKey(['severity']);
-const resolvedOwnerSummariesKey = ['alerts', 'groups', 'resolved', ['owner'], null, null, null, null] as const;
+const resolvedOwnerSummariesKey: QueryKey = ['alerts', 'groups', 'resolved', ['owner'], null, null, null, null];
 
 const seed = () => {
 	const client = new QueryClient();

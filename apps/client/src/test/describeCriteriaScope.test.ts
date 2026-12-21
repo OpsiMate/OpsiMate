@@ -8,13 +8,11 @@ import { describeCriteriaScope } from '@/components/shared/MatcherGroupsEditor';
 
 describe('describeCriteriaScope', () => {
 	test('name needles read the way the badge writes them', () => {
-		expect(describeCriteriaScope({ nameContainsAny: ['cpu', 'mem'] } as MatcherCriteria)).toBe(
-			'name ~ "cpu" or "mem"'
-		);
+		expect(describeCriteriaScope({ nameContainsAny: ['cpu', 'mem'] })).toBe('name ~ "cpu" or "mem"');
 	});
 
 	test('label matchers keep their AND / OR structure', () => {
-		const criteria = {
+		const criteria: MatcherCriteria = {
 			labelMatcherGroups: [
 				[
 					{ key: 'env', value: 'prod' },
@@ -22,15 +20,15 @@ describe('describeCriteriaScope', () => {
 				],
 				[{ key: 'env', value: 'staging' }],
 			],
-		} as unknown as MatcherCriteria;
+		};
 		expect(describeCriteriaScope(criteria)).toBe('env=prod AND team ~ db OR env=staging');
 	});
 
 	test('name and labels appear in the order the cell renders them', () => {
-		const criteria = {
+		const criteria: MatcherCriteria = {
 			nameContains: 'disk',
 			labelMatchers: [{ key: 'env', value: 'prod' }],
-		} as unknown as MatcherCriteria;
+		};
 		expect(describeCriteriaScope(criteria)).toBe('name ~ "disk" env=prod');
 	});
 
@@ -38,20 +36,18 @@ describe('describeCriteriaScope', () => {
 	// off matchAll alone collapsed every such rule to bare "All alerts", so rules with
 	// different names sorted as identical.
 	test('a match-all rule that also has a name keeps the name in the key', () => {
-		expect(describeCriteriaScope({ nameContains: 'disk' } as MatcherCriteria, true)).toBe(
-			'name ~ "disk" All alerts'
-		);
-		expect(describeCriteriaScope({ nameContains: 'cpu' } as MatcherCriteria, true)).not.toBe(
-			describeCriteriaScope({ nameContains: 'disk' } as MatcherCriteria, true)
+		expect(describeCriteriaScope({ nameContains: 'disk' }, true)).toBe('name ~ "disk" All alerts');
+		expect(describeCriteriaScope({ nameContains: 'cpu' }, true)).not.toBe(
+			describeCriteriaScope({ nameContains: 'disk' }, true)
 		);
 	});
 
 	test('match-all replaces the matchers rather than joining them', () => {
-		const criteria = { labelMatchers: [{ key: 'env', value: 'prod' }] } as unknown as MatcherCriteria;
+		const criteria: MatcherCriteria = { labelMatchers: [{ key: 'env', value: 'prod' }] };
 		expect(describeCriteriaScope(criteria, true)).toBe('All alerts');
 	});
 
 	test('no criteria at all is the empty string, which useTableSort treats as absent', () => {
-		expect(describeCriteriaScope({} as MatcherCriteria)).toBe('');
+		expect(describeCriteriaScope({})).toBe('');
 	});
 });

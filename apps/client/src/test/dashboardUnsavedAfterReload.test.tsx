@@ -162,7 +162,12 @@ describe('stored state from before this fix, or from elsewhere', () => {
 	test('a custom time range with a date that does not parse is unreadable, not a crash', () => {
 		// Comparing the draft with the saved version serializes the dates; an invalid one
 		// would throw while the provider starts, before anything is on screen.
-		const broken = { ...saved, timeRange: { from: '+999999-01-01T00:00:00.000Z', to: null, preset: 'custom' } };
+		const timeRange: Record<string, string | null> = {
+			from: '+999999-01-01T00:00:00.000Z',
+			to: null,
+			preset: 'custom',
+		};
+		const broken = { ...saved, timeRange };
 		localStorage.setItem(DASHBOARD_STORAGE_KEY, JSON.stringify({ ...saved, query: 'disk' }));
 		localStorage.setItem(DASHBOARD_BASELINE_STORAGE_KEY, JSON.stringify(broken));
 		const withBrokenBaseline = mount();

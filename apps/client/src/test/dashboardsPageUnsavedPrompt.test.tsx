@@ -4,6 +4,7 @@ import { ReactNode } from 'react';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Dashboards } from '@/components/Dashboards/Dashboards';
+import type { Dashboard, DashboardTagsResponse } from '@/hooks/queries/dashboards/dashboards.types';
 import { DashboardProvider, DashboardState, useDashboard } from '@/context/DashboardContext';
 import { DASHBOARD_BASELINE_STORAGE_KEY, saveToStorage } from '@/context/DashboardContext.utils';
 
@@ -11,15 +12,33 @@ import { DASHBOARD_BASELINE_STORAGE_KEY, saveToStorage } from '@/context/Dashboa
 // it must ask first — the same prompt the Alerts page's picker shows — instead of dropping
 // them. Here the unsaved change is one left behind by a reload, the case that lost edits.
 
-const dashboards = [
-	{ id: '1', name: 'Repro A', type: 'alerts', description: '', filters: {}, visibleColumns: [], query: '', tags: [] },
-	{ id: '2', name: 'Repro B', type: 'alerts', description: '', filters: {}, visibleColumns: [], query: '', tags: [] },
+const dashboards: Dashboard[] = [
+	{
+		id: '1',
+		name: 'Repro A',
+		type: 'alerts',
+		description: '',
+		filters: {},
+		visibleColumns: [],
+		query: '',
+		groupBy: [],
+	},
+	{
+		id: '2',
+		name: 'Repro B',
+		type: 'alerts',
+		description: '',
+		filters: {},
+		visibleColumns: [],
+		query: '',
+		groupBy: [],
+	},
 ];
 
 vi.mock('@/hooks/queries/dashboards', () => ({
 	useGetDashboards: () => ({ data: dashboards, isLoading: false }),
 	useDeleteDashboard: () => ({ mutateAsync: vi.fn() }),
-	useGetAllDashboardTags: () => ({ data: [] }),
+	useGetAllDashboardTags: () => ({ data: [] as DashboardTagsResponse[] }),
 	useAddTagToDashboard: () => ({ mutateAsync: vi.fn() }),
 	useRemoveTagFromDashboard: () => ({ mutateAsync: vi.fn() }),
 }));
@@ -30,7 +49,7 @@ vi.mock('@tanstack/react-virtual', async (importOriginal) => ({
 	useVirtualizer: ({ count }: { count: number }) => ({
 		getTotalSize: () => count * 40,
 		getVirtualItems: () => Array.from({ length: count }, (_, index) => ({ index, key: index, start: index * 40 })),
-		measureElement: () => undefined,
+		measureElement: (): void => undefined,
 	}),
 }));
 vi.mock('@/components/DashboardLayout', () => ({

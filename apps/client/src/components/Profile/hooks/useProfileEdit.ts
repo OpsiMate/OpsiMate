@@ -133,6 +133,7 @@ export const useProfileEdit = ({ profile, setProfile }: UseProfileEditProps): Us
 				handleApiResponse(response);
 			}
 		} catch (error) {
+			logger.error('Failed to update profile', error);
 			handleApiResponse({
 				success: false,
 				error: 'Failed to update profile',

@@ -1,9 +1,9 @@
-import type { Action } from '@OpsiMate/shared';
+import type { Action, Alert } from '@OpsiMate/shared';
 import { describe, expect, test, vi } from 'vitest';
 import { ActionFormDialog } from '@/components/Actions/ActionFormDialog';
 import { render, screen } from './test-utils';
 
-vi.mock('@/hooks/queries/alerts', () => ({ useAlerts: () => ({ data: [] }) }));
+vi.mock('@/hooks/queries/alerts', () => ({ useAlerts: () => ({ data: [] as Alert[] }) }));
 vi.mock('@/hooks/queries/actions', () => ({
 	useCreateAction: () => ({ isPending: false }),
 	useUpdateAction: () => ({ isPending: false }),

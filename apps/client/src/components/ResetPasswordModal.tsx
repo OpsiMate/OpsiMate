@@ -1,4 +1,5 @@
 import { useToast } from '@/hooks/use-toast';
+import { Logger } from '@OpsiMate/shared';
 import React, { useCallback, useState } from 'react';
 import { useFormErrors } from '../hooks/useFormErrors';
 import { apiRequest } from '../lib/api';
@@ -8,6 +9,8 @@ import { Button } from './ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from './ui/dialog';
 import { Input } from './ui/input';
 import { Label } from './ui/label';
+
+const logger = new Logger('ResetPasswordModal');
 
 interface ResetPasswordModalProps {
 	user: User | null;
@@ -69,6 +72,7 @@ export const ResetPasswordModal: React.FC<ResetPasswordModalProps> = ({ user, is
 				handleApiResponse(response);
 			}
 		} catch (error) {
+			logger.error('Failed to reset password', error);
 			handleApiResponse({
 				success: false,
 				error: 'Failed to reset password',

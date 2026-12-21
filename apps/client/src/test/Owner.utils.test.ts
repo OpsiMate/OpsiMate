@@ -4,8 +4,8 @@ import { it, expect, describe } from 'vitest';
 // null/undefined ownerId maps to "Unassigned" for display and the
 // "zzz_unassigned" sentinel for sorting (so unassigned rows land last)
 describe('getOwnerDisplayName and getOwnerSortKey', () => {
-	const nullOwnerId = null;
-	const undefinedOwnerId = undefined;
+	const nullOwnerId: string | null = null;
+	const undefinedOwnerId: string | undefined = undefined;
 	const knownOwnerId = '123';
 	const unknownOwnerId = '321';
 

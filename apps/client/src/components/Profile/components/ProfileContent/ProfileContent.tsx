@@ -1,12 +1,10 @@
 import { ErrorAlert } from '@/components/ErrorAlert';
 import { Card, CardContent } from '@/components/ui/card';
 import { User } from '@OpsiMate/shared';
-import { AccountSection } from '../AccountSection';
 import { BrowserDiagnosticsSection } from '../BrowserDiagnosticsSection';
 import { EditProfileForm } from '../EditProfileForm';
 import { ProfileHeader } from '../ProfileHeader';
 import { ProfileInformation } from '../ProfileInformation';
-import { ThemePreferences } from '../ThemePreferences';
 import { ProfileFormData } from '../../Profile.types';
 
 interface ProfileContentProps {
@@ -20,9 +18,10 @@ interface ProfileContentProps {
 	onSave: () => void;
 	onCancel: () => void;
 	onEdit: () => void;
-	onLogout: () => void;
 }
 
+// The account details and the browser check. Theme and log out are not here: they live
+// in the sidebar's account menu (UserMenu), reachable without leaving the dashboard.
 export const ProfileContent = ({
 	profile,
 	isEditing,
@@ -34,11 +33,10 @@ export const ProfileContent = ({
 	onSave,
 	onCancel,
 	onEdit,
-	onLogout,
 }: ProfileContentProps) => {
 	return (
 		<div className="flex-1 overflow-auto p-6">
-			<div className="max-w-6xl mx-auto">
+			<div className="max-w-4xl mx-auto">
 				<Card>
 					<ProfileHeader fullName={profile.fullName} username={profile.username} email={profile.email} />
 					<CardContent className="space-y-6">
@@ -51,8 +49,6 @@ export const ProfileContent = ({
 							createdAt={profile.createdAt}
 							phoneNumber={profile.phoneNumber}
 						/>
-
-						<ThemePreferences />
 
 						<EditProfileForm
 							isEditing={isEditing}
@@ -67,8 +63,6 @@ export const ProfileContent = ({
 						/>
 
 						<BrowserDiagnosticsSection />
-
-						<AccountSection onLogout={onLogout} />
 					</CardContent>
 				</Card>
 			</div>

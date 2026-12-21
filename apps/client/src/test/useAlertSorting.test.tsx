@@ -2,8 +2,9 @@ import { act, renderHook } from '@testing-library/react';
 import { Alert, AlertSeverity, AlertStatus, AlertType } from '@OpsiMate/shared';
 import { describe, expect, it, vi } from 'vitest';
 import { useAlertSorting } from '@/components/Alerts/AlertsTable/hooks/useAlertSorting';
+import type { UserInfo } from '@/hooks/queries/users';
 
-vi.mock('@/hooks/queries/users', () => ({ useUsers: () => ({ data: [] }) }));
+vi.mock('@/hooks/queries/users', () => ({ useUsers: () => ({ data: [] as UserInfo[] }) }));
 
 interface ControlledSortProps {
 	field: string;

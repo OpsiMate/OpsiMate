@@ -3,7 +3,7 @@ import { Response, SuperTest, Test } from 'supertest';
 import Database from 'better-sqlite3';
 import { setupDB, setupExpressApp, setupUserWithToken } from './setup';
 import { AlertHistoryRepository } from '../src/dal/alertHistoryRepository';
-import { AlertHistoryEventType, encodeAlertHistoryCursor } from '@OpsiMate/shared';
+import { AlertHistoryEventType, decodeAlertHistoryCursor, encodeAlertHistoryCursor } from '@OpsiMate/shared';
 
 // GET /alerts/:id/history is paged newest first (default 200, `cursor` = the previous
 // page's nextCursor). A flapping alert has thousands of transitions; the drawer paints
@@ -134,5 +134,45 @@ describe('alert history paging', () => {
 		expect((await getHistory({ limit: '0' })).status).toBe(400);
 		expect((await getHistory({ limit: '5000' })).status).toBe(400);
 		expect((await getHistory({ cursor: 'yesterday' })).status).toBe(400);
+	});
+});
+
+interface CursorPayload {
+	b?: unknown;
+	s?: unknown;
+}
+
+interface BadCursorCase {
+	name: string;
+	text: string;
+}
+
+const encodePayload = (payload: CursorPayload): string =>
+	Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+
+describe('decodeAlertHistoryCursor', () => {
+	test('round-trips a cursor the encoder wrote', () => {
+		const cursor = { before: '2026-01-01T00:00:00.000Z', skip: 3 };
+		expect(decodeAlertHistoryCursor(encodeAlertHistoryCursor(cursor))).toEqual(cursor);
+		expect(decodeAlertHistoryCursor(encodeAlertHistoryCursor({ ...cursor, skip: 0 }))).toEqual({
+			...cursor,
+			skip: 0,
+		});
+	});
+
+	const badCases: BadCursorCase[] = [
+		{ name: 'an empty string', text: '' },
+		{ name: 'text that is not base64url', text: '!!!not-base64url!!!' },
+		{ name: 'base64url of non-JSON', text: Buffer.from('not json', 'utf8').toString('base64url') },
+		{ name: 'JSON without b', text: encodePayload({ s: 0 }) },
+		{ name: 'JSON without s', text: encodePayload({ b: '2026-01-01T00:00:00.000Z' }) },
+		{ name: 'a b that is not a parseable date', text: encodePayload({ b: 'not-a-date', s: 0 }) },
+		{ name: 'a negative s', text: encodePayload({ b: '2026-01-01T00:00:00.000Z', s: -1 }) },
+		{ name: 'a fractional s', text: encodePayload({ b: '2026-01-01T00:00:00.000Z', s: 1.5 }) },
+		{ name: 'a string s', text: encodePayload({ b: '2026-01-01T00:00:00.000Z', s: '2' }) },
+	];
+
+	test.each(badCases)('returns null for $name', ({ text }) => {
+		expect(decodeAlertHistoryCursor(text)).toBeNull();
 	});
 });

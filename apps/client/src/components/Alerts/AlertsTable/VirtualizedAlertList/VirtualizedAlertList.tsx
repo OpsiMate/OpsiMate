@@ -43,7 +43,6 @@ interface VirtualizedAlertListProps {
 	expandRows?: boolean;
 	// Width of the trailing actions column; must match the header's or columns drift.
 	actionsColumnWidth?: string;
-	isDragging?: boolean;
 	onDragStart?: (alert: Alert, e: React.MouseEvent) => void;
 	onDragEnter?: (alert: Alert) => void;
 	onDragEnd?: () => void;
@@ -79,7 +78,6 @@ export const VirtualizedAlertList = ({
 	severityColors = false,
 	expandRows = false,
 	actionsColumnWidth,
-	isDragging = false,
 	onDragStart,
 	onDragEnter,
 	onDragEnd,
@@ -231,10 +229,8 @@ export const VirtualizedAlertList = ({
 								severityColors={severityColors}
 								expandRows={expandRows}
 								actionsColumnWidth={actionsColumnWidth}
-								isDragging={isDragging}
 								onDragStart={onDragStart}
 								onDragEnter={onDragEnter}
-								onDragEnd={onDragEnd}
 							/>
 						</tbody>
 					</table>

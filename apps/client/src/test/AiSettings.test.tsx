@@ -16,7 +16,7 @@ const { configState, pendingState, updateMutateAsync, updateMutate, testMutateAs
 }));
 
 vi.mock('@/hooks/queries/ai', () => ({
-	useAiConfig: () => ({ data: configState.current, isLoading: false, error: null }),
+	useAiConfig: () => ({ data: configState.current, isLoading: false, error: null as Error | null }),
 	useUpdateAiConfig: () => ({ mutateAsync: updateMutateAsync, mutate: updateMutate, isPending: pendingState.save }),
 	useTestAiConnection: () => ({ mutateAsync: testMutateAsync, isPending: pendingState.test }),
 }));

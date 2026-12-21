@@ -1,6 +1,7 @@
 import { Logger, Role } from '@OpsiMate/shared';
 import { jwtDecode } from 'jwt-decode';
 import { getPlaygroundUser, isPlaygroundMode } from './playground';
+import { ROUTES } from './routes';
 
 export const AUTH_TOKEN_STORAGE_KEY = 'jwt';
 
@@ -61,4 +62,11 @@ export function isOperation(): boolean {
 export function getUserRole(): Role | null {
 	const user = getCurrentUser();
 	return user?.role || null;
+}
+
+// Clears the session and sends the browser to the login page. A full navigation, not a
+// router push: every in-memory cache (queries, dashboard state) must go with the token.
+export function logout(): void {
+	localStorage.removeItem(AUTH_TOKEN_STORAGE_KEY);
+	window.location.href = ROUTES.login;
 }

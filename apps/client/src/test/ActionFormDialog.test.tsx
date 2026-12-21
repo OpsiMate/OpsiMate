@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 import userEvent, { type UserEvent } from '@testing-library/user-event';
 import type {
+	Alert,
 	Action,
 	ActionType,
 	HttpActionConfig,
@@ -19,7 +20,7 @@ const { createMutateAsync, updateMutateAsync, testMutateAsync, toastMock } = vi.
 	toastMock: vi.fn(),
 }));
 
-vi.mock('@/hooks/queries/alerts', () => ({ useAlerts: () => ({ data: [] }) }));
+vi.mock('@/hooks/queries/alerts', () => ({ useAlerts: () => ({ data: [] as Alert[] }) }));
 vi.mock('@/hooks/queries/actions', () => ({
 	useCreateAction: () => ({ isPending: false, mutateAsync: createMutateAsync }),
 	useUpdateAction: () => ({ isPending: false, mutateAsync: updateMutateAsync }),
