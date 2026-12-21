@@ -1409,7 +1409,7 @@ const Alerts = () => {
 								fullScreen ? 'p-2' : 'p-4'
 							)}
 						>
-							<div className={cn('@container shrink-0', fullScreen ? 'mb-2' : 'mb-4')}>
+							<div className={cn('shrink-0', fullScreen ? 'mb-2' : 'mb-4')}>
 								{!fullScreen && (
 									<DashboardHeader
 										dashboardName={dashboardState.name}
@@ -1436,16 +1436,12 @@ const Alerts = () => {
 									/>
 								)}
 
-								{/* One row whenever the pane allows it (a container query on the pane, not the
-								    viewport: the filter sidebar and the details panel both narrow it). Below
-								    that the row wraps rather than clipping the right-hand controls behind the
-								    pane's overflow — a wrapped row is reachable, a clipped one is not. */}
-								<div
-									className={cn(
-										'flex flex-wrap items-center gap-3 @3xl:flex-nowrap',
-										!fullScreen && 'mt-3'
-									)}
-								>
+								{/* One row whenever it fits — flex-wrap only breaks the line when the items'
+								    minimum widths exceed the pane (filter sidebar and details panel both
+								    narrow it; a long custom time range widens the row). Wrapping then beats
+								    clipping the right-hand controls behind the pane's overflow: a wrapped
+								    row is reachable, a clipped one is not. */}
+								<div className={cn('flex flex-wrap items-center gap-3', !fullScreen && 'mt-3')}>
 									<DropdownMenu>
 										<DropdownMenuTrigger asChild>
 											<Button
@@ -1610,8 +1606,14 @@ const Alerts = () => {
 														}
 														className="h-8 w-8 shrink-0 rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
 														aria-label="Export CSV"
+														aria-describedby="alerts-export-scope"
 													>
 														<Download className="h-4 w-4" />
+														{/* The tooltip hangs off the wrapper (a disabled button fires no pointer
+														    events), so the scope is described here for whoever focuses the button. */}
+														<span id="alerts-export-scope" className="sr-only">
+															{exportTooltip}
+														</span>
 													</Button>
 												</span>
 											</TooltipTrigger>

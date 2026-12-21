@@ -20,11 +20,12 @@ const renderMenu = (overrides: Partial<Parameters<typeof AlertsDisplayMenu>[0]> 
 	return props;
 };
 
-// Radix opens its menu on pointerdown (plus Enter for the keyboard), not on click.
+// Radix opens its menu on pointerdown, not on click. No keyboard fallback here: a
+// regression that stopped mouse users opening the menu must fail these tests.
 const open = () => {
 	const trigger = screen.getByRole('button', { name: /Display options/ });
 	fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false, pointerType: 'mouse' });
-	if (!screen.queryByRole('menu')) fireEvent.keyDown(trigger, { key: 'Enter' });
+	expect(screen.getByRole('menu')).toBeInTheDocument();
 };
 
 describe('AlertsDisplayMenu', () => {
@@ -35,6 +36,13 @@ describe('AlertsDisplayMenu', () => {
 		expect(screen.getByRole('menuitemcheckbox', { name: 'Severity colors' })).toBeChecked();
 		expect(screen.getByRole('menuitemcheckbox', { name: 'Expand rows' })).not.toBeChecked();
 		expect(screen.queryByRole('menuitem')).not.toBeInTheDocument();
+	});
+
+	test('opens from the keyboard too', () => {
+		renderMenu();
+		fireEvent.keyDown(screen.getByRole('button', { name: /Display options/ }), { key: 'Enter' });
+		expect(screen.getByRole('menu')).toBeInTheDocument();
+		expect(screen.getAllByRole('menuitemcheckbox')).toHaveLength(3);
 	});
 
 	test('the trigger says how many toggles are on', () => {
