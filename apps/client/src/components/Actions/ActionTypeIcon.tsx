@@ -1,14 +1,7 @@
 import { cn } from '@/lib/utils';
-import { ActionType } from '@OpsiMate/shared';
+import type { ActionType } from '@OpsiMate/shared';
 import { Globe } from 'lucide-react';
-
-// Brand logos for action types, served from public/images/logos. HTTP has no brand logo
-// and falls back to a generic globe icon.
-export const ACTION_LOGO_SRC: Partial<Record<ActionType, string>> = {
-	slack: '/images/logos/slack.svg',
-	teams: '/images/logos/teams.svg',
-	jira: '/images/logos/jira.svg',
-};
+import { ACTION_LOGO_SRC } from './ActionTypeIcon.constants';
 
 interface ActionTypeIconProps {
 	type: ActionType;

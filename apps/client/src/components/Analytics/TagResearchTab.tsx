@@ -7,7 +7,8 @@ import { Table, TableBody, TableCell, TableRow } from '@/components/ui/table';
 import { AlertSeverity, BucketGranularity, TagInsights, TagValueStats } from '@OpsiMate/shared';
 import { Tag as TagIcon } from 'lucide-react';
 import { formatDurationMs, formatPercent } from './analytics.utils';
-import { SERIES_COLORS, TagVolumeChart } from './charts/TagVolumeChart';
+import { TagVolumeChart } from './charts/TagVolumeChart';
+import { SERIES_COLORS } from './charts/TagVolumeChart.constants';
 import { KpiCard } from './KpiCard';
 import { DurationTrendChart, TopList } from './charts';
 

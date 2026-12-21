@@ -1,4 +1,4 @@
-import React, { createContext, ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
 	clearStorage,
 	createFreshState,
@@ -9,61 +9,10 @@ import {
 	saveToStorage,
 	DEFAULT_TIME_RANGE,
 } from './DashboardContext.utils';
+import { DashboardContext } from './DashboardContext.context';
+import type { DashboardState } from './DashboardContext.types';
 
-import type { DashboardType } from '@OpsiMate/shared';
-
-// Re-exported from the time filter's own types rather than redeclared: the two copies
-// had already drifted (the context's was missing 'last2m'), which made the dashboard's
-// TimeRange structurally incompatible with the table's and produced type errors at
-// every hand-off between them.
-export type { QuickPreset } from '@/components/Alerts/AlertsTable/TimeFilter/TimeFilter.types';
-import type { QuickPreset } from '@/components/Alerts/AlertsTable/TimeFilter/TimeFilter.types';
-
-export interface TimeRange {
-	from: Date | null;
-	to: Date | null;
-	preset: QuickPreset | 'custom' | null;
-}
-
-export interface DashboardState {
-	id: string | null;
-	name: string;
-	type: DashboardType;
-	description: string;
-	visibleColumns: string[];
-	filters: Record<string, string[]>;
-	columnOrder: string[];
-	// Manually-resized column widths (px by column id); empty means every column
-	// keeps automatic sizing. A manual width wins until the user resets it.
-	columnWidths: Record<string, number>;
-	// Alerts toolbar toggles. Definite booleans here (the toolbar needs an on/off), unlike
-	// the API's optional fields — the "never configured" case is resolved when a dashboard
-	// is loaded or a draft is read from storage, not carried through the UI.
-	splitByAssignment: boolean;
-	severityColors: boolean;
-	groupBy: string[];
-	query: string;
-	timeRange: TimeRange;
-}
-
-interface DashboardContextType {
-	dashboardState: DashboardState;
-	setDashboardState: React.Dispatch<React.SetStateAction<DashboardState>>;
-	isDirty: boolean;
-	initialState: DashboardState;
-	setInitialState: (state: DashboardState) => void;
-	updateDashboardField: <K extends keyof DashboardState>(field: K, value: DashboardState[K]) => void;
-	resetDashboard: () => void;
-	// The open dashboard was just saved. `assigned` carries what the save itself set (the id
-	// of a newly created dashboard), applied to both the draft and the saved version.
-	markAsClean: (assigned?: Partial<DashboardState>) => void;
-	showUnsavedChangesDialog: boolean;
-	setShowUnsavedChangesDialog: (show: boolean) => void;
-	pendingNavigation: (() => void) | null;
-	setPendingNavigation: (fn: (() => void) | null) => void;
-	confirmNavigation: () => void;
-	cancelNavigation: () => void;
-}
+export type { DashboardState, QuickPreset, TimeRange } from './DashboardContext.types';
 
 const defaultState: DashboardState = {
 	id: null,
@@ -80,8 +29,6 @@ const defaultState: DashboardState = {
 	query: '',
 	timeRange: DEFAULT_TIME_RANGE,
 };
-
-const DashboardContext = createContext<DashboardContextType | undefined>(undefined);
 
 // What a page load starts from: the stored draft, and the saved version it is compared
 // against. A baseline stored for a different dashboard (or none at all — a draft from
@@ -210,12 +157,4 @@ export const DashboardProvider = ({ children }: { children: ReactNode }) => {
 			{children}
 		</DashboardContext.Provider>
 	);
-};
-
-export const useDashboard = () => {
-	const context = useContext(DashboardContext);
-	if (context === undefined) {
-		throw new Error('useDashboard must be used within a DashboardProvider');
-	}
-	return context;
 };

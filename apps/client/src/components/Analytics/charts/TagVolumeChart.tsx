@@ -1,7 +1,9 @@
 import { BucketGranularity, TagValueDayPoint } from '@OpsiMate/shared';
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { formatBucketTick } from '../analytics.utils';
-import { axisTick, ChartCard, tooltipStyle } from './chartTheme';
+import { axisTick, tooltipStyle } from './chartTheme.constants';
+import { ChartCard } from './chartTheme';
+import { SERIES_COLORS } from './TagVolumeChart.constants';
 
 interface TagVolumeChartProps {
 	// Series order (top values by episode count); colors assign by position.
@@ -10,10 +12,6 @@ interface TagVolumeChartProps {
 	tagKey: string;
 	granularity: BucketGranularity;
 }
-
-// A stable qualitative palette for dynamic series (tag values aren't severities, so
-// the severity colors would lie here).
-export const SERIES_COLORS = ['#6366f1', '#10b981', '#f59e0b', '#ec4899', '#06b6d4', '#8b5cf6'];
 
 interface FlatPoint {
 	date: string;

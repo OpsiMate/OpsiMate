@@ -1,5 +1,5 @@
 import { DashboardLayout } from '@/components/DashboardLayout';
-import { useDashboard } from '@/context/DashboardContext';
+import { useDashboard } from '@/context/useDashboard';
 import { deserializeTimeRange, readLegacySeverityColors } from '@/context/DashboardContext.utils';
 import {
 	useAddTagToDashboard,

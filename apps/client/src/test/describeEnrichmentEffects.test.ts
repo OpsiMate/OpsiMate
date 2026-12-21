@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import { AlertEnrichment } from '@OpsiMate/shared';
-import { describeEnrichmentEffects } from '@/pages/Enrichments';
+import { describeEnrichmentEffects } from '@/pages/Enrichments.utils';
 
 // The Enrichment column sorts by this string, so it has to read like the badges do.
 // These assertions pin the exact wording — if EffectBadges changes its decorations and

@@ -1,6 +1,7 @@
 import { HourVolumePoint } from '@OpsiMate/shared';
 import { Bar, BarChart, CartesianGrid, Cell, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
-import { axisTick, ChartCard, tooltipStyle } from './chartTheme';
+import { axisTick, tooltipStyle } from './chartTheme.constants';
+import { ChartCard } from './chartTheme';
 
 // Hour-of-day histogram: "when do alerts hit us", in the viewer's timezone.
 interface HourBarChartProps {
