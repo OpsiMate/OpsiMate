@@ -10,8 +10,11 @@ export const FULL_SCREEN_STORAGE_KEY = 'opsimate-alerts-full-screen';
 //
 // The browser's own fullscreen is asked for too, best effort: it needs a user gesture
 // (the toolbar click or the F key is one) and some embeds refuse it, so the page layout
-// never waits on it. Leaving browser fullscreen by any route (Esc, F11, the browser's
-// control) also leaves this mode — the user asked for the chrome back.
+// never waits on it. It is an add-on, not the mode itself: the browser drops its
+// fullscreen on EVERY Esc — including the one that closes a dialog, a menu or the time
+// picker — so following it out would make the wallboard collapse on routine use. The
+// layout mode stays until the user leaves it on purpose: the icon, F, or Esc with no
+// overlay open and the browser already out of fullscreen.
 //
 // F toggles it from the keyboard, the way video players do — but never while typing:
 // a text field, a textarea, anything contentEditable, or any modifier held, is left alone.
@@ -71,15 +74,6 @@ export const useFullScreen = () => {
 		else if (document.fullscreenElement) exitBrowserFullscreen();
 	};
 
-	useEffect(() => {
-		if (!fullScreen) return;
-		const onFullscreenChange = () => {
-			if (!document.fullscreenElement) apply(false);
-		};
-		document.addEventListener('fullscreenchange', onFullscreenChange);
-		return () => document.removeEventListener('fullscreenchange', onFullscreenChange);
-	}, [fullScreen]);
-
 	const latest = useRef({ fullScreen, toggleFullScreen });
 	latest.current = { fullScreen, toggleFullScreen };
 	useEffect(() => {
@@ -91,11 +85,13 @@ export const useFullScreen = () => {
 				latest.current.toggleFullScreen();
 				return;
 			}
-			// Esc: while the browser is in fullscreen it handles the key itself and the
-			// fullscreenchange listener follows; when the layout is in this mode on its own
-			// (restored after a reload, or the browser refused), Esc has to work too — the
-			// hint promises it. Not with a dialog or menu open: Esc is theirs (isTyping).
+			// Esc: while the browser is in fullscreen the key is the browser's and only
+			// leaves that; the next Esc — or the first, when the layout is in this mode on
+			// its own (restored after a reload, the browser refused) — leaves the mode.
+			// Not with a dialog or menu open: Esc is theirs (isTyping, and Radix marks the
+			// event handled before it reaches here).
 			if (event.key === 'Escape' && latest.current.fullScreen && !document.fullscreenElement) {
+				event.preventDefault();
 				latest.current.toggleFullScreen();
 			}
 		};

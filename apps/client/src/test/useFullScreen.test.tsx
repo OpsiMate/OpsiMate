@@ -57,7 +57,7 @@ describe('useFullScreen', () => {
 		expect(exitFullscreen).toHaveBeenCalledTimes(1);
 	});
 
-	test('leaving browser fullscreen (Esc, F11) leaves this mode too', () => {
+	test('the browser leaving its fullscreen (Esc closing a dialog, F11) does not leave this mode', () => {
 		const { result } = renderHook(() => useFullScreen());
 		act(() => result.current.toggleFullScreen());
 		setBrowserFullscreen(true);
@@ -66,12 +66,30 @@ describe('useFullScreen', () => {
 		});
 		expect(result.current.fullScreen).toBe(true);
 
+		// The browser drops its fullscreen on every Esc — the one that closed a menu too.
 		setBrowserFullscreen(false);
 		act(() => {
 			document.dispatchEvent(new Event('fullscreenchange'));
 		});
+		expect(result.current.fullScreen).toBe(true);
+		expect(localStorage.getItem(FULL_SCREEN_STORAGE_KEY)).toBe('true');
+
+		// Now out of browser fullscreen, a plain Esc with nothing open leaves the mode.
+		act(() => {
+			document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+		});
 		expect(result.current.fullScreen).toBe(false);
-		expect(localStorage.getItem(FULL_SCREEN_STORAGE_KEY)).toBe('false');
+	});
+
+	test('an Esc an overlay already handled (defaultPrevented) is not a shortcut', () => {
+		localStorage.setItem(FULL_SCREEN_STORAGE_KEY, 'true');
+		const { result } = renderHook(() => useFullScreen());
+		act(() => {
+			const event = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+			event.preventDefault();
+			document.body.dispatchEvent(event);
+		});
+		expect(result.current.fullScreen).toBe(true);
 	});
 
 	test('F toggles it, except while typing or with a modifier held', () => {
