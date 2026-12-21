@@ -40,8 +40,19 @@ const isTyping = (target: EventTarget | null): boolean => {
 	return el.closest('[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]') !== null;
 };
 
+// Storage can be blocked outright (a locked-down kiosk, a private window in some
+// browsers), and then even reading throws. The page must still render — without the
+// preference, not without the table.
+const readStoredPreference = (): boolean => {
+	try {
+		return localStorage.getItem(FULL_SCREEN_STORAGE_KEY) === 'true';
+	} catch {
+		return false;
+	}
+};
+
 export const useFullScreen = () => {
-	const [fullScreen, setFullScreen] = useState(() => localStorage.getItem(FULL_SCREEN_STORAGE_KEY) === 'true');
+	const [fullScreen, setFullScreen] = useState(readStoredPreference);
 
 	const apply = (next: boolean) => {
 		// The preference is a convenience; a full or blocked storage must not stop the toggle.

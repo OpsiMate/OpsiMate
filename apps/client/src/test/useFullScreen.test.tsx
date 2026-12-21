@@ -108,10 +108,10 @@ describe('useFullScreen', () => {
 		expect(result.current.fullScreen).toBe(false);
 		dialog.remove();
 
-		press(document.body, { metaKey: true });
-		press(document.body, { ctrlKey: true });
-		press(document.body, { shiftKey: true, key: 'F' });
-		expect(result.current.fullScreen).toBe(false);
+		for (const modifier of [{ metaKey: true }, { ctrlKey: true }, { altKey: true }, { shiftKey: true, key: 'F' }]) {
+			press(document.body, modifier);
+			expect(result.current.fullScreen, JSON.stringify(modifier)).toBe(false);
+		}
 	});
 
 	test('Esc leaves the mode when the browser is not in fullscreen (after a reload, or a refused request)', () => {
@@ -145,6 +145,15 @@ describe('useFullScreen', () => {
 			document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
 		});
 		expect(result.current.fullScreen).toBe(true);
+	});
+
+	test('a storage that throws even on read still lets the page render, with the mode off', () => {
+		const getItem = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+			throw new DOMException('blocked', 'SecurityError');
+		});
+		const { result } = renderHook(() => useFullScreen());
+		expect(result.current.fullScreen).toBe(false);
+		getItem.mockRestore();
 	});
 
 	test('a full or blocked storage does not stop the toggle', () => {
