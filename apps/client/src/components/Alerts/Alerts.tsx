@@ -45,19 +45,16 @@ import {
 	BellOff,
 	CheckCircle2,
 	ChevronDown,
-	Columns2,
 	Download,
-	FoldHorizontal,
 	Filter,
+	FoldHorizontal,
 	LayoutList,
 	Maximize2,
 	Minimize2,
-	Palette,
 	Search,
-	WrapText,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AlertsFilterPanel } from '.';
+import { AlertsDisplayMenu, AlertsFilterPanel } from '.';
 import { AlertDetailsPanel } from './AlertDetails';
 import { AlertsSelectionBar } from './AlertsSelectionBar';
 import { ConfirmAlertActionDialog, PendingAlertAction } from './ConfirmAlertActionDialog';
@@ -1439,7 +1436,12 @@ const Alerts = () => {
 									/>
 								)}
 
-								<div className={cn('flex flex-wrap items-center gap-4', !fullScreen && 'mt-3')}>
+								{/* One row whenever it fits — flex-wrap only breaks the line when the items'
+								    minimum widths exceed the pane (filter sidebar and details panel both
+								    narrow it; a long custom time range widens the row). Wrapping then beats
+								    clipping the right-hand controls behind the pane's overflow: a wrapped
+								    row is reachable, a clipped one is not. */}
+								<div className={cn('flex flex-wrap items-center gap-3', !fullScreen && 'mt-3')}>
 									<DropdownMenu>
 										<DropdownMenuTrigger asChild>
 											<Button
@@ -1503,19 +1505,12 @@ const Alerts = () => {
 										</DropdownMenuContent>
 									</DropdownMenu>
 
-									<div className="flex-1 min-w-[min(100%,20rem)]">
-										<SearchBar
-											searchTerm={dashboardState.query}
-											onSearchChange={(term) => updateDashboardField('query', term)}
-											onAiFilter={applyAiFilter}
-										/>
-									</div>
-
 									{/* Silenced alerts are usually filtered out (a dashboard's status filter
 								    typically pins Firing), and digging into the sidebar to check what's
-								    silenced is a lot of clicks for a routine question. Active-only: the
-								    Resolved and All views suspend the status filter, so the button would
-								    be inert there. */}
+								    silenced is a lot of clicks for a routine question. It sits with the view
+								    selector: both answer "which alerts", the way an issue tracker keeps its
+								    state controls together at the left. Active-only: the Resolved and All
+								    views suspend the status filter, so the button would be inert there. */}
 									{activeTab === AlertTab.Active && (
 										<Button
 											variant={silencedShown ? 'default' : 'outline'}
@@ -1537,112 +1532,130 @@ const Alerts = () => {
 										</Button>
 									)}
 
-									{activeTab === AlertTab.Active && (
-										<Button
-											variant={splitByAssignment ? 'default' : 'outline'}
-											size="sm"
-											onClick={() =>
-												updateDashboardField('splitByAssignment', !splitByAssignment)
-											}
-											className="gap-1.5 shrink-0"
-											title="Split into Unassigned and Assigned"
-										>
-											<Columns2 className="h-4 w-4" />
-											<span className="hidden lg:inline">Split by owner</span>
-										</Button>
-									)}
+									<div className="min-w-[10rem] flex-1">
+										<SearchBar
+											searchTerm={dashboardState.query}
+											onSearchChange={(term) => updateDashboardField('query', term)}
+											onAiFilter={applyAiFilter}
+										/>
+									</div>
 
-									<Button
-										variant={severityColors ? 'default' : 'outline'}
-										size="sm"
-										onClick={() => updateDashboardField('severityColors', !severityColors)}
-										className="gap-1.5 shrink-0"
-										title="Color rows by severity"
-									>
-										<Palette className="h-4 w-4" />
-										<span className="hidden lg:inline">Severity colors</span>
-									</Button>
-
-									<Button
-										variant={expandRows ? 'default' : 'outline'}
-										size="sm"
-										onClick={toggleExpandRows}
-										className="gap-1.5 shrink-0"
-										title="Expand rows to show full content"
-										aria-pressed={expandRows}
-									>
-										<WrapText className="h-4 w-4" />
-										<span className="hidden lg:inline">Expand rows</span>
-									</Button>
-
-									{/* The export follows the tab the user is on; the tooltip names both the
-									    scope and its limit (loaded rows only, and how many matching alerts
-									    that leaves out) rather than letting a truncated file look like
-									    the whole match set. */}
-									<Button
-										variant="outline"
-										size="sm"
-										onClick={handleExportCsv}
-										disabled={selectedAlerts.length === 0 && shownAlerts.length === 0}
-										className="gap-1.5 shrink-0"
-										title={exportTooltip}
-									>
-										<Download className="h-4 w-4" />
-										<span className="hidden lg:inline">Export CSV</span>
-									</Button>
-
-									{/* One click: every visible column takes the width of its widest loaded
-									    value (Summary stays flexible). Measured over the rows the table shows —
-									    both panes in the split view — and saved as manual widths, so the Save
-									    icon lights up and "Reset column widths" undoes it. */}
-									<Button
-										variant="outline"
-										size="sm"
-										onClick={fitAllColumns}
-										className="gap-1.5 shrink-0"
-										title="Fit every column to its widest value"
-									>
-										<FoldHorizontal className="h-4 w-4" />
-										<span className="hidden lg:inline">Fit columns</span>
-									</Button>
-
+									{/* The row answers two questions. WHAT is shown — view and the silenced
+									    toggle (which alerts), then search (what in them), then time (when) —
+									    stays out here. HOW it is shown — split, colors, row height — is set
+									    once and lives in one Display menu, and the one-shot actions (fit,
+									    export, full screen) are icons at the edge. One row whenever it fits:
+									    the search takes the slack. */}
 									<TimeFilter
 										value={dashboardState.timeRange ?? createEmptyTimeRange()}
 										onChange={(range) => updateDashboardField('timeRange', range)}
 									/>
 
-									{/* Full screen for a NOC wallboard: navigation, dashboard header and
-									    filter panel go; the toolbar, the table and the details panel stay.
-									    Not one more labelled button in the row — a quiet icon at the edge,
-									    where a window's own controls sit, with F as the shortcut and Esc
-									    (the browser's own fullscreen exit) as the way back. */}
-									<Tooltip>
-										<TooltipTrigger asChild>
-											<Button
-												variant="ghost"
-												size="icon"
-												onClick={toggleFullScreen}
-												className={cn(
-													'ml-auto h-8 w-8 shrink-0 rounded-md text-muted-foreground hover:bg-muted hover:text-foreground',
-													fullScreen && 'text-foreground'
-												)}
-												aria-pressed={fullScreen}
-												aria-label={fullScreen ? 'Exit full screen' : 'Full screen'}
-											>
-												{fullScreen ? (
-													<Minimize2 className="h-4 w-4" />
-												) : (
-													<Maximize2 className="h-4 w-4" />
-												)}
-											</Button>
-										</TooltipTrigger>
-										<TooltipContent side="bottom" className="flex items-center gap-2">
-											{fullScreen ? 'Exit full screen' : 'Full screen'}
-											<kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
-												{fullScreen ? 'Esc' : 'F'}
-											</kbd>
-										</TooltipContent>
-									</Tooltip>
+									<div className="ml-auto flex shrink-0 items-center gap-1.5">
+										<AlertsDisplayMenu
+											splitByOwner={activeTab === AlertTab.Active ? splitByAssignment : undefined}
+											onToggleSplitByOwner={
+												activeTab === AlertTab.Active
+													? () =>
+															updateDashboardField(
+																'splitByAssignment',
+																!splitByAssignment
+															)
+													: undefined
+											}
+											severityColors={severityColors}
+											onToggleSeverityColors={() =>
+												updateDashboardField('severityColors', !severityColors)
+											}
+											expandRows={expandRows}
+											onToggleExpandRows={toggleExpandRows}
+										/>
+
+										{/* One click: every visible column takes the width of its widest loaded
+										    value (Summary stays flexible). Measured over the rows the table shows —
+										    both panes in the split view — and saved as manual widths, so the Save
+										    icon lights up and "Reset column widths" undoes it. A frequent action,
+										    so it stays out of the Display menu as its own icon. */}
+										<Tooltip>
+											<TooltipTrigger asChild>
+												<Button
+													variant="ghost"
+													size="icon"
+													onClick={fitAllColumns}
+													className="h-8 w-8 shrink-0 rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
+													aria-label="Fit columns to content"
+												>
+													<FoldHorizontal className="h-4 w-4" />
+												</Button>
+											</TooltipTrigger>
+											<TooltipContent side="bottom">Fit columns to content</TooltipContent>
+										</Tooltip>
+
+										{/* The export follows the tab the user is on; the tooltip names both the
+										    scope and its limit (loaded rows only, and how many matching alerts
+										    that leaves out) rather than letting a truncated file look like
+										    the whole match set. */}
+										<Tooltip>
+											<TooltipTrigger asChild>
+												{/* A disabled button fires no pointer events; the span carries the tooltip. */}
+												<span className="inline-flex" tabIndex={-1}>
+													<Button
+														variant="ghost"
+														size="icon"
+														onClick={handleExportCsv}
+														disabled={
+															selectedAlerts.length === 0 && shownAlerts.length === 0
+														}
+														className="h-8 w-8 shrink-0 rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
+														aria-label="Export CSV"
+														aria-describedby="alerts-export-scope"
+													>
+														<Download className="h-4 w-4" />
+														{/* The tooltip hangs off the wrapper (a disabled button fires no pointer
+														    events), so the scope is described here for whoever focuses the button. */}
+														<span id="alerts-export-scope" className="sr-only">
+															{exportTooltip}
+														</span>
+													</Button>
+												</span>
+											</TooltipTrigger>
+											<TooltipContent side="bottom" className="max-w-xs">
+												{exportTooltip}
+											</TooltipContent>
+										</Tooltip>
+
+										{/* Full screen for a NOC wallboard: navigation, dashboard header and
+										    filter panel go; the toolbar, the table and the details panel stay.
+										    A quiet icon at the edge, where a window's own controls sit, with F
+										    as the shortcut and Esc as the way back. */}
+										<Tooltip>
+											<TooltipTrigger asChild>
+												<Button
+													variant="ghost"
+													size="icon"
+													onClick={toggleFullScreen}
+													className={cn(
+														'h-8 w-8 shrink-0 rounded-md text-muted-foreground hover:bg-muted hover:text-foreground',
+														fullScreen && 'text-foreground'
+													)}
+													aria-pressed={fullScreen}
+													aria-label={fullScreen ? 'Exit full screen' : 'Full screen'}
+												>
+													{fullScreen ? (
+														<Minimize2 className="h-4 w-4" />
+													) : (
+														<Maximize2 className="h-4 w-4" />
+													)}
+												</Button>
+											</TooltipTrigger>
+											<TooltipContent side="bottom" className="flex items-center gap-2">
+												{fullScreen ? 'Exit full screen' : 'Full screen'}
+												<kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+													{fullScreen ? 'Esc' : 'F'}
+												</kbd>
+											</TooltipContent>
+										</Tooltip>
+									</div>
 								</div>
 							</div>
 
