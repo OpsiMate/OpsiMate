@@ -285,10 +285,9 @@ export class AlertWebhookController {
 			}
 
 			// Parse tags from event_tags (format: "tag1:value1,tag2:value2")
-			const tags: Record<string, string> = {};
-			for (const { key, value } of parseTagList(payload.event_tags ?? '')) {
-				tags[key] = value || 'true';
-			}
+			const tags: Record<string, string> = Object.fromEntries(
+				parseTagList(payload.event_tags ?? '').map(({ key, value }): [string, string] => [key, value || 'true'])
+			);
 
 			// Add severity as a tag
 			if (payload.trigger_severity) {
