@@ -418,10 +418,11 @@ export class AlertWebhookController {
 			const updatedAtSource = payload.last_updated ?? payload.date ?? now;
 
 			// Bare tags (Datadog's own "monitor") carry no value and are left out.
-			const tags: Record<string, string> = {};
-			for (const { key, value } of parseTagList(payload.tags ?? '')) {
-				if (value !== undefined) tags[key] = value;
-			}
+			const tags = Object.fromEntries(
+				parseTagList(payload.tags ?? '').flatMap(({ key, value }): [string, string][] =>
+					value === undefined ? [] : [[key, value]]
+				)
+			);
 
 			const { owner } = await this.alertBL.insertOrUpdateAlert({
 				id: alertId,
