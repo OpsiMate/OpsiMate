@@ -19,11 +19,12 @@ import { TAG_KEY_COLUMN_PREFIX, getTagKeyColumnId, isTagKeyColumn } from './aler
 //   op      := = | == | is | != | is not | contains | not contains | starts with
 //   field   := alertName | summary | status | severity | type | owner | lastComment
 //            | tag.<key> | tags.<key> | tagKey:<key> | <key>   (a bare unknown name is a tag)
+//            | "<key>"                                         (a quoted name is always a tag)
 //   value   := "double quoted" | 'single quoted' | a bare word
 //
 // Words are case-insensitive; so are value comparisons ("severity = critical" matches
-// the Critical facet). Field names are canonicalised (alertname → alertName, name →
-// alertName, comment → lastComment); a tag key keeps its exact spelling.
+// the Critical facet). Base-field names are canonicalised by spelling only (alertname →
+// alertName, last_comment → lastComment; no synonyms); a tag key keeps its exact spelling.
 
 export type AlertExpressionOp = 'eq' | 'neq' | 'contains' | 'notContains' | 'startsWith' | 'exists' | 'notExists';
 

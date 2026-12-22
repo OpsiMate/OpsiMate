@@ -92,6 +92,14 @@ const AdvancedFilterEditor = ({ expression, tagKeys, onApply, onClose }: Advance
 
 	const parsedText = useMemo(() => (text.trim() === '' ? null : parseAlertExpression(text)), [text]);
 	const textError = parsedText && parsedText.ok === false ? parsedText : null;
+	// Format offers the canonical text only when that text is itself accepted: quotes
+	// and spelled-out ANDs make it longer than what was typed, and a text right under
+	// the length cap could otherwise be replaced by one over it.
+	const formatted = useMemo(() => {
+		if (!parsedText?.ok) return null;
+		const canonical = printAlertExpression(parsedText.expression);
+		return parseAlertExpression(canonical).ok ? canonical : null;
+	}, [parsedText]);
 	const builderText = useMemo(() => builderToText(root), [root]);
 	const incomplete = useMemo(() => incompleteRuleCount(root), [root]);
 
@@ -203,9 +211,14 @@ const AdvancedFilterEditor = ({ expression, tagKeys, onApply, onClose }: Advance
 							variant="ghost"
 							size="sm"
 							className="shrink-0"
-							disabled={!parsedText || !parsedText.ok}
+							disabled={formatted === null}
+							title={
+								parsedText?.ok && formatted === null
+									? 'The canonical form would be longer than the expression allows'
+									: undefined
+							}
 							onClick={() => {
-								if (parsedText?.ok) setText(printAlertExpression(parsedText.expression));
+								if (formatted !== null) setText(formatted);
 							}}
 						>
 							Format

@@ -109,6 +109,18 @@ describe('AdvancedFilterDialog', () => {
 		expect(textarea).toHaveValue('app = "shark" AND NOT site = "israel"');
 	});
 
+	test('Format is unavailable when the canonical text would exceed the caps', () => {
+		renderDialog();
+		switchTab('Text');
+		const textarea = screen.getByRole('textbox', { name: 'Advanced filter text' });
+		const text = Array.from({ length: 199 }, () => 'env=prod').join('&');
+		fireEvent.change(textarea, { target: { value: text } });
+		expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+		expect(screen.getByRole('button', { name: 'Format' })).toBeDisabled();
+		expect(screen.getByRole('button', { name: 'Apply' })).toBeEnabled();
+		expect(textarea).toHaveValue(text);
+	});
+
 	test('switching back to the builder keeps the edited text, and refuses while it is invalid', () => {
 		renderDialog();
 		switchTab('Text');
