@@ -75,7 +75,14 @@ export const alertHandlers = [
 		const alerts = playgroundState.alerts.map(withAppliedEnrichments).map(withLastComment);
 		return HttpResponse.json({
 			success: true,
-			data: computeAlertFacets(alerts, params.filters, params.fields, playgroundState.users, params.window),
+			data: computeAlertFacets(
+				alerts,
+				params.filters,
+				params.fields,
+				playgroundState.users,
+				params.window,
+				params.expression
+			),
 		});
 	}),
 
@@ -86,7 +93,14 @@ export const alertHandlers = [
 		const alerts = playgroundState.resolvedAlerts.map(withLastComment);
 		return HttpResponse.json({
 			success: true,
-			data: computeAlertFacets(alerts, params.filters, params.fields, playgroundState.users, params.window),
+			data: computeAlertFacets(
+				alerts,
+				params.filters,
+				params.fields,
+				playgroundState.users,
+				params.window,
+				params.expression
+			),
 		});
 	}),
 

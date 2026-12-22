@@ -1,4 +1,5 @@
 import { Alert } from '../types';
+import { AlertExpression, isAlertExpressionBaseField, parseAlertExpression } from './alertExpression';
 import {
 	AlertOwnerInfo,
 	HIDDEN_TAG_KEYS,
@@ -291,6 +292,84 @@ export const getAlertFilterFieldValue = (alert: Alert, field: string, users: Ale
 	}
 };
 
+// ---------- expressions ----------
+
+// The text an expression leaf compares against, per field — the same display value the
+// sidebar filters see for the facet fields (so "severity = critical" and the Critical
+// facet agree), the plain summary / last comment for the text fields, the tag's value
+// for a tag field. Lowercased: comparisons are case-insensitive. null when the alert has
+// nothing for the field (a missing tag), which fails every operator but "not exists".
+const expressionFieldText = (alert: Alert, field: string, users: AlertOwnerInfo[]): string | null => {
+	if (isTagKeyColumn(field)) {
+		const tagKey = extractTagKeyFromColumnId(field);
+		const value = tagKey ? alert.tags?.[tagKey] : undefined;
+		return value ? value.toLowerCase() : null;
+	}
+	if (!isAlertExpressionBaseField(field)) return null;
+	switch (field) {
+		case 'summary':
+			return alert.summary ? alert.summary.toLowerCase() : null;
+		case 'lastComment':
+			return alert.lastComment ? alert.lastComment.toLowerCase() : null;
+		default: {
+			const value = memoFilterFieldValue(alert, field, users);
+			return value ? value.toLowerCase() : null;
+		}
+	}
+};
+
+export type AlertExpressionPredicate = (alert: Alert, users: AlertOwnerInfo[]) => boolean;
+
+// A compiled expression: one closure per node, built once per query and run per alert.
+export const compileAlertExpression = (expression: AlertExpression): AlertExpressionPredicate => {
+	switch (expression.type) {
+		case 'and': {
+			const items = expression.items.map(compileAlertExpression);
+			return (alert, users) => items.every((item) => item(alert, users));
+		}
+		case 'or': {
+			const items = expression.items.map(compileAlertExpression);
+			return (alert, users) => items.some((item) => item(alert, users));
+		}
+		case 'not': {
+			const item = compileAlertExpression(expression.item);
+			return (alert, users) => !item(alert, users);
+		}
+		case 'leaf': {
+			const { field, op } = expression;
+			const wanted = (expression.value ?? '').trim().toLowerCase();
+			return (alert, users) => {
+				const actual = expressionFieldText(alert, field, users);
+				switch (op) {
+					case 'exists':
+						return actual !== null;
+					case 'notExists':
+						return actual === null;
+					case 'eq':
+						return actual !== null && actual === wanted;
+					case 'neq':
+						return actual === null || actual !== wanted;
+					case 'contains':
+						return actual !== null && actual.includes(wanted);
+					case 'notContains':
+						return actual === null || !actual.includes(wanted);
+					case 'startsWith':
+						return actual !== null && actual.startsWith(wanted);
+				}
+			};
+		}
+	}
+};
+
+// The predicate for an expression's text, or null when there is none to apply. An
+// unparseable text constrains nothing: the server refuses it with a 400 before it gets
+// here, and a stale string saved by an older build must not hide every alert.
+export const compileAlertExpressionText = (text: string | undefined | null): AlertExpressionPredicate | null => {
+	if (!text || text.trim() === '') return null;
+	const parsed = parseAlertExpression(text);
+	return parsed.ok ? compileAlertExpression(parsed.expression) : null;
+};
+
 // One alert against the whole filters record — includes constrain, "!field" excludes.
 export const alertMatchesFilters = (alert: Alert, filters: AlertListFilters, users: AlertOwnerInfo[]): boolean => {
 	for (const [key, values] of Object.entries(filters)) {
@@ -467,7 +546,7 @@ export type AlertBulkActionType = 'silence' | 'unsilence' | 'resolve' | 'assignO
 export interface AlertBulkActionRequest {
 	action: AlertBulkActionType;
 	ids?: string[];
-	query?: Pick<AlertListQuery, 'filters' | 'from' | 'to' | 'search'>;
+	query?: Pick<AlertListQuery, 'filters' | 'from' | 'to' | 'search' | 'expression'>;
 	// silence: ISO auto-expiry; null or absent silences until manually unsilenced.
 	silencedUntil?: string | null;
 	// silence/resolve: optional note stored as a comment; comment action: the body itself.
@@ -485,6 +564,9 @@ export interface AlertBulkActionResult {
 
 export interface AlertListQuery {
 	filters?: AlertListFilters;
+	// An advanced filter in the text grammar of alertExpression.ts, ANDed with `filters`
+	// and `search`. The server validates the syntax; the engine ignores what it cannot parse.
+	expression?: string;
 	// Concrete window — rolling presets are resolved by the CALLER at request time, so
 	// "Last 1 hour" re-anchors to the requesting clock, not a stored snapshot of it.
 	from?: string | null;
@@ -564,14 +646,16 @@ export const applyAlertListQuery = (alerts: Alert[], users: AlertOwnerInfo[], qu
 	const resolved = query.filters ? resolveFilters(sorted, query.filters, users) : [];
 	const search = query.search?.trim().toLowerCase() ?? '';
 	const searchTexts = search ? searchTextColumn(sorted) : null;
+	const expression = compileAlertExpressionText(query.expression);
 	let result = sorted;
-	if (hasWindow || resolved.length > 0 || searchTexts) {
+	if (hasWindow || resolved.length > 0 || searchTexts || expression) {
 		result = sorted.filter((alert, i) => {
 			if (hasWindow) {
 				const times = getAlertTimes(alert);
 				if (!(times.startsAt <= windowEnd && times.updatedAt >= windowStart)) return false;
 			}
 			if (resolved.length > 0 && !passesResolved(resolved, i)) return false;
+			if (expression && !expression(alert, users)) return false;
 			return !searchTexts || searchTexts[i].includes(search);
 		});
 	}
@@ -703,9 +787,13 @@ export const computeAlertFacets = (
 	filters: AlertListFilters,
 	fields: string[] | undefined,
 	users: AlertOwnerInfo[],
-	window?: AlertFacetsWindow
+	window?: AlertFacetsWindow,
+	// An advanced expression constrains every facet (it is not a facet field, so it never
+	// "skips itself"): the sidebar then counts what the list under the expression shows.
+	expression?: string
 ): AlertFacetsResult => {
 	const alerts = alertsInWindow(allAlerts, window);
+	const expressionPredicate = compileAlertExpressionText(expression);
 	let tagKeys = tagKeyInfos.get(alerts);
 	if (!tagKeys) {
 		tagKeys = collectAlertTagKeys(alerts);
@@ -725,6 +813,7 @@ export const computeAlertFacets = (
 			// The sidebar describes what each filter WOULD show, so a field's own
 			// filter is skipped when counting that field.
 			if (resolved.length > 0 && !passesResolved(resolved, i, column)) continue;
+			if (expressionPredicate && !expressionPredicate(alerts[i], users)) continue;
 			counts[value] = (counts[value] ?? 0) + 1;
 		}
 		facets[field] = counts;

@@ -6,6 +6,18 @@ import { z } from 'zod';
 
 // ---------- shared input pieces ----------
 
+// Advanced filter in the alertExpression grammar; validated (syntax) before it is sent, so
+// the model gets the parser's message and position back instead of a 400.
+export const expressionInputSchema = z
+	.string()
+	.max(2000)
+	.describe(
+		'Advanced filter, ANDed with filters and search: a boolean expression such as ' +
+			'(application = "shark" AND site = "japan" AND NOT site = "israel") AND (alertName contains "1234" OR alertName contains "213"). ' +
+			'Fields: alertName, summary, status, severity, type, owner, lastComment, a bare tag key or tag.<key>. ' +
+			'Operators: =, !=, contains, not contains, starts with, exists, not exists; AND, OR, NOT, parentheses. Case-insensitive.'
+	);
+
 export const filtersInputSchema = z
 	.record(z.string(), z.array(z.string()))
 	.describe(

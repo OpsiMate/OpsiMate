@@ -152,6 +152,7 @@ export interface FacetsParams {
 	filters: Record<string, string[]>;
 	fields?: string[];
 	window: AlertFacetsWindow;
+	expression?: string;
 }
 
 export const parseFacetsParams = (url: URL): FacetsParams | null => {
@@ -160,7 +161,8 @@ export const parseFacetsParams = (url: URL): FacetsParams | null => {
 		const rawFields = url.searchParams.get('fields');
 		const fields = rawFields ? (JSON.parse(rawFields) as string[]) : undefined;
 		const window = { from: url.searchParams.get('from'), to: url.searchParams.get('to') };
-		return { filters, fields, window };
+		const expression = url.searchParams.get('expression') ?? undefined;
+		return { filters, fields, window, expression };
 	} catch {
 		return null;
 	}
@@ -177,6 +179,7 @@ export const mockGroupSummaries = (request: Request, alerts: Alert[]) => {
 		const timeZone = url.searchParams.get('timeZone') ?? undefined;
 		const { items } = applyAlertListQuery(alerts, playgroundState.users, {
 			filters,
+			expression: url.searchParams.get('expression') ?? undefined,
 			from: url.searchParams.get('from'),
 			to: url.searchParams.get('to'),
 			search: url.searchParams.get('search') ?? undefined,
@@ -195,7 +198,7 @@ export const mockGroupSummaries = (request: Request, alerts: Alert[]) => {
 // none means the legacy full-list response.
 export const mockAlertsList = (request: Request, alerts: Alert[]) => {
 	const url = new URL(request.url);
-	const hasQueryParams = ['filters', 'from', 'to', 'search', 'sort', 'dir', 'limit', 'cursor'].some(
+	const hasQueryParams = ['filters', 'expression', 'from', 'to', 'search', 'sort', 'dir', 'limit', 'cursor'].some(
 		(key) => url.searchParams.get(key) !== null
 	);
 	if (!hasQueryParams) {
@@ -210,6 +213,7 @@ export const mockAlertsList = (request: Request, alerts: Alert[]) => {
 		}
 		const { items, total, nextCursor } = applyAlertListQuery(alerts, playgroundState.users, {
 			filters: JSON.parse(url.searchParams.get('filters') ?? '{}') as Record<string, string[]>,
+			expression: url.searchParams.get('expression') ?? undefined,
 			from: url.searchParams.get('from'),
 			to: url.searchParams.get('to'),
 			search: url.searchParams.get('search') ?? undefined,
