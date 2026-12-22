@@ -8,7 +8,6 @@ import {
 	resolveSelected,
 } from '@/components/Alerts/alertsCsv.utils';
 import { COLUMN_LABELS } from '@/components/Alerts/AlertsTable/AlertsTable.constants';
-import { formatFullTimestamp } from '@/components/Alerts/AlertsTable/AlertsTable.utils';
 import { getTagKeyColumnId } from '@/types';
 
 const alert = (overrides: Partial<Alert> = {}): Alert =>
@@ -118,9 +117,11 @@ describe('alertsToCsv mirrors the table', () => {
 		expect(alertCellText(alert(), 'fix')).toBe('');
 	});
 
-	test('status follows the badge: silenced wins over muted, and carries its expiry', () => {
+	test('status follows the badge: silenced wins over muted, and carries its expiry as an ISO timestamp', () => {
 		const silencedUntil = '2026-12-02T09:00:00.000Z';
-		expect(alertCellText(alert({ isSilenced: true, silencedUntil }), 'status')).toMatch(/^Silenced until /);
+		expect(alertCellText(alert({ isSilenced: true, silencedUntil }), 'status')).toBe(
+			'Silenced until 2026-12-02T09:00:00.000Z'
+		);
 		expect(alertCellText(alert({ isSilenced: true }), 'status')).toBe('Silenced');
 		expect(alertCellText(alert({ isMuted: true }), 'status')).toBe('Muted');
 		expect(alertCellText(alert({ status: AlertStatus.RESOLVED }), 'status')).toBe('Resolved');
@@ -138,11 +139,12 @@ describe('alertsToCsv mirrors the table', () => {
 		expect(alertCellText(alert(), 'owner')).toBe('Unassigned');
 	});
 
-	test("dates are the full timestamp the cell carries, never the time-only form today's rows show", () => {
-		const today = new Date().toISOString();
-		expect(alertCellText(alert({ startsAt: today }), 'startsAt')).toBe(formatFullTimestamp(today));
+	test('dates are ISO timestamps — unambiguous on any machine — not the locale display the cell shows', () => {
+		expect(alertCellText(alert({ startsAt: '2026-12-01T10:00:00.000Z' }), 'startsAt')).toBe(
+			'2026-12-01T10:00:00.000Z'
+		);
 		expect(alertCellText(alert({ updatedAt: '2026-12-01T10:05:00.000Z' }), 'updatedAt')).toBe(
-			formatFullTimestamp('2026-12-01T10:05:00.000Z')
+			'2026-12-01T10:05:00.000Z'
 		);
 	});
 

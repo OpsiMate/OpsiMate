@@ -10,8 +10,7 @@ import {
 import { stripHtml } from '@/components/shared';
 import { csvField } from '@/lib/csv';
 import { extractTagKeyFromColumnId, isTagKeyColumn } from '@/types';
-import { formatFullTimestamp } from './AlertsTable/AlertsTable.utils';
-import { getStatusIndicator } from './StatusBadge/StatusBadge';
+import { getStatusIndicator } from './StatusBadge/StatusBadge.utils';
 
 // CSV export of the alerts table — the table, not the alert model: the columns the user
 // has visible, in the order they sit on screen, with the text each cell shows. Hidden
@@ -36,9 +35,15 @@ const NON_DATA_COLUMNS = new Set(['select', 'actions']);
 
 // The text a cell shows for a column, as the row renders it: labels for the icon columns
 // (type, severity, fix, status), markup stripped from the summary, the owner's name or
-// "Unassigned", the full timestamp the date cells carry in their tooltip and copy (the
-// cell itself drops the date for today's rows, which a file must not), a tag column's
-// value. A placeholder the row draws for "nothing" ("-") is not data and is left empty.
+// "Unassigned", a tag column's value. A placeholder the row draws for "nothing" ("-") is
+// not data and is left empty.
+//
+// Dates are the one deliberate departure from the screen: the cells show the viewer's
+// locale and timezone with no zone marker ("12/01/2026, 10:00:00" — 1 December or 12
+// January, and in whose timezone?), which a file opened on another machine, or by a
+// spreadsheet, cannot read back. They are written as the ISO timestamps the API carries,
+// which every spreadsheet parses and no reader can misorder. The same for a silence's
+// expiry inside the status label.
 export const alertCellText = (alert: Alert, column: string, ownerNames?: Map<string, string>): string => {
 	switch (column) {
 		case 'type':
@@ -52,7 +57,9 @@ export const alertCellText = (alert: Alert, column: string, ownerNames?: Map<str
 			return fix ? FIX_LABELS[fix] : '';
 		}
 		case 'status':
-			return getStatusIndicator(alert).label;
+			return alert.isSilenced && alert.silencedUntil
+				? `Silenced until ${alert.silencedUntil}`
+				: getStatusIndicator(alert).label;
 		case 'summary':
 			return alert.summary ? stripHtml(alert.summary) : '';
 		case 'lastComment':
@@ -61,9 +68,9 @@ export const alertCellText = (alert: Alert, column: string, ownerNames?: Map<str
 			if (!alert.ownerId) return 'Unassigned';
 			return ownerNames?.get(alert.ownerId) ?? alert.ownerId;
 		case 'startsAt':
-			return formatFullTimestamp(alert.startsAt) ?? String(alert.startsAt);
+			return alert.startsAt;
 		case 'updatedAt':
-			return formatFullTimestamp(alert.updatedAt) ?? String(alert.updatedAt);
+			return alert.updatedAt;
 		default: {
 			if (isTagKeyColumn(column)) {
 				const key = extractTagKeyFromColumnId(column);
