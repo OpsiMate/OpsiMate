@@ -116,6 +116,18 @@ describe('alertsToCsv mirrors the table', () => {
 		expect(rows[1]).toEqual(['Disk almost full', 'eu']);
 	});
 
+	test('an empty label (a tag key of separators only) falls back to the key, as the table does', () => {
+		const underscore = getTagKeyColumnId('_');
+		const rows = records(
+			alertsToCsv([alert({ tags: { _: 'x' } })], {
+				columns: ['alertName', underscore],
+				columnLabels: { ...COLUMN_LABELS, [underscore]: '' },
+			})
+		);
+		expect(rows[0]).toEqual(['Alert Name', '_']);
+		expect(rows[1]).toEqual(['Disk almost full', 'x']);
+	});
+
 	test('icon columns are written as the label the badge shows', () => {
 		const row = records(
 			exportWith(

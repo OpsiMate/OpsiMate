@@ -101,9 +101,10 @@ export const alertsToCsv = (alerts: Alert[], options: AlertsCsvOptions): string 
 	const columns = options.columns.filter((column) => !NON_DATA_COLUMNS.has(column));
 	// A tag column the page has no label for (a saved view whose tag key is no longer among
 	// the loaded alerts) is headed by its key, as the table heads it — never by the column id.
+	// `||`, not `??`: a tag key of separators only ("_") formats to an empty label, and the
+	// table falls back to the key there too.
 	const labelOf = (column: string): string =>
-		options.columnLabels[column] ??
-		(isTagKeyColumn(column) ? (extractTagKeyFromColumnId(column) ?? column) : column);
+		options.columnLabels[column] || (isTagKeyColumn(column) ? extractTagKeyFromColumnId(column) || column : column);
 	const header = columns.map((column) => csvField(labelOf(column))).join(',');
 	const rows = alerts.map((alert) =>
 		columns.map((column) => csvField(alertCellText(alert, column, options.ownerNames))).join(',')
