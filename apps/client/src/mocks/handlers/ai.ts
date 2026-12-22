@@ -7,6 +7,9 @@ import { API_BASE, nowIso } from './shared';
 const aiConfigState = {
 	region: 'us-east-1',
 	modelId: '',
+	// The settings form reads this as a string ('' = default endpoint); a missing
+	// field made Save throw in the playground.
+	baseUrl: '',
 	hasApiKey: false,
 	enabled: false,
 	updatedAt: null as string | null,
@@ -26,6 +29,7 @@ export const aiHandlers = [
 		const body = (await request.json().catch(() => ({}))) as UpdateAiConfig;
 		if (body.region !== undefined) aiConfigState.region = body.region;
 		if (body.modelId !== undefined) aiConfigState.modelId = body.modelId;
+		if (body.baseUrl !== undefined) aiConfigState.baseUrl = body.baseUrl;
 		if (body.apiKey !== undefined) aiConfigState.hasApiKey = body.apiKey !== null;
 		if (body.enabled !== undefined) aiConfigState.enabled = body.enabled;
 		aiConfigState.updatedAt = nowIso();

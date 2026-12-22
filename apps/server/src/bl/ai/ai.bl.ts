@@ -377,8 +377,8 @@ export class AiBL {
 						'conditions `field = "value"`, `field != "value"`, `field contains "text"`, `field not contains "text"`, ' +
 						'`field starts with "text"`, `field exists`, `field not exists`; combine with AND, OR, NOT and parentheses. ' +
 						'Fields: alertName, summary, status, severity, type, owner, lastComment, or a tag key from the vocabulary ' +
-						'(write the bare key, e.g. `site = "japan"`). Example: ' +
-						'`(application = "shark" AND site = "japan" AND NOT site = "israel") AND (alertName contains "1234" OR alertName contains "213")`. ' +
+						'written as `tag.<key>` (e.g. `tag.site = "japan"`), never bare, so a tag named like a field is not mistaken for it. Example: ' +
+						'`(tag.application = "shark" AND tag.site = "japan" AND NOT tag.site = "israel") AND (alertName contains "1234" OR alertName contains "213")`. ' +
 						'Keep `explanation` to one short sentence describing your interpretation.',
 				},
 			],

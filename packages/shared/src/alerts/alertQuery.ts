@@ -808,6 +808,10 @@ export const computeAlertFacets = (
 	}
 	const facetFields = fields ?? [...BASE_ALERT_FACET_FIELDS, ...tagKeys.map((tk) => getTagKeyColumnId(tk.key))];
 	const resolved = resolveFilters(alerts, filters, users);
+	// The expression is evaluated once per alert here, not once per alert per facet
+	// field: it is the same for every field, and the field loop below would multiply
+	// the work by the number of fields.
+	const passesExpression = expressionPredicate ? alerts.map((alert) => expressionPredicate(alert, users)) : null;
 
 	const columns = fieldColumns(alerts, facetFields, users);
 	const facets: Record<string, Record<string, number>> = {};
@@ -820,7 +824,7 @@ export const computeAlertFacets = (
 			// The sidebar describes what each filter WOULD show, so a field's own
 			// filter is skipped when counting that field.
 			if (resolved.length > 0 && !passesResolved(resolved, i, column)) continue;
-			if (expressionPredicate && !expressionPredicate(alerts[i], users)) continue;
+			if (passesExpression && !passesExpression[i]) continue;
 			counts[value] = (counts[value] ?? 0) + 1;
 		}
 		facets[field] = counts;

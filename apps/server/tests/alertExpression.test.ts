@@ -111,13 +111,13 @@ describe('parseAlertExpression — the grammar', () => {
 			value: 'disk',
 		});
 		expect(parse('summary does not contain disk')).toEqual(parse('summary not contains disk'));
-		expect(parse('name starts with GCP')).toEqual({
+		expect(parse('alertName starts with GCP')).toEqual({
 			type: 'leaf',
 			field: 'alertName',
 			op: 'startsWith',
 			value: 'GCP',
 		});
-		expect(parse('name startswith GCP')).toEqual(parse('name starts with GCP'));
+		expect(parse('alertName startswith GCP')).toEqual(parse('alertName starts with GCP'));
 		expect(parse('site exists')).toEqual({ type: 'leaf', field: 'tagKey:site', op: 'exists' });
 		expect(parse('site not exists')).toEqual({ type: 'leaf', field: 'tagKey:site', op: 'notExists' });
 		expect(parse('summary has disk')).toEqual(parse('summary contains disk'));
@@ -170,11 +170,14 @@ describe('parseAlertExpression — the grammar', () => {
 });
 
 describe('field names', () => {
-	test('base fields by any alias, tags by key or with a tag prefix, bare names are tags', () => {
+	test('base fields by their canonical spellings, tags by key or with a tag prefix, bare names are tags', () => {
 		expect(normalizeAlertExpressionField('alertname')).toBe('alertName');
-		expect(normalizeAlertExpressionField('Name')).toBe('alertName');
-		expect(normalizeAlertExpressionField('comment')).toBe('lastComment');
-		expect(normalizeAlertExpressionField('priority')).toBe('severity');
+		expect(normalizeAlertExpressionField('ALERT_NAME')).toBe('alertName');
+		expect(normalizeAlertExpressionField('LastComment')).toBe('lastComment');
+		// Synonyms are NOT aliases: these are the tag names alerts most often carry.
+		expect(normalizeAlertExpressionField('priority')).toBe('tagKey:priority');
+		expect(normalizeAlertExpressionField('source')).toBe('tagKey:source');
+		expect(normalizeAlertExpressionField('name')).toBe('tagKey:name');
 		expect(normalizeAlertExpressionField('tag.site')).toBe('tagKey:site');
 		expect(normalizeAlertExpressionField('tags.site')).toBe('tagKey:site');
 		expect(normalizeAlertExpressionField('tag:site')).toBe('tagKey:site');
@@ -185,7 +188,7 @@ describe('field names', () => {
 	});
 
 	test('alertExpressionFields lists each field once', () => {
-		expect(alertExpressionFields(parse('a = 1 AND (b = 2 OR a = 3) AND NOT name contains x'))).toEqual([
+		expect(alertExpressionFields(parse('a = 1 AND (b = 2 OR a = 3) AND NOT alertName contains x'))).toEqual([
 			'tagKey:a',
 			'tagKey:b',
 			'alertName',
@@ -265,10 +268,10 @@ describe('matching', () => {
 		expect(matches('status = firing', alert)).toBe(true);
 		expect(matches('type = custom', alert)).toBe(true);
 		expect(matches('owner = unassigned', alert)).toBe(true);
-		expect(matches('name contains "us-east"', alert)).toBe(true);
-		expect(matches('name starts with gcp', alert)).toBe(true);
+		expect(matches('alertName contains "us-east"', alert)).toBe(true);
+		expect(matches('alertName starts with gcp', alert)).toBe(true);
 		expect(matches('summary contains failed', alert)).toBe(true);
-		expect(matches('comment contains looking', alert)).toBe(true);
+		expect(matches('lastComment contains looking', alert)).toBe(true);
 	});
 
 	test('tags: eq / neq / exists; an empty or missing tag does not exist', () => {

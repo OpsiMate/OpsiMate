@@ -51,24 +51,19 @@ export const ALERT_EXPRESSION_BASE_FIELDS = [
 ] as const;
 export type AlertExpressionBaseField = (typeof ALERT_EXPRESSION_BASE_FIELDS)[number];
 
+// Only spellings of the canonical names. A bare word that is not one of these is a tag
+// key, so a tag called "priority", "source" or "name" is reachable by its bare name —
+// synonyms here would silently swallow exactly the tag names alerts most often carry.
 const FIELD_ALIASES: Record<string, AlertExpressionBaseField> = {
 	alertname: 'alertName',
 	alert_name: 'alertName',
-	name: 'alertName',
-	title: 'alertName',
 	summary: 'summary',
-	description: 'summary',
 	status: 'status',
 	severity: 'severity',
-	priority: 'severity',
 	type: 'type',
-	integration: 'type',
-	source: 'type',
 	owner: 'owner',
-	assignee: 'owner',
 	lastcomment: 'lastComment',
 	last_comment: 'lastComment',
-	comment: 'lastComment',
 };
 
 // The canonical field id for what the user wrote: a base field by any alias, or a tag

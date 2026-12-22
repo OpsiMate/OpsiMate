@@ -159,7 +159,7 @@ export interface FacetsParams {
 // The server's ExpressionParamSchema: absent or blank is "none", anything else must
 // parse — the engine itself would silently ignore an unparseable text, and the
 // playground must 400 where production does.
-const expressionParam = (url: URL): string | undefined => {
+export const expressionParam = (url: URL): string | undefined => {
 	const raw = url.searchParams.get('expression');
 	if (raw === null || raw.trim() === '') return undefined;
 	const parsed = parseAlertExpression(raw);
