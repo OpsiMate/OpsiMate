@@ -625,6 +625,7 @@ const Alerts = () => {
 		handleSelectAlerts([]);
 		updateDashboardField('filters', result.filters);
 		updateDashboardField('query', result.search ?? '');
+		updateDashboardField('expression', result.expression ?? '');
 		updateDashboardField('timeRange', aiFilterTimeRange(result));
 	};
 

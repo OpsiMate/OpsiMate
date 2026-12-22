@@ -1,5 +1,6 @@
+import { AlertExpression, parseAlertExpression, printAlertExpression } from './alertExpression';
 import { AlertFacetsResult, BASE_ALERT_FACET_FIELDS } from './alertQuery';
-import { isTagKeyColumn } from './alertView';
+import { TAG_KEY_COLUMN_PREFIX, getTagKeyColumnId, isTagKeyColumn } from './alertView';
 
 // The vocabulary of the alerts filter record (field -> accepted display values, "!field"
 // for exclusion), as the live facets describe it. Shared by everything that accepts a
@@ -124,4 +125,43 @@ export const validateFilters = (raw: Record<string, string[]>, facets: AlertFace
 		filters[key] = [...new Set(values.map((v) => canonical.get(v.toLowerCase()) as string))];
 	}
 	return problems.length > 0 ? { ok: false, problems } : { ok: true, filters };
+};
+
+// The AI feature's advanced expression, checked the way its filters are: it must parse,
+// every tag it names must be a tag the alerts actually carry (keys matched
+// case-insensitively and written back canonically), and values of the fixed-vocabulary
+// fields (status, severity, type, owner) under = / != are canonicalised to the known
+// casing. Anything that fails drops the WHOLE expression rather than part of it — a
+// pruned AND widens and a pruned OR narrows, and neither is what was asked for.
+export const sanitizeExpression = (raw: unknown, facets: AlertFacetsResult): string | undefined => {
+	if (typeof raw !== 'string' || raw.trim() === '') return undefined;
+	const parsed = parseAlertExpression(raw);
+	if (!parsed.ok) return undefined;
+	const tagKeys = new Map(facets.tagKeys.map((info) => [info.key.toLowerCase(), info.key]));
+	let valid = true;
+	const fix = (node: AlertExpression): AlertExpression => {
+		switch (node.type) {
+			case 'and':
+			case 'or':
+				return { type: node.type, items: node.items.map(fix) };
+			case 'not':
+				return { type: 'not', item: fix(node.item) };
+			case 'leaf': {
+				if (isTagKeyColumn(node.field)) {
+					const key = tagKeys.get(node.field.slice(TAG_KEY_COLUMN_PREFIX.length).toLowerCase());
+					if (key === undefined) {
+						valid = false;
+						return node;
+					}
+					return { ...node, field: getTagKeyColumnId(key) };
+				}
+				if (node.value === undefined || (node.op !== 'eq' && node.op !== 'neq')) return node;
+				const known = knownFilterValues(node.field, facets);
+				const canonical = known.find((v) => v.toLowerCase() === node.value?.toLowerCase());
+				return canonical === undefined ? node : { ...node, value: canonical };
+			}
+		}
+	};
+	const fixed = fix(parsed.expression);
+	return valid ? printAlertExpression(fixed) : undefined;
 };

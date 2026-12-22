@@ -911,6 +911,9 @@ export interface AiFilterResult {
 	filters: Record<string, string[]>;
 	// Free-text search for anything the structured filters can't express (alert names).
 	search?: string;
+	// An advanced filter expression (see alerts/alertExpression.ts) for requests the flat
+	// filter record cannot say: OR across fields, name/summary contains, nested NOT.
+	expression?: string;
 	// Rolling window in minutes; the client maps it onto its nearest time preset.
 	lastMinutes?: number;
 	// One short sentence the UI shows so the user can sanity-check the interpretation.

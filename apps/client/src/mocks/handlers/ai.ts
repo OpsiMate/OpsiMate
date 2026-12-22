@@ -56,10 +56,17 @@ export const aiHandlers = [
 		if (q.includes('unassigned') || q.includes('nobody') || q.includes('no owner')) filters.owner = ['Unassigned'];
 		if (q.includes('prod')) filters['tagKey:env'] = ['prod'];
 		const lastMinutes = q.includes('hour') ? 60 : q.includes('today') ? 1440 : undefined;
+		// A request the flat filters cannot say lands as an advanced expression instead,
+		// the way the real translation does.
+		const expression =
+			q.includes('kafka') && q.includes('redis')
+				? '(service = "kafka" OR service = "redis") AND NOT severity = "Info"'
+				: undefined;
 		return HttpResponse.json({
 			success: true,
 			data: {
 				filters,
+				...(expression ? { expression } : {}),
 				...(lastMinutes ? { lastMinutes } : {}),
 				explanation: 'Playground interpretation of your request.',
 			},
