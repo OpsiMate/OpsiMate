@@ -1,57 +1,84 @@
-import type { Alert } from '@OpsiMate/shared';
+import {
+	Alert,
+	FIX_LABELS,
+	getAlertFix,
+	getAlertSeverity,
+	getIntegrationLabel,
+	resolveAlertIntegration,
+	SEVERITY_LABELS,
+} from '@OpsiMate/shared';
+import { stripHtml } from '@/components/shared';
 import { csvField } from '@/lib/csv';
-import { getAlertLinks } from './utils/links.utils';
+import { extractTagKeyFromColumnId, isTagKeyColumn } from '@/types';
+import { getStatusIndicator } from './StatusBadge/StatusBadge.utils';
 
-// CSV export of the alerts table. The serializer is pure so it can be tested
-// byte-for-byte; the click-the-link plumbing lives in the component, the same split the
-// alert-history export uses.
-
-export const ALERTS_CSV_COLUMNS = [
-	'id',
-	'status',
-	'severity',
-	'type',
-	'alertName',
-	'summary',
-	'owner',
-	'team',
-	'startsAt',
-	'updatedAt',
-	'silenced',
-	'tags',
-	'alertUrl',
-	'links',
-	'incidentId',
-] as const;
+// CSV export of the alerts table — the table, not the alert model: the columns the user
+// has visible, in the order they sit on screen, with the text each cell shows. Hidden
+// columns stay out of the file and a tag the table shows as its own column is its own
+// column here too; nothing is added that the screen does not have. The serializer is
+// pure so it can be tested byte-for-byte; the click-the-link plumbing lives in the
+// component, the same split the alert-history export uses.
 
 export interface AlertsCsvOptions {
+	// The table's data columns, in display order (no select / actions column). Required:
+	// the file mirrors the table, so it has no column list of its own.
+	columns: string[];
+	// Column id -> header label, as the table header shows it (tag columns included).
+	columnLabels: Record<string, string>;
 	// Owner id -> display name. An id the map does not know is written as the id, so an
 	// export is never blank where the dashboard shows a name.
 	ownerNames?: Map<string, string>;
 }
 
-// The alert's effective links as "label: url" pairs — the same `getAlertLinks()` the details
-// panel and the row menu render, so the file lists the links the app shows instead of a
-// second reading of the same fields. That also folds a legacy `alertUrl`/`runbookUrl` pair in
-// as Source/Runbook, so an alert whose runbook lives there is not exported without it. The
-// `alertUrl` column stays beside this one: integrations still populate it. A link with no
-// label is written as its url rather than as a dangling ": ".
-const formatLinks = (alert: Alert): string =>
-	getAlertLinks(alert)
-		.map((link) => (link.label ? `${link.label}: ${link.url}` : link.url))
-		.join('; ');
+// Rendered by the row but not data: the tick box and the actions menu.
+const NON_DATA_COLUMNS = new Set(['select', 'actions']);
 
-const formatTags = (tags: Record<string, string> | undefined): string =>
-	Object.entries(tags ?? {})
-		.map(([key, value]) => `${key}=${value}`)
-		.join('; ');
-
-// A silenced alert carries its expiry; "forever" is a silenced alert with no expiry, and
-// an unsilenced one leaves the cell empty. A plain yes/no would hide when the silence
-// lapses, which is the one thing an export is often used to check.
-const formatSilence = (alert: Alert): string => {
-	if (!alert.isSilenced) return '';
-	return alert.silencedUntil ?? 'forever';
+// The text a cell shows for a column, as the row renders it: labels for the icon columns
+// (type, severity, fix, status), markup stripped from the summary, the owner's name or
+// "Unassigned", a tag column's value. A placeholder the row draws for "nothing" ("-") is
+// not data and is left empty.
+//
+// Dates are the one deliberate departure from the screen: the cells show the viewer's
+// locale and timezone with no zone marker ("12/01/2026, 10:00:00" — 1 December or 12
+// January, and in whose timezone?), which a file opened on another machine, or by a
+// spreadsheet, cannot read back. They are written as the ISO timestamps the API carries,
+// which every spreadsheet parses and no reader can misorder. The same for a silence's
+// expiry inside the status label.
+export const alertCellText = (alert: Alert, column: string, ownerNames?: Map<string, string>): string => {
+	switch (column) {
+		case 'type':
+			return getIntegrationLabel(resolveAlertIntegration(alert));
+		case 'alertName':
+			return alert.alertName ?? '';
+		case 'severity':
+			return SEVERITY_LABELS[getAlertSeverity(alert)];
+		case 'fix': {
+			const fix = getAlertFix(alert);
+			return fix ? FIX_LABELS[fix] : '';
+		}
+		case 'status':
+			return alert.isSilenced && alert.silencedUntil
+				? `Silenced until ${alert.silencedUntil}`
+				: getStatusIndicator(alert).label;
+		case 'summary':
+			return alert.summary ? stripHtml(alert.summary) : '';
+		case 'lastComment':
+			return alert.lastComment ?? '';
+		case 'owner':
+			if (!alert.ownerId) return 'Unassigned';
+			return ownerNames?.get(alert.ownerId) ?? alert.ownerId;
+		case 'startsAt':
+			return alert.startsAt;
+		case 'updatedAt':
+			return alert.updatedAt;
+		default: {
+			if (isTagKeyColumn(column)) {
+				const key = extractTagKeyFromColumnId(column);
+				return (key && alert.tags?.[key]) || '';
+			}
+			return '';
+		}
+	}
 };
 
 // A selection holds the objects it was ticked from, and a refetch replaces those objects:
@@ -70,35 +97,19 @@ export const resolveSelected = (selected: Alert[], loadedById: Map<string, Alert
 export const alertsByIdPreferringActive = (active: Alert[], resolved: Alert[]): Map<string, Alert> =>
 	new Map([...resolved, ...active].map((alert) => [alert.id, alert]));
 
-export const alertsToCsv = (alerts: Alert[], options: AlertsCsvOptions = {}): string => {
-	const ownerLabel = (alert: Alert): string => {
-		if (!alert.ownerId) return '';
-		return options.ownerNames?.get(alert.ownerId) ?? alert.ownerId;
-	};
-
+export const alertsToCsv = (alerts: Alert[], options: AlertsCsvOptions): string => {
+	const columns = options.columns.filter((column) => !NON_DATA_COLUMNS.has(column));
+	// A tag column the page has no label for (a saved view whose tag key is no longer among
+	// the loaded alerts) is headed by its key, as the table heads it — never by the column id.
+	// `||`, not `??`: a tag key of separators only ("_") formats to an empty label, and the
+	// table falls back to the key there too.
+	const labelOf = (column: string): string =>
+		options.columnLabels[column] || (isTagKeyColumn(column) ? extractTagKeyFromColumnId(column) || column : column);
+	const header = columns.map((column) => csvField(labelOf(column))).join(',');
 	const rows = alerts.map((alert) =>
-		[
-			alert.id,
-			alert.status,
-			alert.severity,
-			alert.type,
-			alert.alertName ?? '',
-			alert.summary ?? '',
-			ownerLabel(alert),
-			alert.team ?? '',
-			alert.startsAt,
-			alert.updatedAt,
-			formatSilence(alert),
-			formatTags(alert.tags),
-			alert.alertUrl ?? '',
-			formatLinks(alert),
-			alert.incidentId == null ? '' : String(alert.incidentId),
-		]
-			.map(csvField)
-			.join(',')
+		columns.map((column) => csvField(alertCellText(alert, column, options.ownerNames))).join(',')
 	);
-
-	return [ALERTS_CSV_COLUMNS.map(csvField).join(','), ...rows].join('\r\n');
+	return [header, ...rows].join('\r\n');
 };
 
 // "alert-export-view-183-2026-12-07-17-04-05.csv" — the scope and the row count are in the
