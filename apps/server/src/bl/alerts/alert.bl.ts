@@ -1570,7 +1570,7 @@ export class AlertBL {
 			eventsSnapshot.etag,
 			// Owners participate: dashboard scopes can filter by owner display name.
 			ownersSnapshot.etag,
-			stableQueryKey({ from, to: query.to, timeZone, filters, search, tagKey }),
+			stableQueryKey({ from, to: query.to, timeZone, filters, search, expression, tagKey }),
 		].join('|');
 		if (cacheTtl > 0) {
 			const cached = this.analyticsCache.get(cacheKey);

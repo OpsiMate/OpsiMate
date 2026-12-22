@@ -31,6 +31,7 @@ export const useAlertGroupSummaries = (
 			params.from ?? null,
 			params.to ?? null,
 			params.search ?? null,
+			params.expression ?? null,
 		],
 		enabled: (options?.enabled ?? true) && groupBy.length > 0,
 		queryFn: async () => {

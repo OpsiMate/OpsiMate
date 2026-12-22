@@ -2,6 +2,7 @@
 export interface AlertAnalyticsKeyScope {
 	filters: Record<string, string[]> | null;
 	search: string | null;
+	expression: string | null;
 	tagKey: string | null;
 }
 
@@ -17,7 +18,16 @@ export const queryKeys = {
 	bulkAlertAction: ['bulkAlertAction'] as const,
 	// Starts with `alerts`, so invalidating queryKeys.alerts refreshes the Insights page too.
 	alertAnalytics: (from: string | null, timeZone: string, scope: AlertAnalyticsKeyScope) =>
-		[...queryKeys.alerts, 'analytics', from, timeZone, scope.filters, scope.search, scope.tagKey] as const,
+		[
+			...queryKeys.alerts,
+			'analytics',
+			from,
+			timeZone,
+			scope.filters,
+			scope.search,
+			scope.expression,
+			scope.tagKey,
+		] as const,
 	// Shared prefix for every alert-history query; invalidations target this so a
 	// mutation can drop all per-alert histories (see useRunAction, useBulkAlertAction, ...).
 	alertHistoryAll: ['alertHistory'] as const,

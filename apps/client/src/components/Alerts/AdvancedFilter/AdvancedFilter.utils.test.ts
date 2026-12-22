@@ -95,6 +95,16 @@ describe('AdvancedFilter.utils', () => {
 			expect(builderToText(newGroup())).toBe('');
 		});
 
+		it('treats an "Other tag…" rule with no key typed as incomplete', () => {
+			const root = newGroup('and', [
+				rule({ field: 'tagKey:', op: 'eq', value: 'prod' }),
+				rule({ field: 'tagKey:  ', op: 'eq', value: 'prod' }),
+				rule({ field: 'tagKey:env', op: 'eq', value: 'prod' }),
+			]);
+			expect(incompleteRuleCount(root)).toBe(2);
+			expect(builderToText(root)).toBe('env = "prod"');
+		});
+
 		it('does not need a value for exists / does not exist', () => {
 			const root = newGroup('and', [rule({ field: 'tagKey:site', op: 'exists', value: '' })]);
 			expect(incompleteRuleCount(root)).toBe(0);
@@ -133,6 +143,7 @@ describe('AdvancedFilter.utils', () => {
 			const options = fieldOptions(['site', 'app'], ['tagKey:zone', 'alertName']);
 			const tags = options.filter((option) => option.group === 'Tags').map((option) => option.label);
 			expect(tags).toEqual(['app', 'site', 'zone']);
+			expect(fieldOptions([], ['tagKey:']).filter((option) => option.group === 'Tags')).toEqual([]);
 			expect(options[0]).toEqual({ value: 'alertName', label: 'Alert name', group: 'Fields' });
 		});
 	});

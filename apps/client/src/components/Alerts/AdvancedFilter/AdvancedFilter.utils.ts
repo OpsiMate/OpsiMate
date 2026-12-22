@@ -92,7 +92,8 @@ export const fieldOptions = (tagKeys: string[], inUse: string[] = []): FieldOpti
 	}));
 	const tags = new Set(tagKeys);
 	for (const field of inUse) {
-		if (isTagKeyColumn(field)) tags.add(field.slice('tagKey:'.length));
+		const key = isTagKeyColumn(field) ? field.slice('tagKey:'.length).trim() : '';
+		if (key !== '') tags.add(key);
 	}
 	const tagOptions: FieldOption[] = [...tags]
 		.sort((a, b) => a.localeCompare(b))
@@ -137,9 +138,13 @@ export const textToBuilder = (text: string): BuilderGroup => {
 	return parsed.ok ? expressionToBuilder(parsed.expression) : newGroup();
 };
 
-// A rule is complete when it has a field and, for operators that take one, a value.
+// A rule is complete when it has a field (a tag field needs its key: "Other tag…" with
+// nothing typed is not one) and, for operators that take one, a value.
+const hasField = (field: string): boolean =>
+	isTagKeyColumn(field) ? field.slice('tagKey:'.length).trim() !== '' : field.trim() !== '';
+
 export const isRuleComplete = (rule: BuilderRule): boolean =>
-	rule.field.trim() !== '' && (!operatorTakesValue(rule.op) || rule.value.trim() !== '');
+	hasField(rule.field) && (!operatorTakesValue(rule.op) || rule.value.trim() !== '');
 
 // Builder -> AST, dropping incomplete rules and empty groups; null when nothing is left.
 const toExpression = (node: BuilderNode): AlertExpression | null => {

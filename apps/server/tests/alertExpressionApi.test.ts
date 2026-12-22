@@ -118,9 +118,13 @@ describe('expression on the other list-shaped endpoints', () => {
 		expect(bad.status).toBe(400);
 	});
 
-	test('analytics scope accepts it and rejects a broken one', async () => {
-		const ok = await get(`/api/v1/alerts/analytics?tz=UTC&expression=${q(QUESTION)}`);
-		expect(ok.status).toBe(200);
+	test('analytics scope applies it — and the cache keys on it, so the unscoped answer is not reused', async () => {
+		const all = await get('/api/v1/alerts/analytics?tz=UTC');
+		expect(all.status).toBe(200);
+		const scoped = await get(`/api/v1/alerts/analytics?tz=UTC&expression=${q(QUESTION)}`);
+		expect(scoped.status).toBe(200);
+		expect(scoped.body.data.overview.totalEpisodes.value).toBe(2);
+		expect(all.body.data.overview.totalEpisodes.value).toBeGreaterThan(2);
 		expect((await get(`/api/v1/alerts/analytics?tz=UTC&expression=${q('a = ')}`)).status).toBe(400);
 	});
 });
