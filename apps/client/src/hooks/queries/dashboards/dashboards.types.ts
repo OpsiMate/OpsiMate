@@ -16,6 +16,7 @@ export interface Dashboard {
 	splitByAssignment?: boolean;
 	severityColors?: boolean;
 	query: string;
+	expression?: string;
 	groupBy: string[];
 	timeRange?: DashboardTimeRange;
 	createdAt?: string;
@@ -32,6 +33,7 @@ export interface CreateDashboardInput {
 	splitByAssignment?: boolean;
 	severityColors?: boolean;
 	query: string;
+	expression?: string;
 	groupBy: string[];
 	timeRange?: DashboardTimeRange;
 }

@@ -256,6 +256,7 @@ const Alerts = () => {
 		const window = toCoarseWindow(dashboardState.timeRange);
 		return {
 			filters: statusSuspendedFilters,
+			expression: dashboardState.expression || undefined,
 			from: window.from,
 			to: window.to,
 			search: dashboardState.query || undefined,
@@ -438,7 +439,12 @@ const Alerts = () => {
 	// fallback (facets request in flight or failed).
 	// Every variant carries the list's coarse window, so a count never disagrees with the
 	// rows under it; the resolved counts are only fetched for a tab that shows resolved.
-	const facetsWindow = useMemo(() => ({ from: baseQuery.from, to: baseQuery.to }), [baseQuery.from, baseQuery.to]);
+	// The advanced expression rides along: the sidebar then counts what the list under it
+	// shows, the way it follows the window.
+	const facetsWindow = useMemo(
+		() => ({ from: baseQuery.from, to: baseQuery.to, expression: baseQuery.expression }),
+		[baseQuery.from, baseQuery.to, baseQuery.expression]
+	);
 	const activeFacets = useAlertFacets(dashboardState.filters, facetsWindow);
 	const suspendedActiveFacets = useAlertFacets(statusSuspendedFilters, facetsWindow);
 	const resolvedFacets = useAlertFacets(statusSuspendedFilters, {
@@ -541,6 +547,7 @@ const Alerts = () => {
 		splitByAssignment: dashboardState.splitByAssignment,
 		severityColors: dashboardState.severityColors,
 		query: dashboardState.query,
+		expression: dashboardState.expression || undefined,
 		groupBy: dashboardState.groupBy,
 		timeRange: serializeTimeRange(dashboardState.timeRange),
 	});
@@ -623,6 +630,7 @@ const Alerts = () => {
 		const window = toCoarseWindow(dashboardState.timeRange);
 		return {
 			filters: dashboardState.filters,
+			expression: dashboardState.expression || undefined,
 			from: window.from ?? undefined,
 			to: window.to ?? undefined,
 			search: dashboardState.query || undefined,
@@ -645,7 +653,13 @@ const Alerts = () => {
 	const bulkCountQuery = useMemo(
 		() => buildBulkScopeQuery(),
 		// eslint-disable-next-line react-hooks/exhaustive-deps
-		[dashboardState.filters, dashboardState.timeRange, dashboardState.query, bulkWindowTick]
+		[
+			dashboardState.filters,
+			dashboardState.expression,
+			dashboardState.timeRange,
+			dashboardState.query,
+			bulkWindowTick,
+		]
 	);
 	const bulkMatchCount = useAlertMatchCount(bulkCountQuery, bulkCountEnabled);
 
@@ -668,11 +682,12 @@ const Alerts = () => {
 	const fullRecordCountQuery = useMemo(
 		() => ({
 			filters: dashboardState.filters,
+			expression: dashboardState.expression || undefined,
 			from: baseQuery.from ?? undefined,
 			to: baseQuery.to ?? undefined,
 			search: dashboardState.query || undefined,
 		}),
-		[dashboardState.filters, baseQuery.from, baseQuery.to, dashboardState.query]
+		[dashboardState.filters, dashboardState.expression, baseQuery.from, baseQuery.to, dashboardState.query]
 	);
 	// ONE request for BOTH panes (grouped by owner), polled at the list's own 5s
 	// cadence: the two headers can no longer disagree with each other, and against the
@@ -1287,6 +1302,7 @@ const Alerts = () => {
 				severityColors: dashboard.severityColors ?? readLegacySeverityColors(),
 				groupBy: dashboard.groupBy || [],
 				query: dashboard.query || '',
+				expression: dashboard.expression ?? '',
 				timeRange: deserializeTimeRange(dashboard.timeRange),
 			});
 		};

@@ -135,6 +135,7 @@ const SAVED_FIELDS = [
 	'name',
 	'description',
 	'query',
+	'expression',
 	'splitByAssignment',
 	'severityColors',
 	'groupBy',

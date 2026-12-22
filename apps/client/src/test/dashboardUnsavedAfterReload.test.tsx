@@ -29,6 +29,7 @@ const saved: DashboardState = {
 	severityColors: false,
 	groupBy: [],
 	query: '',
+	expression: '',
 	timeRange: { from: null, to: null, preset: null },
 };
 

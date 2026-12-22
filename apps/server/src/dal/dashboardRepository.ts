@@ -24,6 +24,7 @@ export class DashboardRepository {
 			filters: JSON.parse(dashboardRow.filters) as Record<string, unknown>,
 			visibleColumns: JSON.parse(dashboardRow.visible_columns) as string[],
 			query: dashboardRow.query,
+			expression: dashboardRow.expression || undefined,
 			columnOrder: dashboardRow.column_order ? (JSON.parse(dashboardRow.column_order) as string[]) : undefined,
 			columnWidths: dashboardRow.column_widths
 				? (JSON.parse(dashboardRow.column_widths) as Record<string, number>)
@@ -55,8 +56,8 @@ export class DashboardRepository {
 	async createDashboard(dashboard: Omit<Dashboard, 'createdAt' | 'id'>): Promise<number> {
 		return runAsync(() => {
 			const stmt = this.db.prepare(`
-                INSERT INTO dashboards (name, type, description, filters, visible_columns, column_order, column_widths, split_by_assignment, severity_colors, query, group_by, time_range)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO dashboards (name, type, description, filters, visible_columns, column_order, column_widths, split_by_assignment, severity_colors, query, expression, group_by, time_range)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             `);
 			const result = stmt.run(
 				dashboard.name,
@@ -69,6 +70,7 @@ export class DashboardRepository {
 				toDbBoolean(dashboard.splitByAssignment),
 				toDbBoolean(dashboard.severityColors),
 				dashboard.query,
+				dashboard.expression?.trim() || null,
 				JSON.stringify(dashboard.groupBy),
 				dashboard.timeRange ? JSON.stringify(dashboard.timeRange) : null
 			);
@@ -126,6 +128,10 @@ export class DashboardRepository {
 			if (!columns.some((col) => col.name === 'severity_colors')) {
 				this.db.prepare(`ALTER TABLE dashboards ADD COLUMN severity_colors INTEGER`).run();
 			}
+			// Backward compatibility: the advanced filter expression (text; NULL = none).
+			if (!columns.some((col) => col.name === 'expression')) {
+				this.db.prepare(`ALTER TABLE dashboards ADD COLUMN expression TEXT`).run();
+			}
 		});
 	}
 
@@ -144,6 +150,7 @@ export class DashboardRepository {
                 split_by_assignment = ?,
                 severity_colors = ?,
                 query = ?,
+                expression = ?,
                 group_by = ?,
                 time_range = ?
             WHERE id = ?
@@ -160,6 +167,7 @@ export class DashboardRepository {
 				toDbBoolean(dashboard.splitByAssignment),
 				toDbBoolean(dashboard.severityColors),
 				dashboard.query,
+				dashboard.expression?.trim() || null,
 				JSON.stringify(dashboard.groupBy),
 				dashboard.timeRange ? JSON.stringify(dashboard.timeRange) : null,
 				dashboardId

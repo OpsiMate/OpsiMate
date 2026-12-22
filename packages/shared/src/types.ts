@@ -419,6 +419,9 @@ export interface Dashboard {
 	splitByAssignment?: boolean;
 	severityColors?: boolean;
 	query: string;
+	// Advanced filter in the alertExpression grammar, ANDed with filters and query. Absent
+	// (or empty) on dashboards saved without one.
+	expression?: string;
 	groupBy: string[];
 	timeRange?: DashboardTimeRange;
 	createdAt?: string;
