@@ -174,6 +174,17 @@ describe('POST /api/v1/alerts/custom/zabbix', () => {
 		expect(second.alert.tags).toEqual({ severity: 'critical', host: 'web-2' });
 	});
 
+	test('an event tag keeps the colons inside its value', async () => {
+		await post({
+			event_id: '5012',
+			trigger_id: '82',
+			event_tags: 'url: https://example.com:8443/health, image:nginx:1.25',
+		});
+
+		const { alert } = await lookup('ZABBIX_5012');
+		expect(alert.tags).toMatchObject({ url: 'https://example.com:8443/health', image: 'nginx:1.25' });
+	});
+
 	test('trigger_url wins over zabbix_url', async () => {
 		await post({
 			event_id: '5005',
