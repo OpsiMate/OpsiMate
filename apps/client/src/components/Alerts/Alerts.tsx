@@ -1505,29 +1505,12 @@ const Alerts = () => {
 										</DropdownMenuContent>
 									</DropdownMenu>
 
-									<div className="min-w-[10rem] flex-1">
-										<SearchBar
-											searchTerm={dashboardState.query}
-											onSearchChange={(term) => updateDashboardField('query', term)}
-											onAiFilter={applyAiFilter}
-										/>
-									</div>
-
-									{/* The row answers two questions. WHAT is shown — view, search, time, and
-									    the silenced toggle, which a NOC flips all day — stays out here. HOW it is
-									    shown — split, colors, row height, fit — is set once and lives in one
-									    Display menu, and the two one-shot utilities (export, full screen) are
-									    icons at the edge. One row, by design: the search takes the slack. */}
-									<TimeFilter
-										value={dashboardState.timeRange ?? createEmptyTimeRange()}
-										onChange={(range) => updateDashboardField('timeRange', range)}
-									/>
-
 									{/* Silenced alerts are usually filtered out (a dashboard's status filter
 								    typically pins Firing), and digging into the sidebar to check what's
-								    silenced is a lot of clicks for a routine question. Active-only: the
-								    Resolved and All views suspend the status filter, so the button would
-								    be inert there. */}
+								    silenced is a lot of clicks for a routine question. It sits with the view
+								    selector: both answer "which alerts", the way an issue tracker keeps its
+								    state controls together at the left. Active-only: the Resolved and All
+								    views suspend the status filter, so the button would be inert there. */}
 									{activeTab === AlertTab.Active && (
 										<Button
 											variant={silencedShown ? 'default' : 'outline'}
@@ -1548,6 +1531,25 @@ const Alerts = () => {
 											)}
 										</Button>
 									)}
+
+									<div className="min-w-[10rem] flex-1">
+										<SearchBar
+											searchTerm={dashboardState.query}
+											onSearchChange={(term) => updateDashboardField('query', term)}
+											onAiFilter={applyAiFilter}
+										/>
+									</div>
+
+									{/* The row answers two questions. WHAT is shown — view and the silenced
+									    toggle (which alerts), then search (what in them), then time (when) —
+									    stays out here. HOW it is shown — split, colors, row height — is set
+									    once and lives in one Display menu, and the one-shot actions (fit,
+									    export, full screen) are icons at the edge. One row whenever it fits:
+									    the search takes the slack. */}
+									<TimeFilter
+										value={dashboardState.timeRange ?? createEmptyTimeRange()}
+										onChange={(range) => updateDashboardField('timeRange', range)}
+									/>
 
 									<div className="ml-auto flex shrink-0 items-center gap-1.5">
 										<AlertsDisplayMenu
