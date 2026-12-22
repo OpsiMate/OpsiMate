@@ -16,7 +16,7 @@ interface StatusIndicator {
 // "Jul 19, 14:30" in the viewer's locale/timezone — enough to know when the silence lifts.
 const formatSilencedUntil = (iso: string): string => formatShortDateTime(iso);
 
-const getStatusIndicator = (alert: Alert): StatusIndicator => {
+export const getStatusIndicator = (alert: Alert): StatusIndicator => {
 	if (alert.isSilenced)
 		return {
 			Icon: BellOff,

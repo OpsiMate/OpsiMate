@@ -1,12 +1,15 @@
-import { Alert, AlertSeverity, AlertStatus } from '@OpsiMate/shared';
+import { Alert, AlertFix, AlertSeverity, AlertStatus } from '@OpsiMate/shared';
 import { describe, expect, test } from 'vitest';
 import {
-	ALERTS_CSV_COLUMNS,
+	alertCellText,
 	alertsByIdPreferringActive,
 	alertsCsvFilename,
 	alertsToCsv,
 	resolveSelected,
 } from '@/components/Alerts/alertsCsv.utils';
+import { COLUMN_LABELS } from '@/components/Alerts/AlertsTable/AlertsTable.constants';
+import { formatFullTimestamp } from '@/components/Alerts/AlertsTable/AlertsTable.utils';
+import { getTagKeyColumnId } from '@/types';
 
 const alert = (overrides: Partial<Alert> = {}): Alert =>
 	({
@@ -66,127 +69,128 @@ const records = (csv: string): string[][] => {
 	return out;
 };
 
-// Assert by column NAME, not position: a new column (see `links`) shifts every index after
-// it, and a positional assertion would keep passing against the wrong cell.
-const cell = (row: string[], column: (typeof ALERTS_CSV_COLUMNS)[number]): string =>
-	row[ALERTS_CSV_COLUMNS.indexOf(column)];
+// The file mirrors the table: these tests export with a column list and labels the way
+// the page does, and assert by column NAME, never position.
+const SITE = getTagKeyColumnId('site');
+const LABELS: Record<string, string> = { ...COLUMN_LABELS, [SITE]: 'site' };
+const DEFAULT_COLUMNS = ['type', 'severity', 'status', 'alertName', 'summary', 'owner', 'startsAt'];
 
-describe('alertsToCsv', () => {
-	test('the header is the documented column list, and each alert becomes one record', () => {
-		const rows = records(alertsToCsv([alert(), alert({ id: 'a-2', alertName: 'CPU high' })]));
-		expect(rows).toHaveLength(3);
-		expect(rows[0]).toEqual([...ALERTS_CSV_COLUMNS]);
-		expect(cell(rows[1], 'id')).toBe('a-1');
-		expect(cell(rows[1], 'type')).toBe('Custom');
-		expect(cell(rows[1], 'alertName')).toBe('Disk almost full');
-		expect(rows[2][0]).toBe('a-2');
+const exportWith = (alerts: Alert[], columns: string[] = DEFAULT_COLUMNS, ownerNames?: Map<string, string>) =>
+	alertsToCsv(alerts, { columns, columnLabels: LABELS, ownerNames });
+
+const cell = (rows: string[][], rowIndex: number, column: string): string => {
+	const index = rows[0].indexOf(LABELS[column] ?? column);
+	if (index < 0) throw new Error(`column ${column} is not in the file`);
+	return rows[rowIndex][index];
+};
+
+describe('alertsToCsv mirrors the table', () => {
+	test('the header is the visible columns, in table order, with the table labels', () => {
+		const rows = records(exportWith([alert()], ['alertName', 'owner', 'status']));
+		expect(rows[0]).toEqual(['Alert Name', 'Owner', 'Status']);
+		expect(rows).toHaveLength(2);
+	});
+
+	test('a hidden column is not in the file, and the select/actions columns never are', () => {
+		const rows = records(exportWith([alert()], ['select', 'alertName', 'actions']));
+		expect(rows[0]).toEqual(['Alert Name']);
+		expect(rows[1]).toEqual(['Disk almost full']);
+	});
+
+	test('a tag shown as its own column is its own column, under the tag key', () => {
+		const rows = records(
+			exportWith([alert({ tags: { site: 'west', env: 'prod' } }), alert({ id: 'a-2' })], ['alertName', SITE])
+		);
+		expect(rows[0]).toEqual(['Alert Name', 'site']);
+		expect(cell(rows, 1, SITE)).toBe('west');
+		expect(cell(rows, 2, SITE)).toBe('');
+	});
+
+	test('icon columns are written as the label the badge shows', () => {
+		const row = records(
+			exportWith(
+				[alert({ type: 'Grafana', severity: AlertSeverity.WARNING, tags: { fix: AlertFix.AUTO } })],
+				['type', 'severity', 'fix', 'status']
+			)
+		);
+		expect(row[1]).toEqual(['Grafana', 'Warning', 'Auto fix', 'Firing']);
+		// No fix classification: the row draws a dash, the file leaves the cell empty.
+		expect(alertCellText(alert(), 'fix')).toBe('');
+	});
+
+	test('status follows the badge: silenced wins over muted, and carries its expiry', () => {
+		const silencedUntil = '2026-12-02T09:00:00.000Z';
+		expect(alertCellText(alert({ isSilenced: true, silencedUntil }), 'status')).toMatch(/^Silenced until /);
+		expect(alertCellText(alert({ isSilenced: true }), 'status')).toBe('Silenced');
+		expect(alertCellText(alert({ isMuted: true }), 'status')).toBe('Muted');
+		expect(alertCellText(alert({ status: AlertStatus.RESOLVED }), 'status')).toBe('Resolved');
+	});
+
+	test('summary is written with its markup stripped, as the cell shows it', () => {
+		expect(alertCellText(alert({ summary: '<b>disk</b> at <i>97%</i>' }), 'summary')).toBe('disk at 97%');
+		expect(alertCellText(alert({ summary: undefined }), 'summary')).toBe('');
+	});
+
+	test('owner is the display name, the raw id when the users list does not know it, and Unassigned otherwise', () => {
+		const owned = alert({ ownerId: 'u-1' });
+		expect(alertCellText(owned, 'owner', new Map([['u-1', 'Dana Levi']]))).toBe('Dana Levi');
+		expect(alertCellText(owned, 'owner')).toBe('u-1');
+		expect(alertCellText(alert(), 'owner')).toBe('Unassigned');
+	});
+
+	test("dates are the full timestamp the cell carries, never the time-only form today's rows show", () => {
+		const today = new Date().toISOString();
+		expect(alertCellText(alert({ startsAt: today }), 'startsAt')).toBe(formatFullTimestamp(today));
+		expect(alertCellText(alert({ updatedAt: '2026-12-01T10:05:00.000Z' }), 'updatedAt')).toBe(
+			formatFullTimestamp('2026-12-01T10:05:00.000Z')
+		);
+	});
+
+	test('last comment is the text, empty when there is none (the row draws a dash)', () => {
+		expect(alertCellText(alert({ lastComment: 'looking into it' }), 'lastComment')).toBe('looking into it');
+		expect(alertCellText(alert(), 'lastComment')).toBe('');
 	});
 
 	test('every field is quoted, so a value with a comma or a quote cannot shift columns', () => {
-		const csv = alertsToCsv([alert({ summary: 'disk 97%, inode 12%, "critical"' })]);
+		const csv = exportWith([alert({ summary: 'disk 97%, inode 12%, "critical"' })]);
 		const line = csv.split('\r\n')[1];
 		expect(line.startsWith('"')).toBe(true);
 		expect(line.endsWith('"')).toBe(true);
-		const row = records(csv)[1];
-		expect(row).toHaveLength(ALERTS_CSV_COLUMNS.length);
-		expect(cell(row, 'summary')).toBe('disk 97%, inode 12%, "critical"');
+		const rows = records(csv);
+		expect(rows[1]).toHaveLength(DEFAULT_COLUMNS.length);
+		expect(cell(rows, 1, 'summary')).toBe('disk 97%, inode 12%, "critical"');
 	});
 
 	test('an embedded newline stays inside its quoted field and does not create a record', () => {
-		const csv = alertsToCsv([alert({ summary: 'first line\nsecond line' })]);
-		expect(records(csv)).toHaveLength(2);
-		expect(cell(records(csv)[1], 'summary')).toBe('first line\r\nsecond line');
+		const rows = records(exportWith([alert({ summary: 'first line\nsecond line' })]));
+		expect(rows).toHaveLength(2);
+		expect(cell(rows, 1, 'summary')).toBe('first line\r\nsecond line');
 	});
 
 	test('a field that starts with a formula trigger gets a literal-text apostrophe', () => {
 		const formula = '=HYPERLINK("http://evil","x")';
-		const row = records(alertsToCsv([alert({ alertName: formula, tags: { '@cmd': 'x' } })]))[1];
-		expect(cell(row, 'alertName')).toBe(`'${formula}`);
-		expect(cell(row, 'tags')).toBe("'@cmd=x");
+		const rows = records(
+			exportWith([alert({ alertName: formula, tags: { site: '@cmd' } })], ['alertName', SITE, 'type'])
+		);
+		expect(cell(rows, 1, 'alertName')).toBe(`'${formula}`);
+		expect(cell(rows, 1, SITE)).toBe("'@cmd");
 		// ...and a benign value is untouched: the guard is invisible where it is not needed.
-		expect(cell(row, 'type')).toBe('Custom');
+		expect(cell(rows, 1, 'type')).toBe('Custom');
 	});
 
 	test('a value that only becomes formula-like after line-break normalization is neutralized', () => {
 		// A bare LF is not a trigger; written as CRLF it starts with CR, which is. The guard
 		// has to run on what the cell will contain, so the apostrophe has to appear.
-		const row = records(alertsToCsv([alert({ summary: '\n=1+1' })]))[1];
-		expect(cell(row, 'summary')).toBe("'\r\n=1+1");
-		expect(cell(records(alertsToCsv([alert({ summary: '\r\n=1+1' })]))[1], 'summary')).toBe("'\r\n=1+1");
+		expect(cell(records(exportWith([alert({ summary: '\n=1+1' })])), 1, 'summary')).toBe("'\r\n=1+1");
+		expect(cell(records(exportWith([alert({ summary: '\r\n=1+1' })])), 1, 'summary')).toBe("'\r\n=1+1");
 		// ...and a value whose line break is not leading keeps its break and its text.
-		expect(cell(records(alertsToCsv([alert({ summary: 'line one\rline two' })]))[1], 'summary')).toBe(
+		expect(cell(records(exportWith([alert({ summary: 'line one\rline two' })])), 1, 'summary')).toBe(
 			'line one\r\nline two'
 		);
 	});
 
-	test('owner is the display name when the users list is known, the raw id otherwise', () => {
-		const owned = alert({ ownerId: 'u-1' });
-		const names = new Map([['u-1', 'Dana Levi']]);
-		expect(cell(records(alertsToCsv([owned], { ownerNames: names }))[1], 'owner')).toBe('Dana Levi');
-		expect(cell(records(alertsToCsv([owned]))[1], 'owner')).toBe('u-1');
-		expect(cell(records(alertsToCsv([alert()]))[1], 'owner')).toBe('');
-	});
-
-	test('silenced carries its expiry: empty when not silenced, "forever", or the timestamp', () => {
-		expect(cell(records(alertsToCsv([alert()]))[1], 'silenced')).toBe('');
-		expect(cell(records(alertsToCsv([alert({ isSilenced: true })]))[1], 'silenced')).toBe('forever');
-		expect(
-			cell(
-				records(alertsToCsv([alert({ isSilenced: true, silencedUntil: '2026-12-02T09:00:00.000Z' })]))[1],
-				'silenced'
-			)
-		).toBe('2026-12-02T09:00:00.000Z');
-	});
-
-	test('tags flatten to "k=v; k2=v2", and an absent team or incident leaves the cell empty', () => {
-		const row = records(alertsToCsv([alert({ tags: { env: 'prod', service: 'api' }, incidentId: 12 })]))[1];
-		expect(cell(row, 'team')).toBe('');
-		expect(cell(row, 'tags')).toBe('env=prod; service=api');
-		expect(cell(row, 'incidentId')).toBe('12');
-		expect(cell(records(alertsToCsv([alert({ team: 'platform' })]))[1], 'team')).toBe('platform');
-	});
-
-	test('links join as "label: url", an unlabelled link is its url, and alertUrl keeps its column', () => {
-		const row = records(
-			alertsToCsv([
-				alert({
-					alertUrl: 'https://grafana.example.com/a/1',
-					links: [
-						{ label: 'Runbook', url: 'https://wiki.example.com/runbooks/disk' },
-						{ label: '', url: 'https://grafana.example.com/d/abc' },
-					],
-				}),
-			])
-		)[1];
-		expect(cell(row, 'links')).toBe(
-			'Runbook: https://wiki.example.com/runbooks/disk; https://grafana.example.com/d/abc'
-		);
-		// The legacy field is written too: integrations still populate it, and an alert may
-		// carry one, the other, or both.
-		expect(cell(row, 'alertUrl')).toBe('https://grafana.example.com/a/1');
-	});
-
-	// The column is populated from the same getAlertLinks() the details panel renders, so an
-	// alert that predates `links` — every integration still writes alertUrl/runbookUrl — does
-	// not export with an empty cell while the panel shows two buttons.
-	test('an alert with no links collection exports its legacy source and runbook as links', () => {
-		const row = records(
-			alertsToCsv([
-				alert({
-					alertUrl: 'https://grafana.example.com/a/1',
-					runbookUrl: 'https://wiki.example.com/runbooks/disk',
-				}),
-			])
-		)[1];
-		expect(cell(row, 'links')).toBe(
-			'Source: https://grafana.example.com/a/1; Runbook: https://wiki.example.com/runbooks/disk'
-		);
-		// An alert with neither leaves the cell empty rather than writing a dangling label.
-		expect(cell(records(alertsToCsv([alert({ alertUrl: '' })]))[1], 'links')).toBe('');
-	});
-
 	test('an empty view yields the header alone rather than an empty file', () => {
-		expect(alertsToCsv([])).toBe([...ALERTS_CSV_COLUMNS].map((column) => `"${column}"`).join(','));
+		expect(exportWith([], ['alertName', 'owner'])).toBe('"Alert Name","Owner"');
 	});
 });
 

@@ -1111,8 +1111,18 @@ const Alerts = () => {
 		const rows = selectedRows.length > 0 ? selectedRows : shownAlerts;
 		if (rows.length === 0) return;
 		const ownerNames = new Map(users.map((user) => [user.id, user.fullName || user.username]));
+		// The table as shown: its visible columns in their order (the same derivation the
+		// table uses), labelled as its header is — not a fixed schema of the alert model.
+		const exportColumns = columnOrder.filter((column) => column !== 'actions' && visibleColumns.includes(column));
 		const filename = alertsCsvFilename(rows.length, selectedRows.length > 0 ? 'selected' : 'view');
-		const url = URL.createObjectURL(new Blob([alertsToCsv(rows, { ownerNames })], { type: 'text/csv' }));
+		const csv = alertsToCsv(rows, {
+			columns: exportColumns,
+			// Base column labels plus the tag-key labels the page derives (allColumnLabels
+			// holds the latter only).
+			columnLabels: { ...COLUMN_LABELS, ...allColumnLabels },
+			ownerNames,
+		});
+		const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
 		const link = document.createElement('a');
 		link.href = url;
 		link.download = filename;
