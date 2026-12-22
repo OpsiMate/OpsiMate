@@ -129,3 +129,52 @@ describe('FilterPanel +/− controls', () => {
 		expect(within(row as HTMLElement).getByText('0')).toBeInTheDocument();
 	});
 });
+
+// The optional "advanced" slot: a filter the panel hosts but does not own (the alerts
+// page's expression). It renders above the sections, counts as one active filter, and
+// "Reset all filters" clears it together with the field filters.
+describe('FilterPanel advanced slot', () => {
+	test('renders the node and counts an active advanced filter', () => {
+		render(
+			<FilterPanel
+				config={config}
+				facets={facets}
+				filters={{ severity: ['Critical'] }}
+				onFilterChange={vi.fn()}
+				advanced={{ node: <div>advanced row</div>, active: true, onClear: vi.fn() }}
+			/>
+		);
+		expect(screen.getByText('advanced row')).toBeInTheDocument();
+		expect(screen.getByText('2')).toBeInTheDocument();
+	});
+
+	test('an inactive advanced filter adds nothing to the count', () => {
+		render(
+			<FilterPanel
+				config={config}
+				facets={facets}
+				filters={{}}
+				onFilterChange={vi.fn()}
+				advanced={{ node: <div>advanced row</div>, active: false, onClear: vi.fn() }}
+			/>
+		);
+		expect(screen.queryByTitle('Reset all filters')).not.toBeInTheDocument();
+	});
+
+	test('Reset all filters clears the advanced filter too', () => {
+		const onFilterChange = vi.fn();
+		const onClear = vi.fn();
+		render(
+			<FilterPanel
+				config={config}
+				facets={facets}
+				filters={{}}
+				onFilterChange={onFilterChange}
+				advanced={{ node: <div>advanced row</div>, active: true, onClear }}
+			/>
+		);
+		fireEvent.click(screen.getByTitle('Reset all filters'));
+		expect(onFilterChange).toHaveBeenCalledWith({});
+		expect(onClear).toHaveBeenCalledTimes(1);
+	});
+});

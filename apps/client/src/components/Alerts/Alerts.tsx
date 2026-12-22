@@ -55,6 +55,7 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertsDisplayMenu, AlertsFilterPanel } from '.';
+import { describeExpressionText } from './AdvancedFilter/AdvancedFilter.utils';
 import { AlertDetailsPanel } from './AlertDetails';
 import { AlertsSelectionBar } from './AlertsSelectionBar';
 import { ConfirmAlertActionDialog, PendingAlertAction } from './ConfirmAlertActionDialog';
@@ -265,7 +266,14 @@ const Alerts = () => {
 		};
 		// windowTick re-anchors rolling presets to the current minute.
 		// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [statusSuspendedFilters, dashboardState.timeRange, dashboardState.query, alertSort, windowTick]);
+	}, [
+		statusSuspendedFilters,
+		dashboardState.expression,
+		dashboardState.timeRange,
+		dashboardState.query,
+		alertSort,
+		windowTick,
+	]);
 
 	// Load-all is gated on the last-known total staying under GROUP_LOAD_ALL_MAX: page
 	// one's response carries the total (regardless of limit), and when it's small enough
@@ -775,11 +783,14 @@ const Alerts = () => {
 	// The hover text carries every one of them, since the visible line is capped.
 	const changeSummary = useMemo(() => filterChanges.map(describeChange).join(', '), [filterChanges, describeChange]);
 	const hasSearch = dashboardState.query.trim().length > 0;
-	// One strip for both reasons. Each still gets its own way out, so merging them
+	const hasExpression = dashboardState.expression.trim().length > 0;
+	// One strip for every reason. Each still gets its own way out, so merging them
 	// costs the user nothing but the second row.
 	const noticeActions = useMemo(() => {
 		const actions: ViewNoticeAction[] = [];
 		if (hasSearch) actions.push({ label: 'Clear search', onClick: () => updateDashboardField('query', '') });
+		if (hasExpression)
+			actions.push({ label: 'Clear advanced filter', onClick: () => updateDashboardField('expression', '') });
 		if (filterChanges.length > 0) {
 			actions.push({
 				label: hasSavedFilters ? 'Undo filter changes' : 'Clear filters',
@@ -787,7 +798,7 @@ const Alerts = () => {
 			});
 		}
 		return actions;
-	}, [hasSearch, filterChanges.length, hasSavedFilters, undoFilterChanges, updateDashboardField]);
+	}, [hasSearch, hasExpression, filterChanges.length, hasSavedFilters, undoFilterChanges, updateDashboardField]);
 
 	// Derived from the filters themselves rather than tracked separately, so the button and
 	// the sidebar's Status section always describe the same thing. The count comes from the
@@ -1423,6 +1434,8 @@ const Alerts = () => {
 								collapsed={filterPanelCollapsed}
 								tagKeys={tagKeys}
 								hideStatusFilter={activeTab !== AlertTab.Active}
+								expression={dashboardState.expression}
+								onExpressionChange={(expression) => updateDashboardField('expression', expression)}
 							/>
 						</FilterSidebar>
 					)}
@@ -1692,7 +1705,7 @@ const Alerts = () => {
 						    row, each keeping its own way out. Filter changes are shown in BOTH
 						    directions: removing a filter the dashboard was saved with widens the
 						    view just as invisibly as adding one narrows it. */}
-							{(hasSearch || filterChanges.length > 0) && (
+							{(hasSearch || hasExpression || filterChanges.length > 0) && (
 								<ViewNotice
 									icon={
 										hasSearch ? (
@@ -1704,6 +1717,7 @@ const Alerts = () => {
 									title={
 										[
 											hasSearch ? `Matching “${dashboardState.query}”` : '',
+											hasExpression ? `Advanced filter: ${dashboardState.expression}` : '',
 											changeSummary ? `Filters: ${changeSummary}` : '',
 										]
 											.filter(Boolean)
@@ -1722,7 +1736,21 @@ const Alerts = () => {
 											</span>
 										</>
 									)}
-									{hasSearch && filterChanges.length > 0 && (
+									{hasSearch && (hasExpression || filterChanges.length > 0) && (
+										<span className="text-muted-foreground"> · </span>
+									)}
+									{hasExpression && (
+										<>
+											Advanced filter{' '}
+											<code
+												className="rounded bg-muted px-1 py-0.5 text-[11px]"
+												title={dashboardState.expression}
+											>
+												{describeExpressionText(dashboardState.expression)}
+											</code>
+										</>
+									)}
+									{hasExpression && filterChanges.length > 0 && (
 										<span className="text-muted-foreground"> · </span>
 									)}
 									{filterChanges.length > 0 && (

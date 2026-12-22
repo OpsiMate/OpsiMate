@@ -5,7 +5,7 @@ import { Button } from '@/components/ui/button';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { cn } from '@/lib/utils';
 import { CircleMinus, CirclePlus, Filter, RotateCcw } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, ReactNode } from 'react';
 import { ActiveFiltersSection } from './FilterPanel/ActiveFiltersSection';
 import { FilterSearchInput } from './FilterPanel/FilterSearchInput';
 import { useFilterPanel } from './hooks/useFilterPanel';
@@ -27,6 +27,15 @@ export interface FilterPanelConfig {
 	allPossibleValues?: Record<string, string[]>;
 }
 
+// An extra filter the panel hosts but does not own (the alerts page's advanced
+// expression): rendered above the field sections, counted with the active filters, and
+// cleared by "Reset all filters" along with them.
+export interface FilterPanelAdvanced {
+	node: ReactNode;
+	active: boolean;
+	onClear: () => void;
+}
+
 interface FilterPanelProps {
 	config: FilterPanelConfig;
 	facets: FilterFacets;
@@ -35,6 +44,7 @@ interface FilterPanelProps {
 	collapsed?: boolean;
 	onToggle?: () => void;
 	className?: string;
+	advanced?: FilterPanelAdvanced;
 }
 
 // Everything a field's accordion section needs, assembled once per facets/filters/
@@ -60,6 +70,7 @@ export const FilterPanel = ({
 	collapsed = false,
 	onToggle,
 	className,
+	advanced,
 }: FilterPanelProps) => {
 	const { searchTerms, getFilteredAndLimitedFacets, handleSearchChange, handleLoadMore, shouldShowSearch } =
 		useFilterPanel();
@@ -217,9 +228,11 @@ export const FilterPanel = ({
 
 	const handleResetFilters = () => {
 		onFilterChange({});
+		advanced?.onClear();
 	};
 
-	const activeFilterCount = Object.values(filters).reduce((count, values) => count + values.length, 0);
+	const activeFilterCount =
+		Object.values(filters).reduce((count, values) => count + values.length, 0) + (advanced?.active ? 1 : 0);
 
 	const defaultOpenValues = useMemo(
 		() => (config.defaultOpen !== undefined ? config.defaultOpen : [...config.fields]),
@@ -290,6 +303,8 @@ export const FilterPanel = ({
 			</div>
 
 			<FilterSearchInput value={globalSearch} onChange={setGlobalSearch} />
+
+			{advanced?.node}
 
 			<ActiveFiltersSection
 				filters={filters}

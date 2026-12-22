@@ -1,0 +1,126 @@
+import { AdvancedFilterDialog } from '@/components/Alerts/AdvancedFilter';
+import { describe, expect, test, vi } from 'vitest';
+import { fireEvent, render, screen } from './test-utils';
+
+// The advanced filter dialog: a rule builder and a text tab over one expression.
+// Switching tabs converts; invalid text says where it broke and blocks Apply; Apply
+// hands back the canonical text; Clear filter hands back ''.
+
+interface RenderOptions {
+	expression?: string;
+	tagKeys?: string[];
+}
+
+const renderDialog = ({ expression = '', tagKeys = ['service', 'site'] }: RenderOptions = {}) => {
+	const onApply = vi.fn();
+	const onOpenChange = vi.fn();
+	render(
+		<AdvancedFilterDialog
+			open
+			onOpenChange={onOpenChange}
+			expression={expression}
+			onApply={onApply}
+			tagKeys={tagKeys}
+		/>
+	);
+	return { onApply, onOpenChange };
+};
+
+// Radix Tabs activate on mousedown, not on click.
+const switchTab = (name: string) => {
+	fireEvent.mouseDown(screen.getByRole('tab', { name }), { button: 0 });
+};
+
+describe('AdvancedFilterDialog', () => {
+	test('starts in the builder with one empty condition and reads as nothing yet', () => {
+		renderDialog();
+		expect(screen.getByRole('tab', { name: 'Builder' })).toHaveAttribute('aria-selected', 'true');
+		expect(screen.getByRole('textbox', { name: 'Value' })).toHaveValue('');
+		expect(screen.getByText(/nothing yet/)).toBeInTheDocument();
+		expect(screen.getByRole('button', { name: 'Clear filter' })).toBeDisabled();
+	});
+
+	test('typing a value in the default rule applies "alertName contains"', () => {
+		const { onApply, onOpenChange } = renderDialog();
+		fireEvent.change(screen.getByRole('textbox', { name: 'Value' }), { target: { value: '1234' } });
+		expect(screen.getByText('alertName contains "1234"')).toBeInTheDocument();
+		fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
+		expect(onApply).toHaveBeenCalledWith('alertName contains "1234"');
+		expect(onOpenChange).toHaveBeenCalledWith(false);
+	});
+
+	test('an existing expression opens as its rules, negations included', () => {
+		renderDialog({ expression: '(service = kafka OR service = redis) AND NOT severity = info' });
+		const values = screen
+			.getAllByRole('textbox', { name: 'Value' })
+			.map((input) => (input as HTMLInputElement).value);
+		expect(values).toEqual(['kafka', 'redis', 'info']);
+		const nots = screen.getAllByRole('button', { name: 'Negate this condition' });
+		expect(nots[2]).toHaveAttribute('aria-pressed', 'true');
+		expect(nots[0]).toHaveAttribute('aria-pressed', 'false');
+		expect(screen.getByRole('button', { name: 'Clear filter' })).toBeEnabled();
+	});
+
+	test('the text tab shows the canonical text and rejects what does not parse', () => {
+		const { onApply } = renderDialog({ expression: 'service = kafka' });
+		switchTab('Text');
+		const textarea = screen.getByRole('textbox', { name: 'Advanced filter text' });
+		expect(textarea).toHaveValue('service = "kafka"');
+
+		fireEvent.change(textarea, { target: { value: 'service = kafka AND (' } });
+		expect(screen.getByRole('alert')).toHaveTextContent('Expected a field name (at character 22)');
+		expect(screen.getByRole('button', { name: 'Apply' })).toBeDisabled();
+		fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
+		expect(onApply).not.toHaveBeenCalled();
+
+		fireEvent.change(textarea, { target: { value: 'service = kafka AND site != japan' } });
+		expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+		fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
+		expect(onApply).toHaveBeenCalledWith('service = kafka AND site != japan');
+	});
+
+	test('Format rewrites the text in canonical form', () => {
+		renderDialog();
+		switchTab('Text');
+		const textarea = screen.getByRole('textbox', { name: 'Advanced filter text' });
+		fireEvent.change(textarea, { target: { value: 'app=shark && !site=israel' } });
+		fireEvent.click(screen.getByRole('button', { name: 'Format' }));
+		expect(textarea).toHaveValue('app = "shark" AND NOT site = "israel"');
+	});
+
+	test('switching back to the builder keeps the edited text, and refuses while it is invalid', () => {
+		renderDialog();
+		switchTab('Text');
+		const textarea = screen.getByRole('textbox', { name: 'Advanced filter text' });
+		fireEvent.change(textarea, { target: { value: 'owner = (' } });
+		switchTab('Builder');
+		expect(screen.getByRole('tab', { name: 'Text' })).toHaveAttribute('aria-selected', 'true');
+
+		fireEvent.change(textarea, { target: { value: 'owner = dana OR owner = sam' } });
+		switchTab('Builder');
+		expect(screen.getByRole('tab', { name: 'Builder' })).toHaveAttribute('aria-selected', 'true');
+		const values = screen
+			.getAllByRole('textbox', { name: 'Value' })
+			.map((input) => (input as HTMLInputElement).value);
+		expect(values).toEqual(['dana', 'sam']);
+	});
+
+	test('Clear filter applies the empty expression and closes', () => {
+		const { onApply, onOpenChange } = renderDialog({ expression: 'service = kafka' });
+		fireEvent.click(screen.getByRole('button', { name: 'Clear filter' }));
+		expect(onApply).toHaveBeenCalledWith('');
+		expect(onOpenChange).toHaveBeenCalledWith(false);
+	});
+
+	test('adding and removing conditions updates what it reads as', () => {
+		renderDialog();
+		fireEvent.change(screen.getByRole('textbox', { name: 'Value' }), { target: { value: 'a' } });
+		fireEvent.click(screen.getByRole('button', { name: 'Condition' }));
+		const values = screen.getAllByRole('textbox', { name: 'Value' });
+		expect(values).toHaveLength(2);
+		fireEvent.change(values[1], { target: { value: 'b' } });
+		expect(screen.getByText('alertName contains "a" AND alertName contains "b"')).toBeInTheDocument();
+		fireEvent.click(screen.getAllByRole('button', { name: 'Remove this condition' })[0]);
+		expect(screen.getByText('alertName contains "b"')).toBeInTheDocument();
+	});
+});
