@@ -23,7 +23,7 @@ export const AdvancedFilterRow = ({ expression, onExpressionChange, tagKeys }: A
 				<button
 					type="button"
 					onClick={() => setOpen(true)}
-					className="flex min-w-0 flex-1 items-center gap-1.5 text-left text-[13px] font-bold text-foreground hover:underline"
+					className="flex min-w-0 flex-1 items-center gap-1.5 rounded-sm text-left text-[13px] font-bold text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
 					title={active ? expression : 'Build a filter with AND, OR and NOT'}
 				>
 					<Sigma className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
@@ -34,7 +34,7 @@ export const AdvancedFilterRow = ({ expression, onExpressionChange, tagKeys }: A
 						type="button"
 						variant="ghost"
 						size="icon"
-						className="h-6 w-6 shrink-0 text-muted-foreground hover:text-destructive"
+						className="h-6 w-6 shrink-0 text-muted-foreground hover:text-destructive focus-visible:ring-2 focus-visible:ring-ring"
 						onClick={() => onExpressionChange('')}
 						aria-label="Clear advanced filter"
 						title="Clear advanced filter"
@@ -47,7 +47,7 @@ export const AdvancedFilterRow = ({ expression, onExpressionChange, tagKeys }: A
 				<button
 					type="button"
 					onClick={() => setOpen(true)}
-					className="mt-1 block w-full truncate text-left font-mono text-[11px] text-primary hover:underline"
+					className="mt-1 block w-full truncate rounded-sm text-left font-mono text-[11px] text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
 					title={expression}
 					aria-label={`Edit advanced filter: ${expression}`}
 				>

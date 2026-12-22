@@ -7,6 +7,7 @@ import {
 	AlertFacetsWindow,
 	computeAlertGroupSummaries,
 	EpisodeRow,
+	parseAlertExpression,
 	UserEventRow,
 } from '@OpsiMate/shared';
 import { HttpResponse } from 'msw';
@@ -155,13 +156,24 @@ export interface FacetsParams {
 	expression?: string;
 }
 
+// The server's ExpressionParamSchema: absent or blank is "none", anything else must
+// parse — the engine itself would silently ignore an unparseable text, and the
+// playground must 400 where production does.
+const expressionParam = (url: URL): string | undefined => {
+	const raw = url.searchParams.get('expression');
+	if (raw === null || raw.trim() === '') return undefined;
+	const parsed = parseAlertExpression(raw);
+	if (parsed.ok === false) throw new Error(`expression: ${parsed.message}`);
+	return raw;
+};
+
 export const parseFacetsParams = (url: URL): FacetsParams | null => {
 	try {
 		const filters = JSON.parse(url.searchParams.get('filters') ?? '{}') as Record<string, string[]>;
 		const rawFields = url.searchParams.get('fields');
 		const fields = rawFields ? (JSON.parse(rawFields) as string[]) : undefined;
 		const window = { from: url.searchParams.get('from'), to: url.searchParams.get('to') };
-		const expression = url.searchParams.get('expression') ?? undefined;
+		const expression = expressionParam(url);
 		return { filters, fields, window, expression };
 	} catch {
 		return null;
@@ -179,7 +191,7 @@ export const mockGroupSummaries = (request: Request, alerts: Alert[]) => {
 		const timeZone = url.searchParams.get('timeZone') ?? undefined;
 		const { items } = applyAlertListQuery(alerts, playgroundState.users, {
 			filters,
-			expression: url.searchParams.get('expression') ?? undefined,
+			expression: expressionParam(url),
 			from: url.searchParams.get('from'),
 			to: url.searchParams.get('to'),
 			search: url.searchParams.get('search') ?? undefined,
@@ -213,7 +225,7 @@ export const mockAlertsList = (request: Request, alerts: Alert[]) => {
 		}
 		const { items, total, nextCursor } = applyAlertListQuery(alerts, playgroundState.users, {
 			filters: JSON.parse(url.searchParams.get('filters') ?? '{}') as Record<string, string[]>,
-			expression: url.searchParams.get('expression') ?? undefined,
+			expression: expressionParam(url),
 			from: url.searchParams.get('from'),
 			to: url.searchParams.get('to'),
 			search: url.searchParams.get('search') ?? undefined,

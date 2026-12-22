@@ -302,7 +302,12 @@ export const getAlertFilterFieldValue = (alert: Alert, field: string, users: Ale
 const expressionFieldText = (alert: Alert, field: string, users: AlertOwnerInfo[]): string | null => {
 	if (isTagKeyColumn(field)) {
 		const tagKey = extractTagKeyFromColumnId(field);
-		const value = tagKey ? alert.tags?.[tagKey] : undefined;
+		// Own properties only: "tag.constructor exists" must read a missing tag, not
+		// Object's constructor.
+		const value =
+			tagKey && alert.tags && Object.prototype.hasOwnProperty.call(alert.tags, tagKey)
+				? alert.tags[tagKey]
+				: undefined;
 		return value ? value.toLowerCase() : null;
 	}
 	if (!isAlertExpressionBaseField(field)) return null;
@@ -337,7 +342,9 @@ export const compileAlertExpression = (expression: AlertExpression): AlertExpres
 		}
 		case 'leaf': {
 			const { field, op } = expression;
-			const wanted = (expression.value ?? '').trim().toLowerCase();
+			// The value as written, spaces included: the tokenizer already separated it from
+			// the syntax around it, and `summary contains " "` means a space.
+			const wanted = (expression.value ?? '').toLowerCase();
 			return (alert, users) => {
 				const actual = expressionFieldText(alert, field, users);
 				switch (op) {

@@ -157,6 +157,13 @@ describe("sanitizeExpression (the AI feature's advanced filter)", () => {
 		expect(sanitizeExpression('env = prod AND region = eu', facets)).toBeUndefined();
 	});
 
+	test('drops an expression whose canonical form would exceed the caps', () => {
+		// 199 short leaves parse (under 2000 chars) but print past the length cap.
+		const text = Array.from({ length: 199 }, () => 'env=prod').join('&');
+		expect(text.length).toBeLessThan(2000);
+		expect(sanitizeExpression(text, facets)).toBeUndefined();
+	});
+
 	test('drops what does not parse, and anything that is not a string', () => {
 		expect(sanitizeExpression('env = (', facets)).toBeUndefined();
 		expect(sanitizeExpression('   ', facets)).toBeUndefined();

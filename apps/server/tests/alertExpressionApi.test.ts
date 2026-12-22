@@ -119,12 +119,22 @@ describe('expression on the other list-shaped endpoints', () => {
 	});
 
 	test('analytics scope applies it — and the cache keys on it, so the unscoped answer is not reused', async () => {
-		const all = await get('/api/v1/alerts/analytics?tz=UTC');
-		expect(all.status).toBe(200);
-		const scoped = await get(`/api/v1/alerts/analytics?tz=UTC&expression=${q(QUESTION)}`);
-		expect(scoped.status).toBe(200);
-		expect(scoped.body.data.overview.totalEpisodes.value).toBe(2);
-		expect(all.body.data.overview.totalEpisodes.value).toBeGreaterThan(2);
+		// The suite runs with caching off (setup.ts); this test is about the cache key, so
+		// it turns the analytics cache on for its own requests.
+		process.env.ALERTS_ANALYTICS_CACHE_TTL_MS = '60000';
+		try {
+			const all = await get('/api/v1/alerts/analytics?tz=UTC');
+			expect(all.status).toBe(200);
+			const scoped = await get(`/api/v1/alerts/analytics?tz=UTC&expression=${q(QUESTION)}`);
+			expect(scoped.status).toBe(200);
+			expect(scoped.body.data.overview.totalEpisodes.value).toBe(2);
+			expect(all.body.data.overview.totalEpisodes.value).toBeGreaterThan(2);
+			// And the other way round: the scoped entry does not answer the unscoped request.
+			const allAgain = await get('/api/v1/alerts/analytics?tz=UTC');
+			expect(allAgain.body.data.overview.totalEpisodes.value).toBe(all.body.data.overview.totalEpisodes.value);
+		} finally {
+			delete process.env.ALERTS_ANALYTICS_CACHE_TTL_MS;
+		}
 		expect((await get(`/api/v1/alerts/analytics?tz=UTC&expression=${q('a = ')}`)).status).toBe(400);
 	});
 });

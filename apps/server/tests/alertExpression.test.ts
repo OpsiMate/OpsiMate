@@ -201,7 +201,10 @@ describe('printAlertExpression', () => {
 		'NOT (a = "1" OR b = "2")',
 		'summary contains "disk (sda1) = full"',
 		'"my tag" = "x"',
-		'tag.owner = "team-a"',
+		'"owner" = "team-a"',
+		'"tag.site" = "prod"',
+		'constructor = "x"',
+		'summary contains " "',
 		'site exists AND env not exists',
 		'summary not contains "noise" AND alertName starts with "GCP"',
 	])('round-trips: %s', (text) => {
@@ -214,9 +217,39 @@ describe('printAlertExpression', () => {
 		expect(printAlertExpression(parse('a is 1 & !b has 2'))).toBe('a = "1" AND NOT b contains "2"');
 		expect(printAlertExpression(parse('severity == critical'))).toBe('severity = "critical"');
 	});
+
+	test('quotes a tag key that a bare word would read back as something else', () => {
+		// A tag called "owner" is not the owner field; a tag called "tag.site" is not "site".
+		expect(printAlertExpression(parse('tag.owner = x'))).toBe('"owner" = "x"');
+		expect(printAlertExpression(parse('tag.tag.site = prod'))).toBe('"tag.site" = "prod"');
+		expect(parse('"tag.site" = prod')).toEqual({ type: 'leaf', field: 'tagKey:tag.site', op: 'eq', value: 'prod' });
+		expect(parse('"status" = blue')).toEqual({ type: 'leaf', field: 'tagKey:status', op: 'eq', value: 'blue' });
+	});
+});
+
+describe('names that collide with Object.prototype', () => {
+	test('are tag keys like any other, never inherited properties', () => {
+		expect(parse('constructor = x')).toEqual({ type: 'leaf', field: 'tagKey:constructor', op: 'eq', value: 'x' });
+		expect(parse('site = constructor').type).toBe('leaf');
+		expect(parse('__proto__ exists')).toEqual({ type: 'leaf', field: 'tagKey:__proto__', op: 'exists' });
+	});
+
+	test('a missing tag with such a name is missing, not Object.constructor', () => {
+		const alert = makeAlert({ tags: {} });
+		expect(matches('tag.constructor exists', alert)).toBe(false);
+		expect(matches('toString not exists', alert)).toBe(true);
+		expect(matches('constructor = x', makeAlert({ tags: { constructor: 'x' } }))).toBe(true);
+	});
 });
 
 describe('matching', () => {
+	test('a quoted value keeps its spaces', () => {
+		expect(matches('summary contains " "', makeAlert({ summary: 'disk' }))).toBe(false);
+		expect(matches('summary contains " "', makeAlert({ summary: 'disk full' }))).toBe(true);
+		expect(matches('summary = "disk "', makeAlert({ summary: 'disk ' }))).toBe(true);
+		expect(matches('summary = "disk "', makeAlert({ summary: 'disk' }))).toBe(false);
+	});
+
 	const alert = makeAlert({
 		alertName: 'GCP Cloud Build Pipeline Failure - US-East 1234',
 		summary: 'Build <b>failed</b> on main',

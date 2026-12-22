@@ -414,7 +414,7 @@ const Alerts = () => {
 	};
 	useEffect(() => {
 		setAllMatchingSelected(false);
-	}, [activeTab, dashboardState.filters, dashboardState.query, dashboardState.timeRange]);
+	}, [activeTab, dashboardState.filters, dashboardState.expression, dashboardState.query, dashboardState.timeRange]);
 	// A press on empty space lets the selection go (and closes the details), like a plain
 	// click took it: see useClickAwayDeselect for what counts as "away".
 	useClickAwayDeselect({

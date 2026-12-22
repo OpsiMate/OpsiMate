@@ -38,6 +38,27 @@ describe('AdvancedFilterDialog', () => {
 		expect(screen.getByRole('textbox', { name: 'Value' })).toHaveValue('');
 		expect(screen.getByText(/nothing yet/)).toBeInTheDocument();
 		expect(screen.getByRole('button', { name: 'Clear filter' })).toBeDisabled();
+		// The empty rule is incomplete, so there is nothing to apply yet.
+		expect(screen.getByRole('button', { name: 'Apply' })).toBeDisabled();
+	});
+
+	test('an incomplete rule blocks Apply instead of being dropped silently', () => {
+		const { onApply } = renderDialog();
+		fireEvent.change(screen.getByRole('textbox', { name: 'Value' }), { target: { value: 'a' } });
+		fireEvent.click(screen.getByRole('button', { name: 'Condition' }));
+		expect(screen.getByRole('alert')).toHaveTextContent('Complete or remove 1 incomplete rule to apply.');
+		expect(screen.getByRole('button', { name: 'Apply' })).toBeDisabled();
+		fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
+		expect(onApply).not.toHaveBeenCalled();
+		fireEvent.click(screen.getAllByRole('button', { name: 'Remove this condition' })[1]);
+		expect(screen.getByRole('button', { name: 'Apply' })).toBeEnabled();
+	});
+
+	test('a builder value that pushes the expression past the parser caps blocks Apply', () => {
+		renderDialog();
+		fireEvent.change(screen.getByRole('textbox', { name: 'Value' }), { target: { value: 'x'.repeat(2100) } });
+		expect(screen.getByRole('alert')).toHaveTextContent(/longer than 2000 characters/);
+		expect(screen.getByRole('button', { name: 'Apply' })).toBeDisabled();
 	});
 
 	test('typing a value in the default rule applies "alertName contains"', () => {

@@ -163,5 +163,9 @@ export const sanitizeExpression = (raw: unknown, facets: AlertFacetsResult): str
 		}
 	};
 	const fixed = fix(parsed.expression);
-	return valid ? printAlertExpression(fixed) : undefined;
+	if (!valid) return undefined;
+	// The canonical text is longer than what was accepted (quotes, spelled-out AND); it
+	// must itself pass the parser's caps or it would be refused on arrival.
+	const canonical = printAlertExpression(fixed);
+	return parseAlertExpression(canonical).ok ? canonical : undefined;
 };

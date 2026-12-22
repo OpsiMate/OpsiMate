@@ -144,6 +144,7 @@ export class OpsiMateClient {
 			to: query.to ?? undefined,
 			tz: query.timeZone,
 			filters: query.filters && Object.keys(query.filters).length > 0 ? JSON.stringify(query.filters) : undefined,
+			expression: query.expression?.trim() || undefined,
 			search: query.search?.trim() || undefined,
 			tagKey: query.tagKey?.trim() || undefined,
 		});

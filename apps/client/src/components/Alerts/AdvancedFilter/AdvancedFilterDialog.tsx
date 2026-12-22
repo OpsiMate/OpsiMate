@@ -21,7 +21,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
 import { cn } from '@/lib/utils';
 import { parseAlertExpression, printAlertExpression } from '@OpsiMate/shared';
-import { Plus, Trash2 } from 'lucide-react';
+import { ListFilter, Plus, Trash2 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import {
 	BuilderGroup,
@@ -65,7 +65,7 @@ export const AdvancedFilterDialog = ({
 	tagKeys,
 }: AdvancedFilterDialogProps) => (
 	<Dialog open={open} onOpenChange={onOpenChange}>
-		<DialogContent className="sm:max-w-3xl">
+		<DialogContent className="flex max-h-[85vh] flex-col sm:max-w-3xl">
 			{/* The content unmounts with the dialog, so each opening starts a fresh editor from
 			    the expression in force. */}
 			<AdvancedFilterEditor
@@ -108,8 +108,15 @@ const AdvancedFilterEditor = ({ expression, tagKeys, onApply, onClose }: Advance
 		setMode('builder');
 	};
 
+	// What the builder produces is checked like typed text: a value long enough to
+	// push the expression past the parser's caps must be caught here, not by a 400 on
+	// the next request. Incomplete rules block Apply too — a rule the person wrote and
+	// then silently dropped would change the filter behind their back.
+	const builderParsed = useMemo(() => (builderText === '' ? null : parseAlertExpression(builderText)), [builderText]);
+	const builderError = builderParsed && builderParsed.ok === false ? builderParsed : null;
+
 	const result = mode === 'builder' ? builderText : text.trim();
-	const canApply = mode === 'builder' ? true : !textError;
+	const canApply = mode === 'builder' ? incomplete === 0 && !builderError : !textError;
 
 	const apply = () => {
 		if (!canApply) return;
@@ -138,7 +145,7 @@ const AdvancedFilterEditor = ({ expression, tagKeys, onApply, onClose }: Advance
 				</DialogDescription>
 			</DialogHeader>
 
-			<Tabs value={mode} onValueChange={switchMode}>
+			<Tabs value={mode} onValueChange={switchMode} className="min-h-0 flex-1 overflow-y-auto pr-1">
 				<TabsList>
 					<TabsTrigger value="builder">Builder</TabsTrigger>
 					<TabsTrigger value="text" disabled={false}>
@@ -156,9 +163,15 @@ const AdvancedFilterEditor = ({ expression, tagKeys, onApply, onClose }: Advance
 							<span className="text-muted-foreground">nothing yet — add a condition</span>
 						)}
 						{incomplete > 0 && (
-							<span className="ml-2 text-muted-foreground">
-								({incomplete} incomplete {incomplete === 1 ? 'rule is' : 'rules are'} left out)
+							<span role="alert" className="ml-2 text-muted-foreground">
+								Complete or remove {incomplete} incomplete {incomplete === 1 ? 'rule' : 'rules'} to
+								apply.
 							</span>
+						)}
+						{builderError && (
+							<p role="alert" className="mt-1 text-destructive">
+								{builderError.message} (at character {builderError.position + 1})
+							</p>
 						)}
 					</div>
 				</TabsContent>
@@ -377,13 +390,29 @@ const RuleEditor = ({ rule, options, onChange, onRemove }: RuleEditorProps) => {
 				NOT
 			</Button>
 			{customTag ? (
-				<Input
-					value={rule.field.startsWith('tagKey:') ? rule.field.slice('tagKey:'.length) : rule.field}
-					onChange={(event) => onChange((r) => ({ ...r, field: `tagKey:${event.target.value}` }))}
-					placeholder="tag key"
-					aria-label="Tag key"
-					className="h-8 w-40 text-xs"
-				/>
+				<div className="flex items-center gap-1">
+					<Input
+						value={rule.field.startsWith('tagKey:') ? rule.field.slice('tagKey:'.length) : rule.field}
+						onChange={(event) => onChange((r) => ({ ...r, field: `tagKey:${event.target.value}` }))}
+						placeholder="tag key"
+						aria-label="Tag key"
+						className="h-8 w-40 text-xs"
+					/>
+					<Button
+						type="button"
+						variant="ghost"
+						size="icon"
+						className="h-8 w-8 text-muted-foreground"
+						onClick={() => {
+							setCustomTag(false);
+							onChange((r) => ({ ...r, field: 'alertName' }));
+						}}
+						aria-label="Choose from the field list instead"
+						title="Choose from the field list instead"
+					>
+						<ListFilter className="h-3.5 w-3.5" />
+					</Button>
+				</div>
 			) : (
 				<Select
 					value={rule.field}

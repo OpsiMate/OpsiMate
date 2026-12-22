@@ -75,10 +75,15 @@ const FIELD_ALIASES: Record<string, AlertExpressionBaseField> = {
 // column id. "tag.site", "tags.site", "tag:site" and "tagKey:site" all mean the site tag,
 // and so does a bare "site" — a tag is the only thing a name can be once the base fields
 // are ruled out.
+// Plain-object dictionaries answer for inherited names too ("constructor", "__proto__"),
+// so every lookup goes through an own-property check.
+const own = <T>(dict: Record<string, T>, key: string): T | undefined =>
+	Object.prototype.hasOwnProperty.call(dict, key) ? dict[key] : undefined;
+
 export const normalizeAlertExpressionField = (raw: string): string => {
 	const name = raw.trim();
 	if (isTagKeyColumn(name)) return name;
-	const base = FIELD_ALIASES[name.toLowerCase()];
+	const base = own(FIELD_ALIASES, name.toLowerCase());
 	if (base) return base;
 	const tagPrefixed = /^tags?[.:](.+)$/i.exec(name);
 	if (tagPrefixed) return getTagKeyColumnId(tagPrefixed[1]);
@@ -197,7 +202,7 @@ const tokenize = (text: string): Token[] | AlertExpressionError => {
 			let j = i;
 			while (j < text.length && WORD_CHAR.test(text[j])) j++;
 			const word = text.slice(i, j);
-			const keyword = KEYWORDS[word.toLowerCase()];
+			const keyword = own(KEYWORDS, word.toLowerCase());
 			tokens.push({ type: keyword ?? 'word', value: word, position: i });
 			i = j;
 			continue;
@@ -342,7 +347,13 @@ class Parser {
 			return fail(`Expected a field name, found "${fieldToken.value}"`, fieldToken.position);
 		}
 		this.next();
-		const field = normalizeAlertExpressionField(fieldToken.value);
+		// A quoted field name is exactly that tag — "status" is the tag called status, and
+		// "tag.site" the tag called tag.site — while a bare name resolves aliases and
+		// prefixes. The printer relies on this to write any key back unambiguously.
+		const field =
+			fieldToken.type === 'string'
+				? getTagKeyColumnId(fieldToken.value)
+				: normalizeAlertExpressionField(fieldToken.value);
 
 		const opToken = this.peek();
 		let op: AlertExpressionOp | null = null;
@@ -406,20 +417,20 @@ const OP_TEXT: Record<AlertExpressionOp, string> = {
 	notExists: 'not exists',
 };
 
-// A field as a person writes it: base fields by their canonical name, a tag by its key
-// (quoted when the key would not survive as a bare word).
+// A field as a person writes it: base fields by their canonical name, a tag by its bare
+// key when a bare key reads back as that tag, otherwise quoted (a quoted name is always
+// the literal tag): keys with spaces, keys that are also base-field aliases, keys that
+// start with a tag prefix themselves.
 export const printAlertExpressionField = (field: string): string => {
 	if (isTagKeyColumn(field)) {
 		const key = field.slice(TAG_KEY_COLUMN_PREFIX.length);
-		// A key that is also a base-field alias must be written explicitly as a tag.
-		if (FIELD_ALIASES[key.toLowerCase()]) return `tag.${key}`;
-		return isBareWord(key) ? key : quote(key);
+		return isBareWord(key) && normalizeAlertExpressionField(key) === field ? key : quote(key);
 	}
 	return field;
 };
 
 const isBareWord = (value: string): boolean =>
-	value.length > 0 && [...value].every((c) => WORD_CHAR.test(c)) && !KEYWORDS[value.toLowerCase()];
+	value.length > 0 && [...value].every((c) => WORD_CHAR.test(c)) && own(KEYWORDS, value.toLowerCase()) === undefined;
 const quote = (value: string): string => `"${value.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
 
 const printNode = (node: AlertExpression, parentPrecedence: number): string => {

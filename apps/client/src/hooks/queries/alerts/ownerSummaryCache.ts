@@ -1,4 +1,12 @@
-import { Alert, AlertGroupSummaryNode, AlertOwnerInfo, getOwnerDisplayName, groupKeySegment } from '@OpsiMate/shared';
+import {
+	Alert,
+	AlertGroupSummaryNode,
+	AlertOwnerInfo,
+	alertExpressionFields,
+	getOwnerDisplayName,
+	groupKeySegment,
+	parseAlertExpression,
+} from '@OpsiMate/shared';
 import { QueryClient, QueryKey } from '@tanstack/react-query';
 import { queryKeys } from '../queryKeys';
 import { UserInfo } from '../users/useUsers';
@@ -68,11 +76,20 @@ const listScope = (key: QueryKey): string | null =>
 const filtersByOwner = (filters: ScopeParams['filters']): boolean =>
 	!!filters && ((filters.owner?.length ?? 0) > 0 || (filters['!owner']?.length ?? 0) > 0);
 
+// The same holds for an advanced expression that tests the owner: the alert may leave
+// the scope rather than move between buckets.
+const expressionByOwner = (expression: string | null | undefined): boolean => {
+	if (!expression) return false;
+	const parsed = parseAlertExpression(expression);
+	return parsed.ok ? alertExpressionFields(parsed.expression).includes('owner') : false;
+};
+
 const ownerSummaryScope = (key: QueryKey): string | null => {
 	const groupBy = key[3];
 	if (key[1] !== 'groups' || key[2] !== 'active' || !Array.isArray(groupBy)) return null;
 	if (groupBy.length !== 1 || groupBy[0] !== 'owner') return null;
 	if (filtersByOwner(key[4] as ScopeParams['filters'])) return null;
+	if (expressionByOwner(key[8] as string | null | undefined)) return null;
 	return scopeKey({
 		filters: key[4] as ScopeParams['filters'],
 		from: key[5] as string | null,
