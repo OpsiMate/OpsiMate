@@ -105,6 +105,17 @@ describe('alertsToCsv mirrors the table', () => {
 		expect(cell(rows, 2, SITE)).toBe('');
 	});
 
+	test('a tag column the page has no label for is headed by its key, as the table heads it', () => {
+		const rows = records(
+			alertsToCsv([alert({ tags: { region: 'eu' } })], {
+				columns: ['alertName', getTagKeyColumnId('region')],
+				columnLabels: COLUMN_LABELS,
+			})
+		);
+		expect(rows[0]).toEqual(['Alert Name', 'region']);
+		expect(rows[1]).toEqual(['Disk almost full', 'eu']);
+	});
+
 	test('icon columns are written as the label the badge shows', () => {
 		const row = records(
 			exportWith(
