@@ -85,10 +85,17 @@ describe('AdvancedFilter.utils', () => {
 			const root: BuilderGroup = newGroup('and', [
 				rule({ field: 'alertName', op: 'contains', value: '1234' }),
 				rule({ field: 'tagKey:site', op: 'eq', value: '' }),
-				newGroup('or', [rule({ field: 'owner', op: 'eq', value: '  ' })]),
+				newGroup('or', [rule({ field: 'owner', op: 'exists', value: '' }), newGroup('and', [])]),
 			]);
-			expect(builderToText(root)).toBe('alertName contains "1234"');
-			expect(incompleteRuleCount(root)).toBe(2);
+			expect(builderToText(root)).toBe('alertName contains "1234" AND owner exists');
+			expect(incompleteRuleCount(root)).toBe(1);
+		});
+
+		it('keeps values exactly as written, spaces included', () => {
+			// `summary contains " disk "` must survive a reopen-and-apply unchanged.
+			const text = 'summary contains " disk " AND alertName = " "';
+			expect(builderToText(textToBuilder(text))).toBe(text);
+			expect(incompleteRuleCount(textToBuilder(text))).toBe(0);
 		});
 
 		it('is empty when nothing is complete', () => {

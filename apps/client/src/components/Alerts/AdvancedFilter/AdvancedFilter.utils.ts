@@ -139,19 +139,21 @@ export const textToBuilder = (text: string): BuilderGroup => {
 };
 
 // A rule is complete when it has a field (a tag field needs its key: "Other tag…" with
-// nothing typed is not one) and, for operators that take one, a value.
+// nothing typed is not one) and, for operators that take one, a value. The value is
+// taken exactly as written — spaces included, a lone space included: the engine treats
+// them as significant, so the builder must not quietly trim what the text tab accepted.
 const hasField = (field: string): boolean =>
 	isTagKeyColumn(field) ? field.slice('tagKey:'.length).trim() !== '' : field.trim() !== '';
 
 export const isRuleComplete = (rule: BuilderRule): boolean =>
-	hasField(rule.field) && (!operatorTakesValue(rule.op) || rule.value.trim() !== '');
+	hasField(rule.field) && (!operatorTakesValue(rule.op) || rule.value !== '');
 
 // Builder -> AST, dropping incomplete rules and empty groups; null when nothing is left.
 const toExpression = (node: BuilderNode): AlertExpression | null => {
 	if (node.kind === 'rule') {
 		if (!isRuleComplete(node)) return null;
 		const leaf: AlertExpression = operatorTakesValue(node.op)
-			? { type: 'leaf', field: node.field, op: node.op, value: node.value.trim() }
+			? { type: 'leaf', field: node.field, op: node.op, value: node.value }
 			: { type: 'leaf', field: node.field, op: node.op };
 		return node.not ? { type: 'not', item: leaf } : leaf;
 	}
