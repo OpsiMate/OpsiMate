@@ -72,6 +72,13 @@ describe('AdvancedFilterDialog', () => {
 		);
 	});
 
+	test('removing every rule and switching to Text gives an empty text, not the old expression', () => {
+		renderDialog({ expression: 'service = kafka' });
+		fireEvent.click(screen.getByRole('button', { name: 'Remove this condition' }));
+		switchTab('Text');
+		expect(screen.getByRole('textbox', { name: 'Advanced filter text' })).toHaveValue('');
+	});
+
 	test('a reopened expression whose only rule has an empty value reaches the Text tab intact', () => {
 		renderDialog({ expression: 'summary = ""' });
 		expect(screen.getByRole('button', { name: 'Apply' })).toBeDisabled();

@@ -230,6 +230,40 @@ describe('printAlertExpression', () => {
 	});
 });
 
+describe('column-backed evaluation', () => {
+	test('answers the same past the retained-column cap as under it, on the same array', () => {
+		// 40 distinct tag fields exceed the 32 columns the engine keeps per array; the
+		// ones past the cap are built per request. Results must not depend on which.
+		const alerts = Array.from({ length: 50 }, (_, i) =>
+			makeAlert({
+				id: `a${i}`,
+				tags: Object.fromEntries(
+					Array.from({ length: 40 }, (_, k) => [`k${k}`, i % (k + 2) === 0 ? 'hit' : 'miss'])
+				),
+			})
+		);
+		const text = Array.from({ length: 40 }, (_, k) => `k${k} = hit`).join(' OR ');
+		const expected = alerts.filter((alert) => Object.values(alert.tags ?? {}).includes('hit')).length;
+		const first = applyAlertListQuery(alerts, [], { filters: {}, expression: text }).total;
+		const second = applyAlertListQuery(alerts, [], { filters: {}, expression: text }).total;
+		const reversed = applyAlertListQuery(alerts, [], {
+			filters: {},
+			expression: Array.from({ length: 40 }, (_, k) => `k${39 - k} = hit`).join(' OR '),
+		}).total;
+		expect(first).toBe(expected);
+		expect(second).toBe(expected);
+		expect(reversed).toBe(expected);
+		expect(computeAlertFacets(alerts, {}, ['severity'], [], undefined, text).facets.severity).toEqual(
+			computeAlertFacets(
+				alerts.filter((alert) => Object.values(alert.tags ?? {}).includes('hit')),
+				{},
+				['severity'],
+				[]
+			).facets.severity
+		);
+	});
+});
+
 describe('names that collide with Object.prototype', () => {
 	test('are tag keys like any other, never inherited properties', () => {
 		expect(parse('constructor = x')).toEqual({ type: 'leaf', field: 'tagKey:constructor', op: 'eq', value: 'x' });

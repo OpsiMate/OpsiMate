@@ -108,11 +108,11 @@ const AdvancedFilterEditor = ({ expression, tagKeys, onApply, onClose }: Advance
 		if (next === 'text') {
 			// The text tab shows what the builder produces, which leaves incomplete rules
 			// out. A rule that would be dropped from a non-empty result blocks the switch,
-			// like Apply. When nothing complete is left, the text shown is the expression
-			// in force (a reopened `summary = ""` must not vanish on the way to the text;
-			// a fresh dialog's one empty rule simply yields the empty text).
+			// like Apply. When only incomplete rules are left, the text shown is the
+			// expression in force (a reopened `summary = ""` must not vanish on the way to
+			// the text). No rules at all means the person cleared them: the text is empty.
 			if (incomplete > 0 && builderText !== '') return;
-			setText(builderText === '' ? expression : builderText);
+			setText(builderText === '' && incomplete > 0 ? expression : builderText);
 			setMode('text');
 			return;
 		}
