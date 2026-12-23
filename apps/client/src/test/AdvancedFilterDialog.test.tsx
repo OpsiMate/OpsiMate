@@ -54,6 +54,33 @@ describe('AdvancedFilterDialog', () => {
 		expect(screen.getByRole('button', { name: 'Apply' })).toBeEnabled();
 	});
 
+	test('a parsed empty value is an incomplete rule: it blocks Apply and the Text tab rather than vanishing', () => {
+		const { onApply } = renderDialog({ expression: 'summary = "" AND alertName = "x"' });
+		expect(screen.getByRole('alert')).toHaveTextContent('Complete or remove 1 incomplete rule to apply.');
+		expect(screen.getByRole('button', { name: 'Apply' })).toBeDisabled();
+		expect(screen.getByRole('tab', { name: 'Text' })).toBeDisabled();
+		switchTab('Text');
+		expect(screen.getByRole('tab', { name: 'Builder' })).toHaveAttribute('aria-selected', 'true');
+		fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
+		expect(onApply).not.toHaveBeenCalled();
+		// Giving the rule a value releases both.
+		fireEvent.change(screen.getAllByRole('textbox', { name: 'Value' })[0], { target: { value: 'disk' } });
+		expect(screen.getByRole('tab', { name: 'Text' })).toBeEnabled();
+		switchTab('Text');
+		expect(screen.getByRole('textbox', { name: 'Advanced filter text' })).toHaveValue(
+			'summary = "disk" AND alertName = "x"'
+		);
+	});
+
+	test('a reopened expression whose only rule has an empty value reaches the Text tab intact', () => {
+		renderDialog({ expression: 'summary = ""' });
+		expect(screen.getByRole('button', { name: 'Apply' })).toBeDisabled();
+		expect(screen.getByRole('tab', { name: 'Text' })).toBeEnabled();
+		switchTab('Text');
+		expect(screen.getByRole('textbox', { name: 'Advanced filter text' })).toHaveValue('summary = ""');
+		expect(screen.getByRole('button', { name: 'Apply' })).toBeEnabled();
+	});
+
 	test('a builder value that pushes the expression past the parser caps blocks Apply', () => {
 		renderDialog();
 		fireEvent.change(screen.getByRole('textbox', { name: 'Value' }), { target: { value: 'x'.repeat(2100) } });

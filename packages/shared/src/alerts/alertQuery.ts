@@ -383,6 +383,12 @@ export const compileAlertExpressionText = (text: string | undefined | null): Ale
 // columns above — and a leaf becomes an array lookup and a string compare. Measured at
 // 50k alerts: the five-leaf example went from 6 ms to under 2 ms per call once the
 // columns exist; a 40-leaf OR chain from 24 ms to 7 ms.
+// Retained columns are capped per array: every distinct field in any request would
+// otherwise pin one snapshot-sized array for the snapshot's lifetime, and a field is any
+// syntactically valid tag key. Past the cap a column is still built — the evaluation
+// needs it — but for that request only, so memory stays bounded by the cap while the
+// common dashboards (the first fields asked for) keep the fast path.
+const MAX_EXPRESSION_COLUMNS_PER_ARRAY = 32;
 const expressionColumnStore = new WeakMap<Alert[], Map<string, (string | null)[]>>();
 const expressionColumn = (alerts: Alert[], field: string, users: AlertOwnerInfo[]): (string | null)[] => {
 	let columns = expressionColumnStore.get(alerts);
@@ -395,7 +401,7 @@ const expressionColumn = (alerts: Alert[], field: string, users: AlertOwnerInfo[
 	if (!column) {
 		column = new Array<string | null>(alerts.length);
 		for (let i = 0; i < alerts.length; i++) column[i] = expressionFieldText(alerts[i], field, users);
-		columns.set(key, column);
+		if (columns.size < MAX_EXPRESSION_COLUMNS_PER_ARRAY) columns.set(key, column);
 	}
 	return column;
 };

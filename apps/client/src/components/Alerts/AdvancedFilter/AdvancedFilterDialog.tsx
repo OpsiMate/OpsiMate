@@ -106,7 +106,13 @@ const AdvancedFilterEditor = ({ expression, tagKeys, onApply, onClose }: Advance
 	const switchMode = (next: string) => {
 		if (next === mode) return;
 		if (next === 'text') {
-			setText(builderText);
+			// The text tab shows what the builder produces, which leaves incomplete rules
+			// out. A rule that would be dropped from a non-empty result blocks the switch,
+			// like Apply. When nothing complete is left, the text shown is the expression
+			// in force (a reopened `summary = ""` must not vanish on the way to the text;
+			// a fresh dialog's one empty rule simply yields the empty text).
+			if (incomplete > 0 && builderText !== '') return;
+			setText(builderText === '' ? expression : builderText);
 			setMode('text');
 			return;
 		}
@@ -156,7 +162,15 @@ const AdvancedFilterEditor = ({ expression, tagKeys, onApply, onClose }: Advance
 			<Tabs value={mode} onValueChange={switchMode} className="min-h-0 flex-1 overflow-y-auto pr-1">
 				<TabsList>
 					<TabsTrigger value="builder">Builder</TabsTrigger>
-					<TabsTrigger value="text" disabled={false}>
+					<TabsTrigger
+						value="text"
+						disabled={mode === 'builder' && incomplete > 0 && builderText !== ''}
+						title={
+							mode === 'builder' && incomplete > 0 && builderText !== ''
+								? 'Complete or remove the incomplete rules first'
+								: undefined
+						}
+					>
 						Text
 					</TabsTrigger>
 				</TabsList>
