@@ -434,6 +434,14 @@ describe('dashboard expression', () => {
 		groupBy: [],
 	};
 
+	test('a new save over the transport cap is refused, so the dashboard stays queryable', async () => {
+		const res = await app
+			.post('/api/v1/dashboards')
+			.set('Authorization', `Bearer ${jwtToken}`)
+			.send({ ...base, name: 'too long to send', expression: `summary = "${'漢'.repeat(1500)}"` });
+		expect(res.status).toBe(400);
+	});
+
 	test('round-trips through create and update, and clears when saved blank', async () => {
 		const created = await app
 			.post('/api/v1/dashboards')

@@ -164,6 +164,10 @@ describe("sanitizeExpression (the AI feature's advanced filter)", () => {
 		expect(sanitizeExpression(text, facets)).toBeUndefined();
 	});
 
+	test('drops an expression that parses but is too long to send once URL-encoded', () => {
+		expect(sanitizeExpression(`alertName = "${'漢'.repeat(1500)}"`, facets)).toBeUndefined();
+	});
+
 	test('drops what does not parse, and anything that is not a string', () => {
 		expect(sanitizeExpression('env = (', facets)).toBeUndefined();
 		expect(sanitizeExpression('   ', facets)).toBeUndefined();

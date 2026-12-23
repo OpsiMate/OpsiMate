@@ -143,6 +143,15 @@ describe('AdvancedFilterDialog', () => {
 		expect(textarea).toHaveValue('app = "shark" AND NOT site = "israel"');
 	});
 
+	test('text that parses but is too long to send once URL-encoded cannot be applied', () => {
+		renderDialog();
+		switchTab('Text');
+		const textarea = screen.getByRole('textbox', { name: 'Advanced filter text' });
+		fireEvent.change(textarea, { target: { value: `summary = "${'漢'.repeat(1500)}"` } });
+		expect(screen.getByRole('alert')).toHaveTextContent(/too long to send: \d+ bytes once URL-encoded/);
+		expect(screen.getByRole('button', { name: 'Apply' })).toBeDisabled();
+	});
+
 	test('Format is unavailable when the canonical text would exceed the caps', () => {
 		renderDialog();
 		switchTab('Text');
