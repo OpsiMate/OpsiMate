@@ -34,6 +34,25 @@ interface CandidateLink {
 	url?: string | null;
 }
 
+interface SourceTag {
+	key: string;
+	// undefined for a bare tag, sent without a colon.
+	value: string | undefined;
+}
+
+// Splits a comma-separated "key:value" tag list, as Datadog and Zabbix send it. Only the
+// first colon ends the key: a value may hold more of them ("url:https://…", "image:nginx:1.25").
+const parseTagList = (list: string): SourceTag[] =>
+	list
+		.split(',')
+		.map((tag): SourceTag => {
+			const separator = tag.indexOf(':');
+			return separator === -1
+				? { key: tag.trim(), value: undefined }
+				: { key: tag.slice(0, separator).trim(), value: tag.slice(separator + 1).trim() };
+		})
+		.filter(({ key }) => key !== '');
+
 // Uptime Kuma's Test button sends `${notification.name} Testing` (server.js, the
 // testNotification handler). Anything else arriving without a monitor is a notice the
 // monitor loop sent by message only: a certificate expiry
@@ -266,15 +285,9 @@ export class AlertWebhookController {
 			}
 
 			// Parse tags from event_tags (format: "tag1:value1,tag2:value2")
-			const tags: Record<string, string> = {};
-			if (payload.event_tags) {
-				payload.event_tags.split(',').forEach((tag) => {
-					const [key, value] = tag.split(':').map((s) => s.trim());
-					if (key) {
-						tags[key] = value || 'true';
-					}
-				});
-			}
+			const tags: Record<string, string> = Object.fromEntries(
+				parseTagList(payload.event_tags ?? '').map(({ key, value }): [string, string] => [key, value || 'true'])
+			);
 
 			// Add severity as a tag
 			if (payload.trigger_severity) {
@@ -403,11 +416,11 @@ export class AlertWebhookController {
 			const startsAtSource = payload.date ?? payload.last_updated ?? now;
 			const updatedAtSource = payload.last_updated ?? payload.date ?? now;
 
+			// Bare tags (Datadog's own "monitor") carry no value and are left out.
 			const tags = Object.fromEntries(
-				payload.tags
-					?.split(',')
-					.map((tag) => tag.split(':'))
-					.filter((pair): pair is [string, string] => pair.length === 2) ?? []
+				parseTagList(payload.tags ?? '').flatMap(({ key, value }): [string, string][] =>
+					value === undefined ? [] : [[key, value]]
+				)
 			);
 
 			const { owner } = await this.alertBL.insertOrUpdateAlert({
