@@ -7,6 +7,8 @@ import {
 	ALERT_EXPRESSION_MAX_DEPTH,
 	ALERT_EXPRESSION_MAX_LENGTH,
 	ALERT_EXPRESSION_MAX_NODES,
+	alertExpressionEncodedBytes,
+	alertExpressionTransportProblem,
 	alertExpressionFields,
 	applyAlertListQuery,
 	compileAlertExpression,
@@ -227,6 +229,27 @@ describe('printAlertExpression', () => {
 		expect(printAlertExpression(parse('tag.tag.site = prod'))).toBe('"tag.site" = "prod"');
 		expect(parse('"tag.site" = prod')).toEqual({ type: 'leaf', field: 'tagKey:tag.site', op: 'eq', value: 'prod' });
 		expect(parse('"status" = blue')).toEqual({ type: 'leaf', field: 'tagKey:status', op: 'eq', value: 'blue' });
+	});
+});
+
+describe('the transport cap (bytes once URL-encoded)', () => {
+	test('is measured with the encoder the client uses, and is not a parse error', () => {
+		// '%' is 3 bytes encoded; "'" is 3 bytes with URLSearchParams (1 with encodeURIComponent).
+		const percentHeavy = `summary = "${'%'.repeat(4100)}"`;
+		expect(percentHeavy.length).toBeLessThan(ALERT_EXPRESSION_MAX_LENGTH);
+		expect(parseAlertExpression(percentHeavy).ok).toBe(true);
+		expect(alertExpressionTransportProblem(percentHeavy)).toMatch(
+			/too long to send: \d+ bytes once URL-encoded, the limit is 12000/
+		);
+		expect(alertExpressionEncodedBytes(`a = "'"`)).toBe(
+			new URLSearchParams([['e', `a = "'"`]]).toString().length - 2
+		);
+		expect(alertExpressionTransportProblem(`summary = "${'%'.repeat(3000)}"`)).toBeNull();
+		// A saved expression over the cap still parses (and so still loads and filters):
+		// the cap is for new text.
+		const cjk = `summary = "${'漢'.repeat(1500)}"`;
+		expect(parseAlertExpression(cjk).ok).toBe(true);
+		expect(alertExpressionTransportProblem(cjk)).not.toBeNull();
 	});
 });
 
