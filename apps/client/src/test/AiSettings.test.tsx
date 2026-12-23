@@ -21,7 +21,6 @@ vi.mock('@/hooks/queries/ai', () => ({
 	useTestAiConnection: () => ({ mutateAsync: testMutateAsync, isPending: pendingState.test }),
 }));
 
-// AiSettings imports '@/components/ui/use-toast', which re-exports this module.
 vi.mock('@/hooks/use-toast', () => ({
 	useToast: () => ({ toast: toastMock }),
 	toast: toastMock,

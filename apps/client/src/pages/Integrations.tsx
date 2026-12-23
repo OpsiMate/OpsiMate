@@ -22,7 +22,7 @@ import { Input } from '@/components/ui/input';
 import { Separator } from '@/components/ui/separator';
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { useToast } from '@/components/ui/use-toast';
+import { useToast } from '@/hooks/use-toast';
 import { ValidationFeedback } from '@/components/ValidationFeedback';
 import { validationRules } from '@/components/ValidationFeedback.utils';
 import { queryKeys, useIntegrations } from '@/hooks/queries';
