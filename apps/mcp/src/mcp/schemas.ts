@@ -1,4 +1,4 @@
-import { ALERT_EXPRESSION_MAX_LENGTH } from '@OpsiMate/shared';
+import { ALERT_EXPRESSION_MAX_LENGTH, alertExpressionTransportProblem } from '@OpsiMate/shared';
 import { z } from 'zod';
 
 // Input and output schemas of the MCP tools. Inputs are what an assistant fills in, so
@@ -12,6 +12,12 @@ import { z } from 'zod';
 export const expressionInputSchema = z
 	.string()
 	.max(ALERT_EXPRESSION_MAX_LENGTH)
+	// The expression rides the request URL; one that encodes past the transport cap would
+	// come back as an opaque 431, so it is refused here with the reason.
+	.refine((value) => alertExpressionTransportProblem(value) === null, {
+		message:
+			'expression is too long to send once URL-encoded (symbols and non-ASCII characters cost up to nine bytes each)',
+	})
 	.describe(
 		'Advanced filter, ANDed with filters and search: a boolean expression such as ' +
 			'(application = "shark" AND site = "japan" AND NOT site = "israel") AND (alertName contains "1234" OR alertName contains "213"). ' +
