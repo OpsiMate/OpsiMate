@@ -3,7 +3,7 @@ import { MCP_DEFAULT_PORT, MCP_PATH, MCP_TOOLS } from '@OpsiMate/shared';
 import { render, screen, within } from '@testing-library/react';
 import { describe, expect, test, vi } from 'vitest';
 
-vi.mock('@/components/ui/use-toast', () => ({ useToast: () => ({ toast: vi.fn() }) }));
+vi.mock('@/hooks/use-toast', () => ({ useToast: () => ({ toast: vi.fn() }) }));
 
 // Documentation rendered as UI: every HTTP snippet points at the MCP container on this
 // host (the compose default), the stdio snippet keeps the token out of the command line,

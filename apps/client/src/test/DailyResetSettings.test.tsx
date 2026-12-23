@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from './test-utils';
 
 vi.mock('@/hooks/queries/alerts/useDailyReset');
-vi.mock('@/components/ui/use-toast', () => ({ useToast: () => ({ toast: vi.fn() }) }));
+vi.mock('@/hooks/use-toast', () => ({ useToast: () => ({ toast: vi.fn() }) }));
 
 const settings = (overrides: Partial<DailyResetSettingsData> = {}): DailyResetSettingsData => ({
 	hour: 6,
