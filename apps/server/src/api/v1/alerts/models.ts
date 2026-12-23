@@ -1,4 +1,9 @@
-import { ALERT_COMMENT_MAX_LENGTH, decodeAlertHistoryCursor } from '@OpsiMate/shared';
+import {
+	ALERT_COMMENT_MAX_LENGTH,
+	decodeAlertHistoryCursor,
+	parseAlertExpression,
+	ALERT_EXPRESSION_MAX_LENGTH,
+} from '@OpsiMate/shared';
 import { z } from 'zod';
 
 export const GcpIncidentSchema = z.object({
@@ -310,8 +315,25 @@ const jsonParam = <T>(parse: (raw: unknown) => T) =>
 export const FiltersParamSchema = jsonParam((value) => z.record(z.string(), z.array(z.string())).parse(value));
 const FieldsParamSchema = jsonParam((value) => z.array(z.string()).parse(value));
 
+// An advanced filter in the alertExpression grammar. Validated here so a typo is a 400
+// naming the position, not a silently unconstrained page (the engine ignores what it
+// cannot parse). A blank value means "no expression".
+export const ExpressionParamSchema = z
+	.string()
+	.max(ALERT_EXPRESSION_MAX_LENGTH)
+	.transform((raw, ctx): string | undefined => {
+		if (raw.trim() === '') return undefined;
+		const parsed = parseAlertExpression(raw);
+		if (!parsed.ok) {
+			ctx.addIssue({ code: 'custom', message: `expression: ${parsed.message} (at ${parsed.position})` });
+			return z.NEVER;
+		}
+		return raw;
+	});
+
 export const AlertListQueryParamsSchema = z.object({
 	filters: FiltersParamSchema.optional(),
+	expression: ExpressionParamSchema.optional(),
 	// Unparseable datetimes must be a 400, not a silently-empty 200 page.
 	from: z.iso.datetime({ offset: true }).optional(),
 	to: z.iso.datetime({ offset: true }).optional(),
@@ -330,6 +352,7 @@ export const AlertAnalyticsParamsSchema = z
 		to: z.iso.datetime({ offset: true }).optional(),
 		tz: z.string().max(64).optional(),
 		filters: FiltersParamSchema.optional(),
+		expression: ExpressionParamSchema.optional(),
 		search: z.string().optional(),
 		// Tag key to research; adds the tagInsights section to the response.
 		tagKey: z.string().max(200).optional(),
@@ -357,6 +380,7 @@ export const AlertHistoryParamsSchema = z.object({
 export const AlertFacetsParamsSchema = z
 	.object({
 		filters: FiltersParamSchema.optional(),
+		expression: ExpressionParamSchema.optional(),
 		fields: FieldsParamSchema.optional(),
 		// The list's time window, so the sidebar counts match the rows under it.
 		from: z.iso.datetime({ offset: true }).optional(),
@@ -369,6 +393,7 @@ export const AlertFacetsParamsSchema = z
 export const AlertGroupsParamsSchema = z.object({
 	groupBy: FieldsParamSchema,
 	filters: FiltersParamSchema.optional(),
+	expression: ExpressionParamSchema.optional(),
 	from: z.iso.datetime({ offset: true }).optional(),
 	to: z.iso.datetime({ offset: true }).optional(),
 	search: z.string().optional(),
@@ -378,7 +403,17 @@ export const AlertGroupsParamsSchema = z.object({
 
 // Any of these present means the caller speaks the query contract; none means the
 // legacy full-snapshot response (older clients, playground harnesses).
-export const ALERT_QUERY_PARAM_KEYS = ['filters', 'from', 'to', 'search', 'sort', 'dir', 'limit', 'cursor'] as const;
+export const ALERT_QUERY_PARAM_KEYS = [
+	'filters',
+	'expression',
+	'from',
+	'to',
+	'search',
+	'sort',
+	'dir',
+	'limit',
+	'cursor',
+] as const;
 
 // ---------- bulk actions (Phase 2b: act on every alert matching a filter) ----------
 
@@ -394,6 +429,7 @@ export const AlertBulkActionSchema = z
 		query: z
 			.object({
 				filters: z.record(z.string(), z.array(z.string())).optional(),
+				expression: ExpressionParamSchema.optional(),
 				from: z.iso.datetime({ offset: true }).optional(),
 				to: z.iso.datetime({ offset: true }).optional(),
 				search: z.string().optional(),

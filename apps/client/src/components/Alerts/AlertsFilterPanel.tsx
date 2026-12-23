@@ -1,4 +1,5 @@
 import { ActiveFilters, FilterFacets, FilterPanel, FilterPanelConfig } from '@/components/shared';
+import { AdvancedFilterRow } from './AdvancedFilter';
 import { useUsers } from '@/hooks/queries/users';
 import { getTagKeyColumnId, TagKeyInfo } from '@/types';
 import { AlertFacetsResponse } from '@/lib/api';
@@ -19,6 +20,10 @@ interface AlertsFilterPanelProps {
 	// Hide the status field: the Resolved and All views run with the status filter
 	// suspended (see Alerts.tsx), so offering it there would be a dead control.
 	hideStatusFilter?: boolean;
+	// The advanced expression ('' for none) and how to change it. Optional: a panel
+	// without them simply has no advanced row.
+	expression?: string;
+	onExpressionChange?: (expression: string) => void;
 }
 
 const BASE_FILTER_FIELDS = ['status', 'severity', 'type', 'alertName', 'owner'];
@@ -40,6 +45,8 @@ export const AlertsFilterPanel = ({
 	className,
 	tagKeys = [],
 	hideStatusFilter = false,
+	expression,
+	onExpressionChange,
 }: AlertsFilterPanelProps) => {
 	const { data: users = [] } = useUsers();
 
@@ -124,6 +131,21 @@ export const AlertsFilterPanel = ({
 		return result;
 	}, [alerts, serverFacets, filterConfig.fields, effectiveFilters, users]);
 
+	const advanced =
+		onExpressionChange !== undefined
+			? {
+					node: (
+						<AdvancedFilterRow
+							expression={expression ?? ''}
+							onExpressionChange={onExpressionChange}
+							tagKeys={tagKeys.map((tk) => tk.key)}
+						/>
+					),
+					active: (expression ?? '').trim() !== '',
+					onClear: () => onExpressionChange(''),
+				}
+			: undefined;
+
 	return (
 		<FilterPanel
 			config={filterConfig}
@@ -132,6 +154,7 @@ export const AlertsFilterPanel = ({
 			onFilterChange={onFilterChange}
 			collapsed={collapsed}
 			className={className}
+			advanced={advanced}
 		/>
 	);
 };

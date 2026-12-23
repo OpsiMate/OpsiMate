@@ -28,6 +28,7 @@ const mockDefaultState: DashboardState = {
 	severityColors: false,
 	groupBy: [],
 	query: '',
+	expression: '',
 	timeRange: { from: null, to: null, preset: null },
 };
 
@@ -253,6 +254,7 @@ describe('loadFromStorage', () => {
 		const storedWithoutSeverity = {
 			name: 'Old Saved Dashboard',
 			query: 'service:api',
+			expression: '',
 		};
 		localStorage.setItem(DASHBOARD_STORAGE_KEY, JSON.stringify(storedWithoutSeverity));
 

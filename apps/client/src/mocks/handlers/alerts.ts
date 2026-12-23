@@ -15,6 +15,7 @@ import {
 	analyticsEvents,
 	withAppliedEnrichments,
 	withLastComment,
+	expressionParam,
 	parseFacetsParams,
 	mockGroupSummaries,
 	mockAlertsList,
@@ -75,7 +76,14 @@ export const alertHandlers = [
 		const alerts = playgroundState.alerts.map(withAppliedEnrichments).map(withLastComment);
 		return HttpResponse.json({
 			success: true,
-			data: computeAlertFacets(alerts, params.filters, params.fields, playgroundState.users, params.window),
+			data: computeAlertFacets(
+				alerts,
+				params.filters,
+				params.fields,
+				playgroundState.users,
+				params.window,
+				params.expression
+			),
 		});
 	}),
 
@@ -86,7 +94,14 @@ export const alertHandlers = [
 		const alerts = playgroundState.resolvedAlerts.map(withLastComment);
 		return HttpResponse.json({
 			success: true,
-			data: computeAlertFacets(alerts, params.filters, params.fields, playgroundState.users, params.window),
+			data: computeAlertFacets(
+				alerts,
+				params.filters,
+				params.fields,
+				playgroundState.users,
+				params.window,
+				params.expression
+			),
 		});
 	}),
 
@@ -124,9 +139,11 @@ export const alertHandlers = [
 		try {
 			const filters = JSON.parse(url.searchParams.get('filters') ?? '{}') as Record<string, string[]>;
 			const search = url.searchParams.get('search') ?? undefined;
-			if (Object.keys(filters).length > 0 || search?.trim()) {
+			const expression = expressionParam(url);
+			if (Object.keys(filters).length > 0 || search?.trim() || expression) {
 				const { items } = applyAlertListQuery([...activeAlerts, ...resolvedAlerts], playgroundState.users, {
 					filters,
+					expression,
 					search,
 				});
 				allowedAlertIds = new Set(items.map((a) => a.id));
@@ -242,6 +259,7 @@ export const alertHandlers = [
 			const alerts = playgroundState.alerts.map(withAppliedEnrichments).map(withLastComment);
 			const { items } = applyAlertListQuery(alerts, playgroundState.users, {
 				filters: body.query?.filters ?? {},
+				expression: body.query?.expression,
 				from: body.query?.from ?? null,
 				to: body.query?.to ?? null,
 				search: body.query?.search,

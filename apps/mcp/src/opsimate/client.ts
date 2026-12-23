@@ -28,6 +28,7 @@ export interface AnalyticsQuery {
 	to: string | null;
 	timeZone?: string;
 	filters?: Record<string, string[]>;
+	expression?: string;
 	search?: string;
 	tagKey?: string;
 }
@@ -66,6 +67,7 @@ type QueryParams = Record<string, string | undefined>;
 
 const alertQueryParams = (query: AlertListQuery): QueryParams => ({
 	filters: query.filters && Object.keys(query.filters).length > 0 ? JSON.stringify(query.filters) : undefined,
+	expression: query.expression?.trim() || undefined,
 	from: query.from ?? undefined,
 	to: query.to ?? undefined,
 	search: query.search?.trim() || undefined,
@@ -142,6 +144,7 @@ export class OpsiMateClient {
 			to: query.to ?? undefined,
 			tz: query.timeZone,
 			filters: query.filters && Object.keys(query.filters).length > 0 ? JSON.stringify(query.filters) : undefined,
+			expression: query.expression?.trim() || undefined,
 			search: query.search?.trim() || undefined,
 			tagKey: query.tagKey?.trim() || undefined,
 		});

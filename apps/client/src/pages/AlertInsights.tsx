@@ -30,6 +30,7 @@ const AlertInsights = () => {
 	const scope: AnalyticsScope = {
 		filters: scopeDashboard?.filters,
 		search: scopeDashboard?.query || undefined,
+		expression: scopeDashboard?.expression || undefined,
 		// The tag key rides the same request: the response then carries tagInsights
 		// computed under the SAME window and dashboard scope as everything else.
 		tagKey: tagKey ?? undefined,

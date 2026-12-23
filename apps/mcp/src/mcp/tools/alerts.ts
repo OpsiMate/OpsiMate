@@ -1,5 +1,5 @@
 import { McpServer } from '@modelcontextprotocol/server';
-import { knownFilterValues, STATIC_FIELD_VALUES, validateFilters } from '@OpsiMate/shared';
+import { knownFilterValues, STATIC_FIELD_VALUES, validateFilters, parseAlertExpression } from '@OpsiMate/shared';
 import { z } from 'zod';
 import { AlertListName, listsFor, loadFacets, queryList, toPage } from '../alertLists';
 import { McpDeps } from '../deps';
@@ -12,6 +12,7 @@ import {
 	alertSummarySchema,
 	cursorInputSchema,
 	filterFieldSchema,
+	expressionInputSchema,
 	filtersInputSchema,
 	includeInputSchema,
 	limitInputSchema,
@@ -42,6 +43,7 @@ export const registerAlertTools = (server: McpServer, deps: McpDeps): void => {
 				'Sorted by startsAt, newest first, unless `sort`/`dir` say otherwise.',
 			inputSchema: z.object({
 				filters: filtersInputSchema.optional(),
+				expression: expressionInputSchema.optional(),
 				search: z.string().max(200).optional().describe('Free text matched against alert names and summaries.'),
 				...timeWindowInputShape,
 				include: includeInputSchema.default('active'),
@@ -63,9 +65,13 @@ export const registerAlertTools = (server: McpServer, deps: McpDeps): void => {
 			}),
 			annotations: READ_ONLY_ANNOTATIONS,
 		},
-		async ({ filters, search, from, to, lastMinutes, include, sort, dir, limit, cursor }) => {
+		async ({ filters, expression, search, from, to, lastMinutes, include, sort, dir, limit, cursor }) => {
 			const resolvedWindow = resolveWindowArgs({ from, to, lastMinutes });
 			if (!resolvedWindow.ok) return toolError(resolvedWindow.message);
+			if (expression?.trim()) {
+				const parsed = parseAlertExpression(expression);
+				if (!parsed.ok) return toolError(`expression: ${parsed.message} (at character ${parsed.position})`);
+			}
 			if (include === 'all' && cursor !== undefined) {
 				return toolError('A cursor pages one list: call again with include "active" or "resolved".');
 			}
@@ -77,6 +83,7 @@ export const registerAlertTools = (server: McpServer, deps: McpDeps): void => {
 			for (const list of listsFor(include)) {
 				const page = await queryList(deps, list, {
 					filters: validated.filters,
+					expression: expression?.trim() || undefined,
 					search: search?.trim() || undefined,
 					from: resolvedWindow.window.from,
 					to: resolvedWindow.window.to,

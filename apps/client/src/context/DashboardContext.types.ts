@@ -32,6 +32,9 @@ export interface DashboardState {
 	severityColors: boolean;
 	groupBy: string[];
 	query: string;
+	// Advanced filter in the alertExpression grammar; '' when none. ANDed with filters
+	// and query by every list-shaped request, and saved with the dashboard.
+	expression: string;
 	timeRange: TimeRange;
 }
 

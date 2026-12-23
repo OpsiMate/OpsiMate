@@ -410,3 +410,68 @@ describe('CreateDashboardSchema validation', () => {
 		expect(getRes.body.data.name).toBe('Original Name');
 	});
 });
+
+// The advanced filter expression saves with the dashboard like filters and query do; a
+// text that does not parse is refused, so a dashboard can never open to a syntax error.
+describe('dashboard expression', () => {
+	interface ExpressionDashboard {
+		id: string | number;
+		expression?: string;
+	}
+	const findExpression = async (id: string): Promise<ExpressionDashboard | undefined> => {
+		const list = await app.get('/api/v1/dashboards').set('Authorization', `Bearer ${jwtToken}`);
+		return (list.body.data as ExpressionDashboard[]).find((d) => String(d.id) === id);
+	};
+	const QUESTION =
+		'(application = "shark" AND site = "japan" AND NOT site = "israel") AND (alertName contains "1234" OR alertName contains "213")';
+	const base = {
+		name: 'expression test',
+		type: 'alerts' as const,
+		description: '',
+		filters: {},
+		visibleColumns: ['type', 'alertName'],
+		query: '',
+		groupBy: [],
+	};
+
+	test('round-trips through create and update, and clears when saved blank', async () => {
+		const created = await app
+			.post('/api/v1/dashboards')
+			.set('Authorization', `Bearer ${jwtToken}`)
+			.send({ ...base, name: 'with expression', expression: QUESTION });
+		expect(created.status).toBe(200);
+		const id = String(created.body.data.id);
+		expect((await findExpression(id))?.expression).toBe(QUESTION);
+
+		const updated = await app
+			.put(`/api/v1/dashboards/${id}`)
+			.set('Authorization', `Bearer ${jwtToken}`)
+			.send({ ...base, name: 'with expression', expression: 'severity = critical' });
+		expect(updated.status).toBe(200);
+		expect((await findExpression(id))?.expression).toBe('severity = critical');
+
+		const cleared = await app
+			.put(`/api/v1/dashboards/${id}`)
+			.set('Authorization', `Bearer ${jwtToken}`)
+			.send({ ...base, name: 'with expression', expression: '  ' });
+		expect(cleared.status).toBe(200);
+		expect((await findExpression(id))?.expression).toBeUndefined();
+	});
+
+	test('a dashboard saved without one returns none', async () => {
+		const created = await app
+			.post('/api/v1/dashboards')
+			.set('Authorization', `Bearer ${jwtToken}`)
+			.send({ ...base, name: 'no expression' });
+		expect(created.status).toBe(200);
+		expect((await findExpression(String(created.body.data.id)))?.expression).toBeUndefined();
+	});
+
+	test('an expression that does not parse is refused', async () => {
+		const created = await app
+			.post('/api/v1/dashboards')
+			.set('Authorization', `Bearer ${jwtToken}`)
+			.send({ ...base, name: 'broken', expression: '(application = shark' });
+		expect(created.status).toBe(400);
+	});
+});
