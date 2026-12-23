@@ -35,10 +35,14 @@ export type AlertExpression =
 	| { type: 'leaf'; field: string; op: AlertExpressionOp; value?: string };
 
 // Caps so a pasted monster can neither stall a 50k-alert evaluation nor blow the stack.
-// 5000 characters: the expression travels as a URL query parameter next to the filters
-// JSON, and URL-encoded (quotes, spaces) it grows by up to half; 5000 keeps the whole
-// request line under the 8 KB most proxies accept while holding ~150 conditions.
+// The expression travels as a URL query parameter next to the filters JSON, so two caps
+// apply: the characters a person reads (5000, ~150 conditions) and the bytes the
+// request line carries once URL-encoded (quotes and spaces triple, non-ASCII can cost
+// nine bytes a character). 12 000 encoded bytes plus the rest of the request fits Node's
+// 16 KB header budget (the server starts with 32 KB); a proxy in front needs its request
+// line raised to 16 KB (see infrastructure/helm/values.yaml).
 export const ALERT_EXPRESSION_MAX_LENGTH = 5000;
+export const ALERT_EXPRESSION_MAX_ENCODED_BYTES = 12_000;
 export const ALERT_EXPRESSION_MAX_NODES = 200;
 export const ALERT_EXPRESSION_MAX_DEPTH = 20;
 
@@ -397,6 +401,13 @@ class Parser {
 export const parseAlertExpression = (text: string): AlertExpressionParseResult => {
 	if (text.length > ALERT_EXPRESSION_MAX_LENGTH) {
 		return fail(`Expression is longer than ${ALERT_EXPRESSION_MAX_LENGTH} characters`, ALERT_EXPRESSION_MAX_LENGTH);
+	}
+	const encodedBytes = encodeURIComponent(text).length;
+	if (encodedBytes > ALERT_EXPRESSION_MAX_ENCODED_BYTES) {
+		return fail(
+			`Expression is too long to send: ${encodedBytes} bytes once URL-encoded, the limit is ${ALERT_EXPRESSION_MAX_ENCODED_BYTES} (symbols and non-ASCII characters cost up to nine bytes each)`,
+			text.length
+		);
 	}
 	if (text.trim() === '') return fail('Expression is empty', 0);
 	const tokens = tokenize(text);

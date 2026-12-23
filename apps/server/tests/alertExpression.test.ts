@@ -158,6 +158,13 @@ describe('parseAlertExpression — the grammar', () => {
 			message: expect.stringContaining('longer than'),
 		});
 		// Short leaves, so the node cap trips before the length cap does.
+		// Under the character cap but over the encoded-bytes cap: '%' encodes to 3 bytes.
+		const percentHeavy = `summary = "${'%'.repeat(4100)}"`;
+		expect(percentHeavy.length).toBeLessThan(ALERT_EXPRESSION_MAX_LENGTH);
+		expect(errorOf(percentHeavy).message).toMatch(
+			/too long to send: \d+ bytes once URL-encoded, the limit is 12000/
+		);
+		expect(parseAlertExpression(`summary = "${'%'.repeat(3000)}"`).ok).toBe(true);
 		const many = Array.from({ length: ALERT_EXPRESSION_MAX_NODES + 1 }, () => 'a=1').join(' AND ');
 		expect(errorOf(many)).toMatchObject({ message: expect.stringContaining('more than') });
 		const deep = '('.repeat(ALERT_EXPRESSION_MAX_DEPTH + 1) + 'a = 1' + ')'.repeat(ALERT_EXPRESSION_MAX_DEPTH + 1);

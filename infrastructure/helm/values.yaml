@@ -240,9 +240,14 @@ service:
 ingress:
   enabled: false #For production set to true
   className: nginx
-  # -- Ingress annotations. Alert queries carry their filters in the URL (an advanced
-  # filter can be 5,000 characters), so give the request line room, e.g. for ingress-nginx:
-  #   nginx.ingress.kubernetes.io/large-client-header-buffers: "4 16k"
+  # -- Ingress annotations (e.g. cert-manager, auth).
+  # Note on request size: alert queries carry their filters in the URL, and an advanced
+  # filter can be 5,000 characters (up to 12 KB URL-encoded). ingress-nginx's default
+  # request-line buffer is 8 KB and it is set on the CONTROLLER, not here: in the
+  # controller's ConfigMap (or its Helm value controller.config) set
+  #   large-client-header-buffers: "4 16k"
+  # A standalone nginx in front needs `large_client_header_buffers 4 16k;`. The OpsiMate
+  # server itself starts with a 32 KB header budget.
   annotations: {}
   hosts:
     - host: ""
