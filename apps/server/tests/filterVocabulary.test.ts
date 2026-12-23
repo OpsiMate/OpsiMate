@@ -158,9 +158,9 @@ describe("sanitizeExpression (the AI feature's advanced filter)", () => {
 	});
 
 	test('drops an expression whose canonical form would exceed the caps', () => {
-		// 199 short leaves parse (under 2000 chars) but print past the length cap.
-		const text = Array.from({ length: 199 }, () => 'env=prod').join('&');
-		expect(text.length).toBeLessThan(2000);
+		// 199 leaves of 23 characters parse (4577 < 5000) but print past the cap (+8 each).
+		const text = Array.from({ length: 199 }, () => 'env=abcdefghijklmnopqr').join('&');
+		expect(text.length).toBeLessThan(5000);
 		expect(sanitizeExpression(text, facets)).toBeUndefined();
 	});
 

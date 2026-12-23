@@ -1,3 +1,4 @@
+import { ALERT_EXPRESSION_MAX_LENGTH } from '@OpsiMate/shared';
 import { z } from 'zod';
 
 // Input and output schemas of the MCP tools. Inputs are what an assistant fills in, so
@@ -10,7 +11,7 @@ import { z } from 'zod';
 // the model gets the parser's message and position back instead of a 400.
 export const expressionInputSchema = z
 	.string()
-	.max(2000)
+	.max(ALERT_EXPRESSION_MAX_LENGTH)
 	.describe(
 		'Advanced filter, ANDed with filters and search: a boolean expression such as ' +
 			'(application = "shark" AND site = "japan" AND NOT site = "israel") AND (alertName contains "1234" OR alertName contains "213"). ' +

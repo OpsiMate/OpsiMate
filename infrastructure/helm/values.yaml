@@ -240,6 +240,10 @@ service:
 ingress:
   enabled: false #For production set to true
   className: nginx
+  # -- Ingress annotations. Alert queries carry their filters in the URL (an advanced
+  # filter can be 5,000 characters), so give the request line room, e.g. for ingress-nginx:
+  #   nginx.ingress.kubernetes.io/large-client-header-buffers: "4 16k"
+  annotations: {}
   hosts:
     - host: ""
       paths:

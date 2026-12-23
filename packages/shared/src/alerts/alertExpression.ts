@@ -35,7 +35,10 @@ export type AlertExpression =
 	| { type: 'leaf'; field: string; op: AlertExpressionOp; value?: string };
 
 // Caps so a pasted monster can neither stall a 50k-alert evaluation nor blow the stack.
-export const ALERT_EXPRESSION_MAX_LENGTH = 2000;
+// 5000 characters: the expression travels as a URL query parameter next to the filters
+// JSON, and URL-encoded (quotes, spaces) it grows by up to half; 5000 keeps the whole
+// request line under the 8 KB most proxies accept while holding ~150 conditions.
+export const ALERT_EXPRESSION_MAX_LENGTH = 5000;
 export const ALERT_EXPRESSION_MAX_NODES = 200;
 export const ALERT_EXPRESSION_MAX_DEPTH = 20;
 
