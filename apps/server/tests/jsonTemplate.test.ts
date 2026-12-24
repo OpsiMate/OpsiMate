@@ -74,6 +74,11 @@ describe('renderJsonTemplate', () => {
 		expect(fill('{ {{id}}: true }')).toBe('{"7718342905617283945":true}');
 	});
 
+	test('a lone surrogate in a bare JSON value is escaped, a valid pair is not', () => {
+		const out = renderJsonTemplate('{"note":{{note}}}', () => '["\ud83d","\ude00","😀"]');
+		expect(out).toBe('{"note":["\\ud83d","\\ude00","😀"]}');
+	});
+
 	test('unknown variables stay literal, inside and outside strings', () => {
 		const out = renderJsonTemplate('{"a":"{{nope}}","b":{{nope}}}', resolve);
 		expect(JSON.parse(out)).toEqual({ a: '{{nope}}', b: '{{nope}}' });

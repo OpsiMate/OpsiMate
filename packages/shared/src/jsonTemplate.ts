@@ -97,7 +97,8 @@ const bareJson = (value: string): string | undefined => {
 	if (!/^(-?\d|true$|false$|null$|[[{])/.test(trimmed)) return undefined;
 	try {
 		JSON.parse(trimmed);
-		return trimmed;
+		// A lone surrogate has no UTF-8 form, so it is escaped as JSON.stringify would.
+		return trimmed.replace(/\p{Surrogate}/gu, (unit) => `\\u${unit.charCodeAt(0).toString(16)}`);
 	} catch {
 		return undefined;
 	}
