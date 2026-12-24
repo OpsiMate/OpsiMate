@@ -15,7 +15,7 @@ import {
 	ZabbixWebhookPayloadSchema,
 } from './models';
 import { isZodError } from '../../../utils/isZodError.ts';
-import { MS_PER_SECOND } from '../../../utils/time.ts';
+import { MS_PER_SECOND, toIsoUtc } from '../../../utils/time.ts';
 
 const logger: Logger = new Logger('api/v1/alerts/controller');
 
@@ -169,7 +169,8 @@ export class AlertWebhookController {
 			}
 
 			// Status 0 or 2 = DOWN/PENDING → active alert
-			const startsAt = new Date(heartbeat.time).toISOString();
+			// Uptime Kuma sends the time in UTC, without a marker ("2025-11-29 15:20:31.368").
+			const startsAt = toIsoUtc(heartbeat.time);
 			const updatedAt = new Date().toISOString();
 
 			const tags: Record<string, string> = {};

@@ -1410,6 +1410,26 @@ describe('Alerts API', () => {
 			expect(row.status).toBe('firing');
 		});
 
+		test('reads heartbeat.time as UTC, whatever the time zone of the server', async () => {
+			vi.stubEnv('TZ', 'America/New_York');
+			try {
+				const response = await app
+					.post('/api/v1/alerts/custom/uptimekuma')
+					.set('Authorization', `Bearer ${jwtToken}`)
+					.send({
+						heartbeat: { ...baseHeartbeat, time: '2025-11-29 15:20:31.368' },
+						monitor: baseMonitor,
+						msg: '[DOWN] ECONNREFUSED',
+					});
+				expect(response.status).toBe(200);
+			} finally {
+				vi.unstubAllEnvs();
+			}
+
+			const row = db.prepare('SELECT * FROM alerts WHERE id = ?').get('UPTIMEKUMA_4') as AlertRow;
+			expect(row.starts_at).toBe('2025-11-29T15:20:31.368Z');
+		});
+
 		// --------------------------------------------------------
 		// TEST 2: Should resolve an existing alert on UP (status 1)
 		// --------------------------------------------------------
