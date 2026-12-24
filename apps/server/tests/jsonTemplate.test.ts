@@ -59,6 +59,21 @@ describe('renderJsonTemplate', () => {
 		});
 	});
 
+	test('a bare JSON value goes in as written, so a long number is not rounded', () => {
+		const values = new Map([
+			['id', '7718342905617283945'],
+			['ratio', '0.10'],
+			['links', '[{"event":7718342905617283945}]'],
+			['empty', ' '],
+		]);
+		const fill = (template: string) => renderJsonTemplate(template, (key) => values.get(key));
+		expect(fill('{"id":{{id}},"ratio":{{ratio}},"links":{{links}},"empty":{{empty}}}')).toBe(
+			'{"id":7718342905617283945,"ratio":0.10,"links":[{"event":7718342905617283945}],"empty":""}'
+		);
+		expect(fill('{\n  "ids": [{{id}}]\n}')).toBe('{\n  "ids": [\n    7718342905617283945\n  ]\n}');
+		expect(fill('{ {{id}}: true }')).toBe('{"7718342905617283945":true}');
+	});
+
 	test('unknown variables stay literal, inside and outside strings', () => {
 		const out = renderJsonTemplate('{"a":"{{nope}}","b":{{nope}}}', resolve);
 		expect(JSON.parse(out)).toEqual({ a: '{{nope}}', b: '{{nope}}' });

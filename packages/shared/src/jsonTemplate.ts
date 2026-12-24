@@ -8,7 +8,8 @@
 //
 // A placeholder may also stand bare, outside any string ({"count": {{count}}}); it is
 // quoted for parsing and, on output, inserted as a JSON value when the text is one
-// (a number, true/false/null, an object or array), as a string otherwise.
+// (a number, true/false/null, an object or array), as a string otherwise. The value goes
+// in as written: read into a JavaScript number, a 19-digit id would come out rounded.
 
 export type HttpBodyFormat = 'json' | 'text';
 
@@ -88,41 +89,50 @@ export const validateJsonTemplate = (template: string): string | null => {
 
 export const looksLikeJson = (template: string): boolean => /^\s*[[{]/.test(template);
 
-// A bare value is inserted as JSON when the text is JSON (42, true, null, {...}, [...]),
-// as a string otherwise. Unknown placeholders stay literal, as everywhere else.
-const bareValue = (value: string): unknown => {
+// The JSON a bare value is inserted as (42, true, null, {...}, [...]), or undefined when
+// the text is not JSON and goes in as a string. Unknown placeholders stay literal, as
+// everywhere else.
+const bareJson = (value: string): string | undefined => {
 	const trimmed = value.trim();
-	if (trimmed === '') return '';
-	if (/^(-?\d|true$|false$|null$|[[{])/.test(trimmed)) {
-		try {
-			return JSON.parse(trimmed) as unknown;
-		} catch {
-			return value;
-		}
+	if (!/^(-?\d|true$|false$|null$|[[{])/.test(trimmed)) return undefined;
+	try {
+		JSON.parse(trimmed);
+		return trimmed;
+	} catch {
+		return undefined;
 	}
-	return value;
 };
 
 export type TemplateResolver = (key: string) => string | undefined;
 
-const fill = (node: unknown, tokens: Tokenized, resolve: TemplateResolver): unknown => {
+const fillText = (text: string, tokens: Tokenized, resolve: TemplateResolver): string =>
+	text.replace(tokens.sentinelPattern, (sentinel) => {
+		const placeholder = tokens.sentinels.get(sentinel);
+		if (!placeholder) return sentinel;
+		return resolve(placeholder.key) ?? `{{${placeholder.key}}}`;
+	});
+
+// A bare placeholder with a JSON value keeps its sentinel; its JSON is left in `raws`, to
+// take the sentinel's place once the rest is serialised.
+const fill = (node: unknown, tokens: Tokenized, resolve: TemplateResolver, raws: Map<string, string>): unknown => {
 	if (typeof node === 'string') {
 		const whole = tokens.sentinels.get(node);
 		if (whole?.bare) {
 			const value = resolve(whole.key);
-			return value === undefined ? `{{${whole.key}}}` : bareValue(value);
+			if (value === undefined) return `{{${whole.key}}}`;
+			const json = bareJson(value);
+			if (json === undefined) return value.trim() === '' ? '' : value;
+			raws.set(node, json);
+			return node;
 		}
-		return node.replace(tokens.sentinelPattern, (sentinel) => {
-			const placeholder = tokens.sentinels.get(sentinel);
-			if (!placeholder) return sentinel;
-			return resolve(placeholder.key) ?? `{{${placeholder.key}}}`;
-		});
+		return fillText(node, tokens, resolve);
 	}
-	if (Array.isArray(node)) return node.map((item) => fill(item, tokens, resolve));
+	if (Array.isArray(node)) return node.map((item) => fill(item, tokens, resolve, raws));
 	if (node !== null && typeof node === 'object') {
 		const out: Record<string, unknown> = {};
 		for (const [key, value] of Object.entries(node as Record<string, unknown>)) {
-			out[fill(key, tokens, resolve) as string] = fill(value, tokens, resolve);
+			// A key is always a string, also when its placeholder stands bare.
+			out[fillText(key, tokens, resolve)] = fill(value, tokens, resolve, raws);
 		}
 		return out;
 	}
@@ -135,9 +145,12 @@ const fill = (node: unknown, tokens: Tokenized, resolve: TemplateResolver): unkn
 export const renderJsonTemplate = (template: string, resolve: TemplateResolver): string => {
 	const tokens = tokenize(template);
 	const parsed = JSON.parse(tokens.text) as unknown;
-	const filled = fill(parsed, tokens, resolve);
+	const raws = new Map<string, string>();
+	const filled = fill(parsed, tokens, resolve, raws);
 	// Keep the template's shape: pretty when it was written over several lines.
-	return template.includes('\n') ? JSON.stringify(filled, null, 2) : JSON.stringify(filled);
+	const body = template.includes('\n') ? JSON.stringify(filled, null, 2) : JSON.stringify(filled);
+	if (raws.size === 0) return body;
+	return body.replace(/"__ph_\w+__"/g, (quoted) => raws.get(quoted.slice(1, -1)) ?? quoted);
 };
 
 // A bare placeholder ({{count}} outside any string) as a value in a parsed template: the
