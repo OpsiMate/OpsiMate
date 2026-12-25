@@ -332,6 +332,54 @@ describe('AlertsBulkSendDialog', () => {
 		expect(onOpenChange).toHaveBeenCalledWith(false);
 	});
 
+	test('reports an alert whose list body would drop the edited field, and still sends the rest', async () => {
+		const user = userEvent.setup();
+		const httpUrl = 'https://example.com/hook';
+		const action: Action = {
+			id: 14,
+			name: 'Post payload',
+			type: 'http',
+			config: {
+				url: httpUrl,
+				method: 'POST',
+				editableFields: [{ path: '/comment', label: 'Comment', multiline: true }],
+			},
+			labelMatchers: [],
+			createdAt: timestamp,
+			updatedAt: timestamp,
+		};
+		previewMutateAsync.mockImplementation(async ({ alert }) => ({
+			type: 'http',
+			method: 'POST',
+			url: httpUrl,
+			body:
+				alert.id === 'cpu-1'
+					? JSON.stringify(['CPU load'], null, 2)
+					: JSON.stringify({ alert: alert.alertName, comment: '' }, null, 2),
+		}));
+		const disk = makeAlert('disk-1', 'Disk full');
+		const cpu = makeAlert('cpu-1', 'CPU load');
+		renderDialog(action, [disk, cpu]);
+
+		const comment = await screen.findByRole('textbox', { name: /Comment/ });
+		await user.type(comment, 'Please check');
+		await user.click(sendButton('Send to 2 alerts'));
+
+		await waitFor(() => expect(runMutateAsync).toHaveBeenCalledTimes(1));
+		expect(runMutateAsync.mock.calls[0][0].alert).toBe(disk);
+		expect(JSON.parse(runMutateAsync.mock.calls[0][0].overrides?.body ?? '{}')).toEqual({
+			alert: 'Disk full',
+			comment: 'Please check',
+		});
+		await waitFor(() =>
+			expect(toast).toHaveBeenCalledWith({
+				title: 'Sent 1 of 2',
+				description: 'CPU load: This alert\'s request body cannot take the edited field "/comment".',
+				variant: 'destructive',
+			})
+		);
+	});
+
 	test('keeps sending the alerts it started with while the selection changes', async () => {
 		const user = userEvent.setup();
 		const disk = makeAlert('disk-1', 'Disk full');

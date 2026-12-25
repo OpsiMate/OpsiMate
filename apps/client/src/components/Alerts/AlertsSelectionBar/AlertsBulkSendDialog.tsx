@@ -110,7 +110,16 @@ const httpBodyForAlert = (preview: ActionPreview, action: Action, edits: HttpFie
 	for (const edit of edits) {
 		next = setAtPath(next, edit.path, edit.value);
 	}
-	return JSON.stringify(next, null, 2);
+	const serialized = JSON.stringify(next, null, 2);
+	// A path that does not read back from the serialized body (a key set on a list copy,
+	// say) would leave this alert's request unedited; fail it instead of sending it as is.
+	const written = parseJson(serialized);
+	for (const edit of edits) {
+		if (!sameJsonValue(getAtPath(written, edit.path), edit.value)) {
+			throw new Error(`This alert's request body cannot take the edited field "${edit.path}".`);
+		}
+	}
+	return serialized;
 };
 
 interface AlertOverridesArgs {
@@ -234,14 +243,14 @@ export const AlertsBulkSendDialog = ({ open, onOpenChange, action, alerts }: Ale
 		setError(null);
 		setProgress({ done: 0, total });
 
-		// Slack/Teams/Jira: only the fields the sender changed go out as overrides.
-		const shared = preview.type === 'http' ? {} : changedOverrides(preview.type, snapshot, initial);
-		const edits = preview.type === 'http' ? httpFieldEdits(initial, snapshot) : null;
-		// Raw HTTP body (no editable fields): a changed body is the one shared override.
-		const sharedBody =
-			preview.type === 'http' && edits === null && snapshot.body !== initial.body ? snapshot.body : null;
-
 		try {
+			// Slack/Teams/Jira: only the fields the sender changed go out as overrides.
+			const shared = preview.type === 'http' ? {} : changedOverrides(preview.type, snapshot, initial);
+			const edits = preview.type === 'http' ? httpFieldEdits(initial, snapshot) : null;
+			// Raw HTTP body (no editable fields): a changed body is the one shared override.
+			const sharedBody =
+				preview.type === 'http' && edits === null && snapshot.body !== initial.body ? snapshot.body : null;
+
 			for (let index = 0; index < targets.length; index += 1) {
 				const alert = targets[index];
 				try {

@@ -1118,8 +1118,11 @@ const Alerts = () => {
 			),
 		[activeTab, resolvedViewAlerts, filteredAllAlerts, filteredAlerts, dashboardState.query]
 	);
-	// Built for the export alone, so the shared loadedAlertsById map keeps its own order.
-	const exportAlertsById = useMemo(
+	// The rows as the table shows them: an alert that re-fired while the resolved list
+	// still holds its previous response is read as active. Export and bulk send look rows
+	// up here, so neither works from the stale resolved copy; the shared loadedAlertsById
+	// map keeps its own order.
+	const currentAlertsById = useMemo(
 		() => alertsByIdPreferringActive(alerts, resolvedAlerts),
 		[alerts, resolvedAlerts]
 	);
@@ -1150,7 +1153,7 @@ const Alerts = () => {
 		// The selection is resolved against the rows loaded now, so an alert edited since it
 		// was ticked is written with its current values (see resolveSelected for the id that is
 		// no longer loaded).
-		const selectedRows = selectedAlerts.length > 0 ? resolveSelected(selectedAlerts, exportAlertsById) : [];
+		const selectedRows = selectedAlerts.length > 0 ? resolveSelected(selectedAlerts, currentAlertsById) : [];
 		const rows = selectedRows.length > 0 ? selectedRows : shownAlerts;
 		if (rows.length === 0) return;
 		const ownerNames = new Map(users.map((user) => [user.id, user.fullName || user.username]));
@@ -1380,8 +1383,8 @@ const Alerts = () => {
 	// table shows now; each runs on the alerts of the selection it matches (see
 	// AlertsBulkSendDialog).
 	const sendActions = useMemo(
-		() => bulkSendActionsFor(actions, selectedAlerts, loadedAlertsById),
-		[actions, selectedAlerts, loadedAlertsById]
+		() => bulkSendActionsFor(actions, selectedAlerts, currentAlertsById),
+		[actions, selectedAlerts, currentAlertsById]
 	);
 
 	// Members are being dragged: the tables show the "out of the incident" drop zone.
@@ -1876,7 +1879,7 @@ const Alerts = () => {
 																snapshotBulkSend(
 																	action,
 																	selectedAlerts,
-																	loadedAlertsById
+																	currentAlertsById
 																)
 															)
 											}
