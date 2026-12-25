@@ -186,6 +186,26 @@ describe('ActionSendDialog: preview and send', () => {
 			labels: { site: 'west', team: '{{label.team}}' },
 		});
 	});
+
+	test('ignores a preview that resolves after the dialog reopened for another alert', async () => {
+		const otherAlert: Alert = { ...sampleAlert, id: 'cpu-1', alertName: 'CPU load' };
+		let finishStale: (preview: ActionPreview) => void = () => {};
+		previewMutateAsync
+			.mockReturnValueOnce(new Promise<ActionPreview>((resolve) => (finishStale = resolve)))
+			.mockResolvedValueOnce({ ...slackPreview, message: 'CPU load' });
+		const view = render(
+			<ActionSendDialog open action={slackAction} alert={sampleAlert} onOpenChange={onOpenChange} />
+		);
+		view.rerender(
+			<ActionSendDialog open={false} action={slackAction} alert={sampleAlert} onOpenChange={onOpenChange} />
+		);
+		view.rerender(<ActionSendDialog open action={slackAction} alert={otherAlert} onOpenChange={onOpenChange} />);
+
+		const message = await screen.findByRole('textbox', { name: 'Message' });
+		await waitFor(() => expect(message).toHaveValue('CPU load'));
+		await act(async () => finishStale({ ...slackPreview, message: 'Disk full stale' }));
+		expect(message).toHaveValue('CPU load');
+	});
 });
 
 describe('ActionSendDialog: dialog states', () => {
