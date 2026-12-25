@@ -31,15 +31,24 @@ import {
 	useUpdateDashboard,
 } from '@/hooks/queries/dashboards';
 import { CreateDashboardInput, Dashboard } from '@/hooks/queries/dashboards/dashboards.types';
+import { useActions } from '@/hooks/queries/actions';
 import { useToast } from '@/hooks/use-toast';
 import { useUsers } from '@/hooks/queries/users';
 import { AlertFacetsResponse } from '@/lib/api';
 import { ACTIVE_ALERTS_POLL_MS, GROUPED_ALERTS_POLL_MS } from '@/lib/pollIntervals';
+import { actionMatchesAlert } from '@/lib/actions';
 import { pluralize } from '@/lib/text';
 import { getCurrentUser } from '@/lib/auth';
 import { isPlaygroundMode } from '@/lib/playground';
 import { cn } from '@/lib/utils';
-import { AiFilterResult, Alert, AUTO_FIX_RESOLVE_REFUSED, isAutoFixed, IncidentSummary } from '@OpsiMate/shared';
+import {
+	Action,
+	AiFilterResult,
+	Alert,
+	AUTO_FIX_RESOLVE_REFUSED,
+	isAutoFixed,
+	IncidentSummary,
+} from '@OpsiMate/shared';
 import {
 	Bell,
 	BellOff,
@@ -57,7 +66,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertsDisplayMenu, AlertsFilterPanel } from '.';
 import { describeExpressionText } from './AdvancedFilter/AdvancedFilter.utils';
 import { AlertDetailsPanel } from './AlertDetails';
-import { AlertsSelectionBar } from './AlertsSelectionBar';
+import { AlertsBulkSendDialog, AlertsSelectionBar } from './AlertsSelectionBar';
 import { ConfirmAlertActionDialog, PendingAlertAction } from './ConfirmAlertActionDialog';
 import { AlertsTable } from './AlertsTable';
 import { alertsByIdPreferringActive, alertsCsvFilename, alertsToCsv, resolveSelected } from './alertsCsv.utils';
@@ -427,6 +436,7 @@ const Alerts = () => {
 	const [showDashboardSettings, setShowDashboardSettings] = useState(false);
 	const [showSaveAs, setShowSaveAs] = useState(false);
 	const [pendingAction, setPendingAction] = useState<PendingAlertAction | null>(null);
+	const [bulkSendAction, setBulkSendAction] = useState<Action | null>(null);
 	// Both toolbar toggles live in the dashboard, so a saved dashboard reproduces the view
 	// the user actually works with; the draft state is persisted per-browser meanwhile.
 	const { splitByAssignment, severityColors } = dashboardState;
@@ -896,6 +906,7 @@ const Alerts = () => {
 		confirmUnassign: (alerts, dissolving) => confirmUnassign(alerts, dissolving),
 	});
 	const bulkAction = useBulkAlertAction();
+	const { data: actions = [] } = useActions();
 
 	// Bulk actions run as ONE server request: over the explicit ids of the loaded
 	// selection, or — when "all matching" is armed — over the view's query, resolved
@@ -1359,6 +1370,14 @@ const Alerts = () => {
 		!isPlaygroundMode() &&
 		selectedAlerts.length > 0 &&
 		!(allMatchingSelected && (bulkMatchCount ?? 0) > selectedAlerts.length);
+
+	// Actions whose matcher accepts at least one selected alert; each runs on the alerts
+	// of the selection it matches (see AlertsBulkSendDialog).
+	const sendActions = useMemo(
+		() => actions.filter((action) => selectedAlerts.some((alert) => actionMatchesAlert(action, alert))),
+		[actions, selectedAlerts]
+	);
+
 	// Members are being dragged: the tables show the "out of the incident" drop zone.
 	const draggingMembers = alertDrag.dragging?.some((alert) => alert.incidentId != null) ?? false;
 	// Unowned alerts are being dragged: the Assigned pane can take them; owned ones: the
@@ -1840,6 +1859,10 @@ const Alerts = () => {
 											onGroupIntoIncident={
 												canOpenIncidentDialog ? () => openIncidentDialog('create') : undefined
 											}
+											// Hidden while "all N matching" is armed, like the incident action:
+											// sending is one request per alert, so it only covers the loaded selection.
+											sendActions={allMatchingSelected ? undefined : sendActions}
+											onSendAll={allMatchingSelected ? undefined : setBulkSendAction}
 											onSilenceAll={confirmSilenceAllSelected}
 											onUnsilenceAll={handleUnsilenceAllSelected}
 											onAssignOwnerAll={handleAssignOwnerAllSelected}
@@ -1999,6 +2022,14 @@ const Alerts = () => {
 				</div>
 
 				<ConfirmAlertActionDialog pending={pendingAction} onClose={() => setPendingAction(null)} />
+				<AlertsBulkSendDialog
+					open={bulkSendAction !== null}
+					onOpenChange={(open) => {
+						if (!open) setBulkSendAction(null);
+					}}
+					action={bulkSendAction}
+					alerts={selectedAlerts}
+				/>
 				<IncidentDialog
 					target={incidentDialogTarget}
 					onOpenChange={(open) => {

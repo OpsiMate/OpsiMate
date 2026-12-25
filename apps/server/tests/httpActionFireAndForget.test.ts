@@ -244,7 +244,7 @@ describe('opsimate_actions_run_total for fire-and-forget runs', () => {
 			createdAt: '2026-10-15T00:00:00.000Z',
 			updatedAt: '2026-10-15T00:00:00.000Z',
 		};
-		const actionBL = new ActionBL({} as ActionRepository, {} as AuditBL);
+		const actionBL = new ActionBL({} as ActionRepository, { logAction: async () => {} } as unknown as AuditBL);
 		const sentBefore = await runCount('sent');
 		const successBefore = await runCount('success');
 

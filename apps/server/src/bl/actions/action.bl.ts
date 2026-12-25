@@ -16,7 +16,7 @@ import { ActionRepository, CreateActionInput, UpdateActionInput } from '../../da
 import { actionsRunTotal } from '../../metrics';
 import { AlertHistoryRepository } from '../../dal/alertHistoryRepository';
 import { AuditBL } from '../audit/audit.bl';
-import { toAuditActor } from '../audit/auditActor';
+import { API_TOKEN_ACTOR_ID, API_TOKEN_ACTOR_NAME, toAuditActor } from '../audit/auditActor';
 import { CallbackDispatcher } from '../callbacks/callbackDispatcher';
 import {
 	AlertContextInput,
@@ -89,6 +89,23 @@ export class ActionBL {
 		// `sent` rather than claiming a `success` it never saw.
 		const outcome: ActionRunOutcome = !result.ok ? 'error' : sendsWithoutWaiting(action) ? 'sent' : 'success';
 		actionsRunTotal.inc({ type: action.type, outcome });
+
+		// Audit-log the send: who ran which action against which alert, and how it went.
+		// Best-effort, like the timeline entry below — the receiver already has the request.
+		try {
+			const parsedActorId = actorId != null ? Number(actorId) : NaN;
+			await this.auditBL.logAction({
+				actionType: AuditActionType.RUN,
+				resourceType: AuditResourceType.ACTION,
+				resourceId: String(action.id),
+				userId: Number.isFinite(parsedActorId) ? parsedActorId : API_TOKEN_ACTOR_ID,
+				userName: actorName ?? API_TOKEN_ACTOR_NAME,
+				resourceName: action.name,
+				details: `Sent to alert ${alert.id ?? alert.alertName ?? 'unknown'} (${outcome})`,
+			});
+		} catch (error) {
+			logger.error(`Failed to record action run audit event for ${action.id}`, error);
+		}
 
 		// Record the run on the alert's history timeline (best-effort; never block the action).
 		if (alert.id && this.alertHistoryRepo) {

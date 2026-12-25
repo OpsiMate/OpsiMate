@@ -9,38 +9,12 @@ import {
 } from '@/components/ui/dialog';
 import { useToast } from '@/hooks/use-toast';
 import { usePreviewAction, useRunAction } from '@/hooks/queries/actions';
-import { Action, ActionOverrides, ActionPreview, Alert, HttpActionConfig } from '@OpsiMate/shared';
+import { Action, ActionOverrides, ActionPreview, Alert } from '@OpsiMate/shared';
 import { Loader2, Send } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { ActionTypeIcon } from '@/components/Actions/ActionTypeIcon';
 import { HttpPreviewFields, JiraPreviewFields, SlackPreviewFields, TeamsPreviewFields } from './ActionPreviewFields';
-import { getAtPath, setAtPath } from '@/lib/jsonFields';
-
-const httpConfigOf = (action: Action | null): HttpActionConfig | null =>
-	action?.type === 'http' ? (action.config as HttpActionConfig) : null;
-
-// A chosen field whose variable this alert has no value for ({{label.priority}} with no
-// such tag) renders as that placeholder, literally. The sender is about to type it in,
-// so it starts empty rather than making them delete the braces first.
-const clearUnresolvedFields = (body: string, action: Action): string => {
-	const fields = httpConfigOf(action)?.editableFields ?? [];
-	if (fields.length === 0) return body;
-	let parsed: unknown;
-	try {
-		parsed = JSON.parse(body) as unknown;
-	} catch {
-		return body;
-	}
-	let changed = false;
-	for (const field of fields) {
-		const value = getAtPath(parsed, field.path);
-		if (typeof value === 'string' && /^\{\{\s*[\w.]+\s*\}\}$/.test(value)) {
-			parsed = setAtPath(parsed, field.path, '');
-			changed = true;
-		}
-	}
-	return changed ? JSON.stringify(parsed, null, 2) : body;
-};
+import { httpConfigOf, overridesForSendValues, sendFieldValuesFromPreview } from './actionSend';
 
 interface ActionSendDialogProps {
 	open: boolean;
@@ -73,22 +47,12 @@ export const ActionSendDialog = ({ open, onOpenChange, action, alert }: ActionSe
 			.then((p) => {
 				if (!p) throw new Error('Failed to build preview');
 				setPreview(p);
-				switch (p.type) {
-					case 'slack':
-						setMessage(p.message);
-						break;
-					case 'teams':
-						setTitle(p.title);
-						setMessage(p.message);
-						break;
-					case 'jira':
-						setSummary(p.summary);
-						setDescription(p.description);
-						break;
-					case 'http':
-						setBody(clearUnresolvedFields(p.body, action));
-						break;
-				}
+				const fields = sendFieldValuesFromPreview(p, action);
+				setMessage(fields.message);
+				setTitle(fields.title);
+				setSummary(fields.summary);
+				setDescription(fields.description);
+				setBody(fields.body);
 			})
 			.catch((err) => setError(err instanceof Error ? err.message : 'Failed to build preview'));
 		// previewMutation is stable; re-run when the dialog opens or the target action/alert changes.
@@ -97,18 +61,7 @@ export const ActionSendDialog = ({ open, onOpenChange, action, alert }: ActionSe
 
 	const buildOverrides = (): ActionOverrides => {
 		if (!preview) return {};
-		switch (preview.type) {
-			case 'slack':
-				return { message };
-			case 'teams':
-				return { title, message };
-			case 'jira':
-				return { summary, description };
-			case 'http':
-				return { body };
-			default:
-				return {};
-		}
+		return overridesForSendValues(preview.type, { message, title, summary, description, body });
 	};
 
 	const handleSend = async () => {

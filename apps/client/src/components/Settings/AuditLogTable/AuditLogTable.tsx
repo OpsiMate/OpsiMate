@@ -32,6 +32,8 @@ export const AuditLogTable: React.FC = () => {
 				};
 			case 'DELETE':
 				return { variant: 'destructive', className: '' };
+			case 'RUN':
+				return { variant: 'secondary', className: 'bg-blue-100 text-blue-800 border-blue-200' };
 			default:
 				return { variant: 'outline', className: '' };
 		}

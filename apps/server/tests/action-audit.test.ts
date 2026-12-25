@@ -1,3 +1,5 @@
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { SuperTest, Test } from 'supertest';
 import { AuditActionType, AuditResourceType, AuditLog } from '@OpsiMate/shared';
 import Database from 'better-sqlite3';
@@ -95,6 +97,64 @@ describe('Action Audit Logs', () => {
 		for (const log of actionLogs) {
 			expect(log.userId).toBe(testUserId);
 			expect(log.userName).toBe('Provider User');
+		}
+	});
+
+	test('logs one RUN audit entry per alert an action is sent to', async () => {
+		const server = http.createServer((_req, res) => {
+			res.statusCode = 200;
+			res.end('ok');
+		});
+		await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+		const port = (server.address() as AddressInfo).port;
+		try {
+			const createRes = await app
+				.post('/api/v1/actions')
+				.set('Authorization', `Bearer ${jwtToken}`)
+				.send({
+					name: 'Run Audit Action',
+					type: 'http',
+					config: {
+						url: `http://127.0.0.1:${port}/hook`,
+						method: 'POST',
+						bodyTemplate: '{"alert":"{{name}}"}',
+					},
+				});
+			expect(createRes.status).toBe(201);
+			const actionId = String(createRes.body.data.id);
+
+			for (const alert of [
+				{ id: 'alert-1', alertName: 'Disk full' },
+				{ id: 'alert-2', alertName: 'CPU load' },
+			]) {
+				const runRes = await app
+					.post(`/api/v1/actions/${actionId}/run`)
+					.set('Authorization', `Bearer ${jwtToken}`)
+					.send({ alert });
+				expect(runRes.status).toBe(200);
+				expect(runRes.body.data.ok).toBe(true);
+			}
+
+			const auditRes = await app
+				.get('/api/v1/audit?page=1&pageSize=10')
+				.set('Authorization', `Bearer ${jwtToken}`);
+			expect(auditRes.status).toBe(200);
+			const runLogs = (auditRes.body.data.logs as AuditLog[]).filter(
+				(log) => log.resourceType === AuditResourceType.ACTION && log.actionType === AuditActionType.RUN
+			);
+			expect(runLogs).toHaveLength(2);
+			expect(runLogs.map((log) => log.details).sort()).toEqual([
+				'Sent to alert alert-1 (success)',
+				'Sent to alert alert-2 (success)',
+			]);
+			for (const log of runLogs) {
+				expect(log.resourceId).toBe(actionId);
+				expect(log.resourceName).toBe('Run Audit Action');
+				expect(log.userId).toBe(testUserId);
+				expect(log.userName).toBe('Provider User');
+			}
+		} finally {
+			await new Promise<void>((resolve) => server.close(() => resolve()));
 		}
 	});
 });
