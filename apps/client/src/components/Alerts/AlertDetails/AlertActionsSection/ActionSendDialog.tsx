@@ -40,11 +40,13 @@ export const ActionSendDialog = ({ open, onOpenChange, action, alert }: ActionSe
 
 	useEffect(() => {
 		if (!open || !action) return;
+		let cancelled = false;
 		setPreview(null);
 		setError(null);
 		previewMutation
 			.mutateAsync({ id: action.id, alert })
 			.then((p) => {
+				if (cancelled) return;
 				if (!p) throw new Error('Failed to build preview');
 				setPreview(p);
 				const fields = sendFieldValuesFromPreview(p, action);
@@ -54,7 +56,15 @@ export const ActionSendDialog = ({ open, onOpenChange, action, alert }: ActionSe
 				setDescription(fields.description);
 				setBody(fields.body);
 			})
-			.catch((err) => setError(err instanceof Error ? err.message : 'Failed to build preview'));
+			.catch((err) => {
+				if (cancelled) return;
+				setError(err instanceof Error ? err.message : 'Failed to build preview');
+			});
+		// A preview that resolves after the dialog closed or moved to another alert belongs
+		// to a previous session; drop it so it cannot fill the form for the current one.
+		return () => {
+			cancelled = true;
+		};
 		// previewMutation is stable; re-run when the dialog opens or the target action/alert changes.
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [open, action?.id, alert?.id]);

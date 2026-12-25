@@ -210,4 +210,195 @@ describe('AlertsBulkSendDialog', () => {
 
 		await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
 	});
+
+	test('leaves an untouched structured field to each alert instead of sharing the sample copy', async () => {
+		const user = userEvent.setup();
+		const httpUrl = 'https://example.com/hook';
+		const action: Action = {
+			id: 11,
+			name: 'Post payload',
+			type: 'http',
+			config: {
+				url: httpUrl,
+				method: 'POST',
+				editableFields: [
+					{ path: '/payload', label: 'Payload', multiline: true },
+					{ path: '/comment', label: 'Comment', multiline: true },
+				],
+			},
+			labelMatchers: [],
+			createdAt: timestamp,
+			updatedAt: timestamp,
+		};
+		previewMutateAsync.mockImplementation(async ({ alert }) => ({
+			type: 'http',
+			method: 'POST',
+			url: httpUrl,
+			body: JSON.stringify({ payload: { site: alert.id === 'disk-1' ? 'east' : 'west' }, comment: '' }, null, 2),
+		}));
+		renderDialog(action, [makeAlert('disk-1', 'Disk full'), makeAlert('cpu-1', 'CPU load')]);
+
+		const comment = await screen.findByRole('textbox', { name: /Comment/ });
+		await user.type(comment, 'Check this');
+		await user.click(sendButton('Send to 2 alerts'));
+
+		await waitFor(() => expect(runMutateAsync).toHaveBeenCalledTimes(2));
+		const bodies = runMutateAsync.mock.calls.map(([call]) => JSON.parse(call.overrides?.body ?? '{}'));
+		expect(bodies).toEqual([
+			{ payload: { site: 'east' }, comment: 'Check this' },
+			{ payload: { site: 'west' }, comment: 'Check this' },
+		]);
+	});
+
+	test('sends a changed raw body as the shared override when the rendered body is not a JSON object', async () => {
+		const user = userEvent.setup();
+		const httpUrl = 'https://example.com/hook';
+		const action: Action = {
+			id: 12,
+			name: 'Post payload',
+			type: 'http',
+			config: {
+				url: httpUrl,
+				method: 'POST',
+				editableFields: [{ path: '/comment', label: 'Comment' }],
+			},
+			labelMatchers: [],
+			createdAt: timestamp,
+			updatedAt: timestamp,
+		};
+		previewMutateAsync.mockResolvedValue({ type: 'http', method: 'POST', url: httpUrl, body: 'null' });
+		const disk = makeAlert('disk-1', 'Disk full');
+		const cpu = makeAlert('cpu-1', 'CPU load');
+		renderDialog(action, [disk, cpu]);
+
+		const rawBody = await screen.findByRole('textbox', { name: 'Request body' });
+		expect(rawBody).toHaveValue('null');
+		await user.clear(rawBody);
+		await user.type(rawBody, '42');
+		await user.click(sendButton('Send to 2 alerts'));
+
+		await waitFor(() => expect(runMutateAsync).toHaveBeenCalledTimes(2));
+		expect(runMutateAsync).toHaveBeenNthCalledWith(1, { id: 12, alert: disk, overrides: { body: '42' } });
+		expect(runMutateAsync).toHaveBeenNthCalledWith(2, { id: 12, alert: cpu, overrides: { body: '42' } });
+	});
+
+	test('reports an alert whose body cannot take the edited fields and still sends the rest', async () => {
+		const user = userEvent.setup();
+		const httpUrl = 'https://example.com/hook';
+		const action: Action = {
+			id: 13,
+			name: 'Post payload',
+			type: 'http',
+			config: {
+				url: httpUrl,
+				method: 'POST',
+				editableFields: [{ path: '/comment', label: 'Comment', multiline: true }],
+			},
+			labelMatchers: [],
+			createdAt: timestamp,
+			updatedAt: timestamp,
+		};
+		previewMutateAsync.mockImplementation(async ({ alert }) => ({
+			type: 'http',
+			method: 'POST',
+			url: httpUrl,
+			body:
+				alert.id === 'cpu-1'
+					? 'CPU load is high'
+					: JSON.stringify({ alert: alert.alertName, comment: '' }, null, 2),
+		}));
+		const disk = makeAlert('disk-1', 'Disk full');
+		const cpu = makeAlert('cpu-1', 'CPU load');
+		renderDialog(action, [disk, cpu]);
+
+		const comment = await screen.findByRole('textbox', { name: /Comment/ });
+		await user.type(comment, 'Please check');
+		await user.click(sendButton('Send to 2 alerts'));
+
+		await waitFor(() => expect(runMutateAsync).toHaveBeenCalledTimes(1));
+		expect(runMutateAsync.mock.calls[0][0].alert).toBe(disk);
+		expect(JSON.parse(runMutateAsync.mock.calls[0][0].overrides?.body ?? '{}')).toEqual({
+			alert: 'Disk full',
+			comment: 'Please check',
+		});
+		await waitFor(() =>
+			expect(toast).toHaveBeenCalledWith({
+				title: 'Sent 1 of 2',
+				description:
+					"CPU load: This alert's request body is not a JSON object, so the edited fields can't be applied to it.",
+				variant: 'destructive',
+			})
+		);
+		expect(onOpenChange).toHaveBeenCalledWith(false);
+	});
+
+	test('keeps sending the alerts it started with while the selection changes', async () => {
+		const user = userEvent.setup();
+		const disk = makeAlert('disk-1', 'Disk full');
+		const cpu = makeAlert('cpu-1', 'CPU load');
+		const net = makeAlert('net-1', 'Network down');
+		let finishFirst: (result: ActionTestResult) => void = () => {};
+		runMutateAsync
+			.mockReturnValueOnce(new Promise<ActionTestResult>((resolve) => (finishFirst = resolve)))
+			.mockResolvedValueOnce({ ok: true, message: 'Delivered' });
+		const view = renderDialog(slackAction(), [disk, cpu]);
+		await screen.findByText('Slack · #ops (hooks.slack.com)');
+
+		await user.click(sendButton('Send to 2 alerts'));
+		expect(await screen.findByText('Sending 1 of 2…')).toBeInTheDocument();
+
+		view.rerender(
+			<AlertsBulkSendDialog open action={slackAction()} alerts={[cpu, net]} onOpenChange={onOpenChange} />
+		);
+		expect(screen.getByText('Sending 1 of 2…')).toBeInTheDocument();
+		expect(screen.getByRole('button', { name: /Sending/ })).toBeDisabled();
+		expect(previewMutateAsync).toHaveBeenCalledTimes(1);
+
+		await act(async () => finishFirst({ ok: true, message: 'Delivered' }));
+		await waitFor(() => expect(runMutateAsync).toHaveBeenCalledTimes(2));
+		expect(runMutateAsync).toHaveBeenNthCalledWith(2, { id: 7, alert: cpu, overrides: undefined });
+		await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+	});
+
+	test('drops a preview that arrives after the dialog closed and reopened for another alert', async () => {
+		const disk = makeAlert('disk-1', 'Disk full');
+		const cpu = makeAlert('cpu-1', 'CPU load');
+		let finishStale: (preview: ActionPreview) => void = () => {};
+		previewMutateAsync
+			.mockReturnValueOnce(new Promise<ActionPreview>((resolve) => (finishStale = resolve)))
+			.mockResolvedValueOnce({ ...slackPreview, message: 'CPU load' });
+		const view = renderDialog(slackAction(), [disk]);
+		view.rerender(
+			<AlertsBulkSendDialog open={false} action={slackAction()} alerts={[disk]} onOpenChange={onOpenChange} />
+		);
+		view.rerender(<AlertsBulkSendDialog open action={slackAction()} alerts={[cpu]} onOpenChange={onOpenChange} />);
+
+		const message = await screen.findByRole('textbox', { name: 'Message' });
+		await waitFor(() => expect(message).toHaveValue('CPU load'));
+		await act(async () => finishStale({ ...slackPreview, message: 'Disk full stale' }));
+		expect(message).toHaveValue('CPU load');
+	});
+
+	test('drops a failed preview from a closed session', async () => {
+		const disk = makeAlert('disk-1', 'Disk full');
+		const cpu = makeAlert('cpu-1', 'CPU load');
+		let rejectStale: (error: Error) => void = () => {};
+		previewMutateAsync
+			.mockReturnValueOnce(
+				new Promise<ActionPreview>((_, reject) => {
+					rejectStale = reject;
+				})
+			)
+			.mockResolvedValueOnce({ ...slackPreview, message: 'CPU load' });
+		const view = renderDialog(slackAction(), [disk]);
+		view.rerender(
+			<AlertsBulkSendDialog open={false} action={slackAction()} alerts={[disk]} onOpenChange={onOpenChange} />
+		);
+		view.rerender(<AlertsBulkSendDialog open action={slackAction()} alerts={[cpu]} onOpenChange={onOpenChange} />);
+
+		await waitFor(() => expect(screen.getByRole('textbox', { name: 'Message' })).toHaveValue('CPU load'));
+		await act(async () => rejectStale(new Error('Failed to build preview')));
+		expect(screen.queryByText('Failed to build preview')).not.toBeInTheDocument();
+		expect(sendButton('Send to 1 alert')).toBeEnabled();
+	});
 });

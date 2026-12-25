@@ -29,7 +29,7 @@ import { getAtPath, setAtPath } from '@/lib/jsonFields';
 import { pluralize } from '@/lib/text';
 import { Action, ActionOverrides, ActionPreview, Alert } from '@OpsiMate/shared';
 import { Loader2, Send } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
 interface AlertsBulkSendDialogProps {
 	open: boolean;
@@ -45,6 +45,18 @@ interface HttpFieldEdit {
 	value: unknown;
 }
 
+// How far the send loop has got; non-null only while it runs.
+interface SendProgress {
+	done: number;
+	total: number;
+}
+
+// One alert the send loop could not deliver to.
+interface SendFailure {
+	alert: string;
+	message: string;
+}
+
 const alertLabel = (alert: Alert): string => alert.alertName || alert.id;
 
 const parseJson = (text: string): unknown => {
@@ -55,6 +67,35 @@ const parseJson = (text: string): unknown => {
 	}
 };
 
+// Same domain as HttpPreviewFields' field form: a JSON object or array. Anything else
+// (unparseable text, null, a primitive) stays in the raw-body textarea.
+const isJsonContainer = (value: unknown): boolean => value !== null && typeof value === 'object';
+
+// Content equality for parsed JSON, so an untouched structured field (a fresh object
+// after each parse) is not mistaken for an edit.
+const sameJsonValue = (a: unknown, b: unknown): boolean => {
+	if (Object.is(a, b)) return true;
+	if (!isJsonContainer(a) || !isJsonContainer(b)) return false;
+	if (Array.isArray(a) || Array.isArray(b)) {
+		return (
+			Array.isArray(a) &&
+			Array.isArray(b) &&
+			a.length === b.length &&
+			a.every((item, index) => sameJsonValue(item, b[index]))
+		);
+	}
+	const aRecord = a as Record<string, unknown>;
+	const bRecord = b as Record<string, unknown>;
+	const aKeys = Object.keys(aRecord);
+	const bKeys = Object.keys(bRecord);
+	return (
+		aKeys.length === bKeys.length &&
+		aKeys.every(
+			(key) => Object.prototype.hasOwnProperty.call(bRecord, key) && sameJsonValue(aRecord[key], bRecord[key])
+		)
+	);
+};
+
 // The alert's own rendered body, with the fields the sender edited written in. Fields
 // the sender did not touch keep this alert's rendered values.
 const httpBodyForAlert = (preview: ActionPreview, action: Action, edits: HttpFieldEdit[]): string => {
@@ -62,7 +103,9 @@ const httpBodyForAlert = (preview: ActionPreview, action: Action, edits: HttpFie
 	const body = clearUnresolvedFields(preview.body, action);
 	if (edits.length === 0) return body;
 	const parsed = parseJson(body);
-	if (parsed === undefined) return body;
+	if (!isJsonContainer(parsed)) {
+		throw new Error("This alert's request body is not a JSON object, so the edited fields can't be applied to it.");
+	}
 	let next = parsed;
 	for (const edit of edits) {
 		next = setAtPath(next, edit.path, edit.value);
@@ -114,26 +157,41 @@ export const AlertsBulkSendDialog = ({ open, onOpenChange, action, alerts }: Ale
 	const [error, setError] = useState<string | null>(null);
 	const [values, setValues] = useState<ActionSendFieldValues>(emptySendFieldValues);
 	const [initial, setInitial] = useState<ActionSendFieldValues | null>(null);
-	const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
+	const [progress, setProgress] = useState<SendProgress | null>(null);
+	// Set by handleSend before the first await, so the preview effect and a second click
+	// see a send in flight without waiting for a re-render.
+	const sendingRef = useRef(false);
 
 	const sending = progress !== null;
 
 	useEffect(() => {
 		if (!open || !action || !sample) return;
+		// A send is running on the alerts it started with; a selection restored mid-run
+		// changes the sample, and reloading the preview would be wrong.
+		if (sendingRef.current) return;
+		let cancelled = false;
 		setPreview(null);
 		setError(null);
 		setInitial(null);
-		setProgress(null);
 		previewMutation
 			.mutateAsync({ id: action.id, alert: sample })
 			.then((p) => {
+				if (cancelled) return;
 				if (!p) throw new Error('Failed to build preview');
 				const fields = sendFieldValuesFromPreview(p, action);
 				setPreview(p);
 				setInitial(fields);
 				setValues(fields);
 			})
-			.catch((err) => setError(err instanceof Error ? err.message : 'Failed to build preview'));
+			.catch((err) => {
+				if (cancelled) return;
+				setError(err instanceof Error ? err.message : 'Failed to build preview');
+			});
+		// A preview that lands after the dialog closed or moved to another sample belongs
+		// to a session that is gone: drop it instead of overwriting the current one.
+		return () => {
+			cancelled = true;
+		};
 		// previewMutation is stable; re-run when the dialog opens or the action/sample changes.
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [open, action?.id, sample?.id]);
@@ -154,11 +212,11 @@ export const AlertsBulkSendDialog = ({ open, onOpenChange, action, alerts }: Ale
 		if (fields.length === 0) return null;
 		const parsedBefore = parseJson(before.body);
 		const parsedAfter = parseJson(after.body);
-		if (parsedBefore === undefined || parsedAfter === undefined) return null;
+		if (!isJsonContainer(parsedBefore) || !isJsonContainer(parsedAfter)) return null;
 		const edits: HttpFieldEdit[] = [];
 		for (const field of fields) {
 			const value = getAtPath(parsedAfter, field.path);
-			if (!Object.is(getAtPath(parsedBefore, field.path), value)) {
+			if (!sameJsonValue(getAtPath(parsedBefore, field.path), value)) {
 				edits.push({ path: field.path, value });
 			}
 		}
@@ -166,10 +224,11 @@ export const AlertsBulkSendDialog = ({ open, onOpenChange, action, alerts }: Ale
 	};
 
 	const handleSend = async () => {
-		if (!action || !preview || !initial || targets.length === 0) return;
+		if (!action || !preview || !initial || targets.length === 0 || sendingRef.current) return;
+		sendingRef.current = true;
 		const snapshot = { ...values };
 		const total = targets.length;
-		const failures: { alert: string; message: string }[] = [];
+		const failures: SendFailure[] = [];
 		let sent = 0;
 
 		setError(null);
@@ -182,32 +241,36 @@ export const AlertsBulkSendDialog = ({ open, onOpenChange, action, alerts }: Ale
 		const sharedBody =
 			preview.type === 'http' && edits === null && snapshot.body !== initial.body ? snapshot.body : null;
 
-		for (let index = 0; index < targets.length; index += 1) {
-			const alert = targets[index];
-			try {
-				const overrides = await overridesForAlert({
-					alert,
-					action,
-					preview,
-					shared,
-					edits,
-					sharedBody,
-					previewForAlert: (target) => previewMutation.mutateAsync({ id: action.id, alert: target }),
-				});
-				const result = await runMutation.mutateAsync({ id: action.id, alert, overrides });
-				if (!result) throw new Error('Unknown error');
-				if (result.ok) sent += 1;
-				else failures.push({ alert: alertLabel(alert), message: result.message });
-			} catch (err) {
-				failures.push({
-					alert: alertLabel(alert),
-					message: err instanceof Error ? err.message : 'Unknown error',
-				});
+		try {
+			for (let index = 0; index < targets.length; index += 1) {
+				const alert = targets[index];
+				try {
+					const overrides = await overridesForAlert({
+						alert,
+						action,
+						preview,
+						shared,
+						edits,
+						sharedBody,
+						previewForAlert: (target) => previewMutation.mutateAsync({ id: action.id, alert: target }),
+					});
+					const result = await runMutation.mutateAsync({ id: action.id, alert, overrides });
+					if (!result) throw new Error('Unknown error');
+					if (result.ok) sent += 1;
+					else failures.push({ alert: alertLabel(alert), message: result.message });
+				} catch (err) {
+					failures.push({
+						alert: alertLabel(alert),
+						message: err instanceof Error ? err.message : 'Unknown error',
+					});
+				}
+				setProgress({ done: index + 1, total });
 			}
-			setProgress({ done: index + 1, total });
+		} finally {
+			sendingRef.current = false;
+			setProgress(null);
 		}
 
-		setProgress(null);
 		toast({
 			title: `Sent ${sent} of ${total}`,
 			description: failures.length
