@@ -141,6 +141,26 @@ describe('AlertsBulkSendDialog', () => {
 		expect(onOpenChange).toHaveBeenCalledWith(false);
 	});
 
+	test('keeps sending the remaining alerts when the first one fails', async () => {
+		const user = userEvent.setup();
+		runMutateAsync
+			.mockRejectedValueOnce(new Error('connection refused'))
+			.mockResolvedValueOnce({ ok: true, message: 'Delivered' });
+		renderDialog(slackAction(), [makeAlert('disk-1', 'Disk full'), makeAlert('cpu-1', 'CPU load')]);
+
+		await screen.findByText('Slack · #ops (hooks.slack.com)');
+		await user.click(sendButton('Send to 2 alerts'));
+
+		await waitFor(() =>
+			expect(toast).toHaveBeenCalledWith({
+				title: 'Sent 1 of 2',
+				description: 'Disk full: connection refused',
+				variant: 'destructive',
+			})
+		);
+		expect(runMutateAsync).toHaveBeenCalledTimes(2);
+	});
+
 	test('only offers and sends to the selected alerts the action matches', async () => {
 		const user = userEvent.setup();
 		const disk = makeAlert('disk-1', 'Disk full');
