@@ -2,10 +2,12 @@
 // "YYYY-MM-DD HH:MM:SS" (UTC, but without a timezone marker) — a client's
 // `new Date(...)` would parse that as LOCAL time and shift the display by the
 // viewer's UTC offset. Already-ISO values pass through unchanged (modulo
-// canonical formatting); unparseable values are returned as-is.
+// canonical formatting) and an explicit offset is kept; unparseable values are
+// returned as-is.
 export const toIsoUtc = (value: string): string => {
 	if (!value) return value;
-	const d = value.includes('T') ? new Date(value) : new Date(value.replace(' ', 'T') + 'Z');
+	const hasZone = /(Z|[+-]\d{2}:?\d{2})$/i.test(value);
+	const d = value.includes('T') || hasZone ? new Date(value) : new Date(value.replace(' ', 'T') + 'Z');
 	return isNaN(d.getTime()) ? value : d.toISOString();
 };
 

@@ -17,4 +17,9 @@ describe('toIsoUtc', () => {
 	test('returns unparseable input unchanged', () => {
 		expect(toIsoUtc('not-a-date')).toBe('not-a-date');
 	});
+
+	test('keeps the offset of a timestamp that has one', () => {
+		expect(toIsoUtc('2025-11-29 15:20:31+02:00')).toBe('2025-11-29T13:20:31.000Z');
+		expect(toIsoUtc('2025-11-29 15:20:31.368Z')).toBe('2025-11-29T15:20:31.368Z');
+	});
 });
