@@ -12,7 +12,7 @@ import { Card } from '@/components/ui/card';
 import { SettingsSectionHeader } from '@/components/Settings/SettingsSectionHeader';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
-import { useToast } from '@/components/ui/use-toast';
+import { useToast } from '@/hooks/use-toast';
 import { useDailyResetSettings, useUpdateDailyResetSettings } from '@/hooks/queries/alerts/useDailyReset';
 import { UpdateDailyResetSettings } from '@OpsiMate/shared';
 import { Loader2 } from 'lucide-react';
