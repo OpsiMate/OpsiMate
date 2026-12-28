@@ -3,10 +3,17 @@ import {
 	IncidentAlertIdsSchema,
 	IncidentIdSchema,
 	Logger,
+	UndoIncidentSchema,
 	UpdateIncidentSchema,
 } from '@OpsiMate/shared';
 import { Response } from 'express';
 import { IncidentActor, IncidentBL, toIncidentActor, UnknownAlertIdsError } from '../../../bl/incidents/incident.bl';
+import {
+	UndoConflictError,
+	UndoExpiredError,
+	UndoForbiddenError,
+	UndoNotFoundError,
+} from '../../../bl/incidents/incidentUndo';
 import { AuthenticatedRequest } from '../../../middleware/auth.ts';
 import { isZodError } from '../../../utils/isZodError';
 
@@ -47,8 +54,8 @@ export class IncidentController {
 	createHandler = async (req: AuthenticatedRequest, res: Response) => {
 		try {
 			const data = CreateIncidentSchema.parse(req.body);
-			const incident = await this.incidentBL.create(data, actorFrom(req));
-			return res.status(201).json({ success: true, data: incident, message: 'Incident created' });
+			const { summary, undoToken } = await this.incidentBL.create(data, actorFrom(req));
+			return res.status(201).json({ success: true, data: summary, undoToken, message: 'Incident created' });
 		} catch (error) {
 			if (error instanceof UnknownAlertIdsError) {
 				return res.status(400).json({ success: false, error: error.message });
@@ -83,11 +90,16 @@ export class IncidentController {
 		try {
 			const { incidentId } = IncidentIdSchema.parse({ incidentId: req.params.incidentId });
 			const { alertIds } = IncidentAlertIdsSchema.parse(req.body);
-			const summary = await this.incidentBL.addAlerts(incidentId, alertIds, actorFrom(req));
-			if (!summary) {
+			const result = await this.incidentBL.addAlerts(incidentId, alertIds, actorFrom(req));
+			if (!result) {
 				return res.status(404).json({ success: false, error: 'Incident not found' });
 			}
-			return res.json({ success: true, data: summary, message: 'Alerts added to incident' });
+			return res.json({
+				success: true,
+				data: result.summary,
+				undoToken: result.undoToken,
+				message: 'Alerts added to incident',
+			});
 		} catch (error) {
 			if (isZodError(error)) {
 				return res.status(400).json({ success: false, error: 'Validation error', details: error.issues });
@@ -135,6 +147,32 @@ export class IncidentController {
 				return res.status(400).json({ success: false, error: 'Validation error', details: error.issues });
 			}
 			logger.error('Error deleting incident', error);
+			return res.status(500).json({ success: false, error: 'Internal server error' });
+		}
+	};
+
+	undoHandler = async (req: AuthenticatedRequest, res: Response) => {
+		try {
+			const { undoToken } = UndoIncidentSchema.parse(req.body);
+			const result = await this.incidentBL.undo(undoToken, actorFrom(req));
+			return res.json({ success: true, data: result, message: 'Incident action undone' });
+		} catch (error) {
+			if (isZodError(error)) {
+				return res.status(400).json({ success: false, error: 'Validation error', details: error.issues });
+			}
+			if (error instanceof UndoNotFoundError) {
+				return res.status(404).json({ success: false, error: error.message });
+			}
+			if (error instanceof UndoExpiredError) {
+				return res.status(410).json({ success: false, error: error.message });
+			}
+			if (error instanceof UndoConflictError) {
+				return res.status(409).json({ success: false, error: error.message });
+			}
+			if (error instanceof UndoForbiddenError) {
+				return res.status(403).json({ success: false, error: error.message });
+			}
+			logger.error('Error undoing incident action', error);
 			return res.status(500).json({ success: false, error: 'Internal server error' });
 		}
 	};

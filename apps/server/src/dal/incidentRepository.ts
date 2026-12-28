@@ -1,6 +1,11 @@
 import { AlertSeverity, Incident, IncidentSummary } from '@OpsiMate/shared';
 import Database from 'better-sqlite3';
 import { runAsync } from './db';
+import {
+	ExecuteUndoTransactionInput,
+	ExecuteUndoTransactionResult,
+	executeIncidentUndoTransaction,
+} from './incidentUndoTransaction';
 import { toIsoUtc } from '../utils/time';
 
 interface IncidentRow {
@@ -31,6 +36,13 @@ interface IncidentSummaryRow extends IncidentRow {
 export interface CreateIncidentInput {
 	// null: named "Incident #<id>" once the id is known.
 	name: string | null;
+	description: string | null;
+	createdBy: number | null;
+}
+
+export interface RestoreIncidentInput {
+	id: number;
+	name: string;
 	description: string | null;
 	createdBy: number | null;
 }
@@ -211,6 +223,29 @@ export class IncidentRepository {
 				return { lastID, transitions: this.insertMemberships(lastID, alertIds) };
 			})()
 		);
+	}
+
+	async restoreIncident(data: RestoreIncidentInput): Promise<number> {
+		return runAsync(() =>
+			this.db.transaction(() => {
+				const existing = this.db.prepare(`SELECT id FROM incidents WHERE id = ?`).get(data.id) as
+					{ id: number } | undefined;
+				if (!existing) {
+					this.db
+						.prepare(`INSERT INTO incidents (id, name, description, created_by) VALUES (?, ?, ?, ?)`)
+						.run(data.id, data.name, data.description, data.createdBy);
+					return data.id;
+				}
+				const result = this.db
+					.prepare(`INSERT INTO incidents (name, description, created_by) VALUES (?, ?, ?)`)
+					.run(data.name, data.description, data.createdBy);
+				return result.lastInsertRowid as number;
+			})()
+		);
+	}
+
+	async executeUndoTransaction(input: ExecuteUndoTransactionInput): Promise<ExecuteUndoTransactionResult> {
+		return runAsync(() => executeIncidentUndoTransaction(this.db, input));
 	}
 
 	async updateIncident(id: number, data: UpdateIncidentInput): Promise<void> {

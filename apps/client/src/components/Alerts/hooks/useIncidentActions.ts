@@ -1,4 +1,5 @@
 import {
+	getIncidentUndoToken,
 	useAddIncidentAlerts,
 	useCreateIncident,
 	useDeleteIncident,
@@ -8,9 +9,10 @@ import {
 } from '@/hooks/queries/incidents';
 import { useToast } from '@/hooks/use-toast';
 import { pluralize } from '@/lib/text';
-import { Alert } from '@OpsiMate/shared';
+import { Alert, UndoIncidentResult } from '@OpsiMate/shared';
 import { useRef, useState } from 'react';
 import { IncidentDialogPreset, IncidentDialogTarget, IncidentFormResult } from '../IncidentDialog';
+import { useIncidentUndoToast } from './useIncidentUndoToast';
 
 interface UseIncidentActionsProps {
 	// The current selection: what "group into / add to / remove from incident" acts on.
@@ -32,6 +34,7 @@ const errorMessage = (err: unknown) => (err instanceof Error ? err.message : 'Un
 // and when the selection bar may offer the dialog at all.
 export const useIncidentActions = ({ selectedAlerts, onSelectAlerts, alertsById }: UseIncidentActionsProps) => {
 	const { toast } = useToast();
+	const { showUndoToast } = useIncidentUndoToast();
 	const { incidents, incidentsById, isLoading, isError } = useIncidents();
 	const createIncidentMutation = useCreateIncident();
 	const addIncidentAlertsMutation = useAddIncidentAlerts();
@@ -78,6 +81,12 @@ export const useIncidentActions = ({ selectedAlerts, onSelectAlerts, alertsById 
 	// rolls the table back, says so, and hands the selection back for a retry. (Edit is
 	// the exception: its dialog holds typed text, so it stays open until the server
 	// accepts — the folder itself is already renamed optimistically.)
+	const handleUndoSuccess = (result: UndoIncidentResult) => {
+		if (result.dissolved && selectedIncidentId === result.targetIncidentId) {
+			closeIncidentPanel();
+		}
+	};
+
 	const createIncident = async (name: string, description: string) => {
 		const alerts = selectedAlerts;
 		closeDialogIf('create');
@@ -88,7 +97,12 @@ export const useIncidentActions = ({ selectedAlerts, onSelectAlerts, alertsById 
 				description: description || undefined,
 				alerts,
 			});
-			toast({ title: 'Incident created', description: incident.name });
+			showUndoToast({
+				title: 'Incident created',
+				description: incident.name,
+				undoToken: getIncidentUndoToken(incident),
+				onUndone: handleUndoSuccess,
+			});
 		} catch (err) {
 			toast({ title: 'Failed to create incident', description: errorMessage(err), variant: 'destructive' });
 			onSelectAlerts(alerts);
@@ -102,8 +116,13 @@ export const useIncidentActions = ({ selectedAlerts, onSelectAlerts, alertsById 
 		closeDialogIf('create');
 		onSelectAlerts([]);
 		try {
-			await addIncidentAlertsMutation.mutateAsync({ id: incidentId, alerts });
-			toast({ title: 'Added to incident', description: incident?.name ?? `#${incidentId}` });
+			const updated = await addIncidentAlertsMutation.mutateAsync({ id: incidentId, alerts });
+			showUndoToast({
+				title: 'Added to incident',
+				description: incident?.name ?? `#${incidentId}`,
+				undoToken: getIncidentUndoToken(updated),
+				onUndone: handleUndoSuccess,
+			});
 		} catch (err) {
 			toast({ title: 'Failed to add to incident', description: errorMessage(err), variant: 'destructive' });
 			onSelectAlerts(alerts);

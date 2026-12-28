@@ -6,6 +6,7 @@ export default function createIncidentRouter(incidentController: IncidentControl
 
 	router.get('/', incidentController.listHandler);
 	router.post('/', incidentController.createHandler);
+	router.post('/undo', incidentController.undoHandler);
 	router.get('/:incidentId', incidentController.getHandler);
 	router.patch('/:incidentId', incidentController.updateHandler);
 	router.post('/:incidentId/alerts', incidentController.addAlertsHandler);

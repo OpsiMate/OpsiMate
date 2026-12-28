@@ -283,6 +283,12 @@ export interface IncidentSummary extends Incident {
 	alertIds: string[];
 }
 
+export interface UndoIncidentResult {
+	targetIncidentId: number;
+	dissolved: boolean;
+	restoredAlertIds: string[];
+}
+
 // The kinds of events recorded in an alert's history timeline. STATUS_CHANGED covers the
 // firing/resolved transitions captured automatically; the rest are user-driven actions.
 export enum AlertHistoryEventType {
@@ -348,6 +354,7 @@ export enum AuditResourceType {
 	MUTE_POLICY = 'MUTE_POLICY',
 	ROOT_CAUSE = 'ROOT_CAUSE',
 	CALLBACK = 'CALLBACK',
+	INCIDENT = 'INCIDENT',
 	// Add more as needed
 }
 

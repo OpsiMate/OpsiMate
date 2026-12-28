@@ -36,7 +36,20 @@ interface ApiEnvelope<T> {
 	success: boolean;
 	data?: T;
 	error?: string;
+	undoToken?: string;
 }
+
+const undoTokensBySummary = new WeakMap<IncidentSummary, string>();
+
+export const getIncidentUndoToken = (summary: IncidentSummary): string | undefined => undoTokensBySummary.get(summary);
+
+const attachUndoToken = (summary: IncidentSummary, undoToken: unknown): IncidentSummary => {
+	const result = { ...summary };
+	if (typeof undoToken === 'string') {
+		undoTokensBySummary.set(result, undoToken);
+	}
+	return result;
+};
 
 // The alerts themselves, not just their ids: the optimistic summary is built from them.
 export interface CreateIncidentVariables {
@@ -80,11 +93,14 @@ export const useCreateIncident = () => {
 	const queryClient = useQueryClient();
 	const settle = useSettleIncidentData();
 	return useMutation({
-		mutationFn: async ({ name, description, alerts }: CreateIncidentVariables) =>
-			unwrap(
-				await incidentsApi.createIncident({ name, description, alertIds: alerts.map((alert) => alert.id) }),
-				'Failed to create incident'
-			),
+		mutationFn: async ({ name, description, alerts }: CreateIncidentVariables) => {
+			const response = await incidentsApi.createIncident({
+				name,
+				description,
+				alertIds: alerts.map((alert) => alert.id),
+			});
+			return attachUndoToken(unwrap(response, 'Failed to create incident'), response.undoToken);
+		},
 		onMutate: async ({ name, description, alerts }): Promise<CreateIncidentContext> => {
 			const provisionalId = nextProvisionalIncidentId();
 			const incident = provisionalIncident(queryClient, provisionalId, {
@@ -143,14 +159,13 @@ export const useAddIncidentAlerts = () => {
 	const queryClient = useQueryClient();
 	const settle = useSettleIncidentData();
 	return useMutation({
-		mutationFn: async ({ id, alerts }: IncidentAlertsVariables) =>
-			unwrap(
-				await incidentsApi.addIncidentAlerts(
-					id,
-					alerts.map((alert) => alert.id)
-				),
-				'Failed to add alerts to incident'
-			),
+		mutationFn: async ({ id, alerts }: IncidentAlertsVariables) => {
+			const response = await incidentsApi.addIncidentAlerts(
+				id,
+				alerts.map((alert) => alert.id)
+			);
+			return attachUndoToken(unwrap(response, 'Failed to add alerts to incident'), response.undoToken);
+		},
 		onMutate: async ({ id, alerts }): Promise<IncidentMutationContext> => {
 			// An alert already in the target stays put: taking it out first would
 			// dissolve a sole-member incident the moment it is "added" to itself.
@@ -231,6 +246,15 @@ export const useDeleteIncident = () => {
 			};
 		},
 		onError: (_err, _variables, context) => restoreIncidentCaches(queryClient, context?.snapshot),
+		onSettled: settle,
+	});
+};
+
+export const useUndoIncidentAction = () => {
+	const settle = useSettleIncidentData();
+	return useMutation({
+		mutationFn: async (undoToken: string) =>
+			unwrap(await incidentsApi.undoIncidentAction(undoToken), 'Failed to undo incident action'),
 		onSettled: settle,
 	});
 };
