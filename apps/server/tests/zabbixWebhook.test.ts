@@ -174,6 +174,24 @@ describe('POST /api/v1/alerts/custom/zabbix', () => {
 		expect(second.alert.tags).toEqual({ severity: 'critical', host: 'web-2' });
 	});
 
+	test('an event tag keeps the colons inside its value', async () => {
+		await post({
+			event_id: '5012',
+			trigger_id: '82',
+			event_tags: 'url: https://example.com:8443/health, image:nginx:1.25',
+		});
+
+		const { alert } = await lookup('ZABBIX_5012');
+		expect(alert.tags).toMatchObject({ url: 'https://example.com:8443/health', image: 'nginx:1.25' });
+	});
+
+	test('keeps an event tag whose key is __proto__', async () => {
+		await post({ event_id: '5013', trigger_id: '83', event_tags: '__proto__:prod' });
+
+		const { alert } = await lookup('ZABBIX_5013');
+		expect(JSON.stringify(alert.tags)).toContain('"__proto__":"prod"');
+	});
+
 	test('trigger_url wins over zabbix_url', async () => {
 		await post({
 			event_id: '5005',

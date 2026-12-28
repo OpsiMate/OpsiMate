@@ -1079,6 +1079,41 @@ describe('Alerts API', () => {
 			expect(parsedTags).toEqual({ service: 'web', env: 'prod', severity: 'warning' });
 		});
 
+		// Datadog's docs show $TAGS as "monitor, name:myService, role:computing-node", and end
+		// a tag's key at the FIRST colon, so the value may hold more of them.
+		test('trims the $TAGS list and keeps the colons inside a tag value', async () => {
+			const id = 'datadog-tags-with-colons';
+			const response = await app
+				.post('/api/v1/alerts/custom/datadog')
+				.set('Authorization', `Bearer ${jwtToken}`)
+				.send({
+					id,
+					title: 'Pod restarted',
+					date: '1765302826000',
+					tags: 'monitor, image:nginx:1.25, url:https://example.com:8443/health, severity:critical',
+				});
+
+			expect(response.status).toBe(200);
+			const row = db.prepare('SELECT * FROM alerts WHERE id = ?').get(id) as DatadogAlertRow;
+			expect(JSON.parse(row.tags ?? '{}')).toEqual({
+				image: 'nginx:1.25',
+				url: 'https://example.com:8443/health',
+				severity: 'critical',
+			});
+		});
+
+		test('keeps a tag whose key is __proto__', async () => {
+			const id = 'datadog-proto-tag';
+			const response = await app
+				.post('/api/v1/alerts/custom/datadog')
+				.set('Authorization', `Bearer ${jwtToken}`)
+				.send({ id, title: 'Pod restarted', date: '1765302826000', tags: '__proto__:prod' });
+
+			expect(response.status).toBe(200);
+			const row = db.prepare('SELECT * FROM alerts WHERE id = ?').get(id) as DatadogAlertRow;
+			expect(row.tags).toContain('"__proto__":"prod"');
+		});
+
 		test('accepts ISO date and last_updated timestamps', async () => {
 			const date = '2026-09-12T00:00:00.000Z';
 			const lastUpdated = '2026-09-12T00:05:00.000Z';
