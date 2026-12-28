@@ -139,7 +139,7 @@ describe('credentials saved under the old public key', () => {
 	test('input that cannot be an old stored value (a reset token) can skip the old keys', () => {
 		const legacy = encryptUnder(LEGACY_PUBLIC_KEY, 'token');
 		expect(decryptPassword(legacy, { readOnlyKeys: false })).toBe(legacy);
-		expect(decryptPassword(encryptPassword('fresh') as string, { readOnlyKeys: false })).toBe('fresh');
+		expect(decryptPassword(encryptPassword('fresh'), { readOnlyKeys: false })).toBe('fresh');
 	});
 
 	test('nothing to move: values under the current key, plaintext, garbage, empty', () => {
