@@ -333,6 +333,9 @@ export enum AuditActionType {
 	CREATE = 'CREATE',
 	UPDATE = 'UPDATE',
 	DELETE = 'DELETE',
+	// Running an action on an alert: not a change to the action itself, but a send the
+	// audit log records (who sent which action to which alert).
+	RUN = 'RUN',
 }
 
 export enum AuditResourceType {

@@ -1,5 +1,5 @@
-import { Alert, AlertSeverity, AlertStatus, Role } from '@OpsiMate/shared';
-import { render, screen } from '@testing-library/react';
+import { Alert, AlertSeverity, AlertStatus, Role, type Action } from '@OpsiMate/shared';
+import { fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { beforeEach, describe, expect, test, vi } from 'vitest';
@@ -169,5 +169,67 @@ describe('AlertsSelectionBar with auto-fixed alerts in the selection', () => {
 		renderMixed([withFix('a1', 'manual'), withFix('a2')], onResolveAll);
 		await user.click(screen.getByRole('button', { name: 'Resolve' }));
 		expect(onResolveAll).toHaveBeenCalledTimes(1);
+	});
+});
+
+const sendAction = (id: number, name: string, type: Action['type']): Action => ({
+	id,
+	name,
+	type,
+	config:
+		type === 'slack'
+			? { webhookUrl: 'https://hooks.slack.com/services/T000/B000/xyz' }
+			: { url: 'https://example.com', method: 'POST' as const },
+	labelMatchers: [],
+	createdAt: '2026-10-19T00:00:00.000Z',
+	updatedAt: '2026-10-19T00:00:00.000Z',
+});
+
+describe('AlertsSelectionBar send actions', () => {
+	test('lists the send actions and hands the picked one to the parent', () => {
+		const onSendAll = vi.fn();
+		const actions = [sendAction(1, 'Notify on-call', 'slack'), sendAction(2, 'File a Jira ticket', 'http')];
+		render(
+			<AlertsSelectionBar
+				selectedAlerts={[alert('a1'), alert('a2')]}
+				onClearSelection={noop}
+				onSilenceAll={noop}
+				sendActions={actions}
+				onSendAll={onSendAll}
+			/>
+		);
+
+		// Radix opens its menu on pointerdown (see AlertsDisplayMenu.test).
+		fireEvent.pointerDown(screen.getByRole('button', { name: /Send to/ }), {
+			button: 0,
+			ctrlKey: false,
+			pointerType: 'mouse',
+		});
+		expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual([
+			'Notify on-call',
+			'File a Jira ticket',
+		]);
+		fireEvent.click(screen.getByRole('menuitem', { name: /Notify on-call/ }));
+		expect(onSendAll).toHaveBeenCalledTimes(1);
+		expect(onSendAll).toHaveBeenCalledWith(actions[0]);
+	});
+
+	test('is absent without send actions and disabled while a bulk action runs', () => {
+		const { rerender } = render(
+			<AlertsSelectionBar selectedAlerts={[alert('a1')]} onClearSelection={noop} onSilenceAll={noop} />
+		);
+		expect(screen.queryByRole('button', { name: /Send to/ })).not.toBeInTheDocument();
+
+		rerender(
+			<AlertsSelectionBar
+				selectedAlerts={[alert('a1')]}
+				onClearSelection={noop}
+				onSilenceAll={noop}
+				sendActions={[sendAction(1, 'Notify on-call', 'slack')]}
+				onSendAll={noop}
+				actionsDisabled
+			/>
+		);
+		expect(screen.getByRole('button', { name: /Send to/ })).toBeDisabled();
 	});
 });

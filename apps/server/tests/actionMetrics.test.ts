@@ -20,7 +20,7 @@ const slackAction: Action = {
 
 // runOnAlert only touches the repository/audit dependencies outside this path, and
 // skips the alert-history write when the alert has no id, so empty stubs are enough.
-const actionBL = new ActionBL({} as ActionRepository, {} as AuditBL);
+const actionBL = new ActionBL({} as ActionRepository, { logAction: async () => {} } as unknown as AuditBL);
 
 const runCount = async (outcome: 'success' | 'error'): Promise<number> => {
 	const metric = await actionsRunTotal.get();
