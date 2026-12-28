@@ -66,4 +66,6 @@ RUN mkdir -p node_modules/@OpsiMate && \
 
 EXPOSE 3001
 ENV NODE_ENV=production
-CMD ["node", "apps/server/dist/index.js"]
+# 32 KB request headers: alert queries carry their filters (and a long advanced
+# filter) in the URL; Node's default 16 KB would answer 431 before the server saw it.
+CMD ["node", "--max-http-header-size=32768", "apps/server/dist/index.js"]

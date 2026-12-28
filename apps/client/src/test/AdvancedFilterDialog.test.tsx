@@ -90,8 +90,8 @@ describe('AdvancedFilterDialog', () => {
 
 	test('a builder value that pushes the expression past the parser caps blocks Apply', () => {
 		renderDialog();
-		fireEvent.change(screen.getByRole('textbox', { name: 'Value' }), { target: { value: 'x'.repeat(2100) } });
-		expect(screen.getByRole('alert')).toHaveTextContent(/longer than 2000 characters/);
+		fireEvent.change(screen.getByRole('textbox', { name: 'Value' }), { target: { value: 'x'.repeat(5100) } });
+		expect(screen.getByRole('alert')).toHaveTextContent(/longer than 5000 characters/);
 		expect(screen.getByRole('button', { name: 'Apply' })).toBeDisabled();
 	});
 
@@ -143,11 +143,21 @@ describe('AdvancedFilterDialog', () => {
 		expect(textarea).toHaveValue('app = "shark" AND NOT site = "israel"');
 	});
 
+	test('text that parses but is too long to send once URL-encoded cannot be applied', () => {
+		renderDialog();
+		switchTab('Text');
+		const textarea = screen.getByRole('textbox', { name: 'Advanced filter text' });
+		fireEvent.change(textarea, { target: { value: `summary = "${'漢'.repeat(1500)}"` } });
+		expect(screen.getByRole('alert')).toHaveTextContent(/too long to send: \d+ bytes once URL-encoded/);
+		expect(screen.getByRole('button', { name: 'Apply' })).toBeDisabled();
+	});
+
 	test('Format is unavailable when the canonical text would exceed the caps', () => {
 		renderDialog();
 		switchTab('Text');
 		const textarea = screen.getByRole('textbox', { name: 'Advanced filter text' });
-		const text = Array.from({ length: 199 }, () => 'env=prod').join('&');
+		// 199 leaves of 23 characters parse (4577 < 5000) but print past the cap (+8 each).
+		const text = Array.from({ length: 199 }, () => 'env=abcdefghijklmnopqr').join('&');
 		fireEvent.change(textarea, { target: { value: text } });
 		expect(screen.queryByRole('alert')).not.toBeInTheDocument();
 		expect(screen.getByRole('button', { name: 'Format' })).toBeDisabled();

@@ -1,4 +1,9 @@
-import { AlertExpression, parseAlertExpression, printAlertExpression } from './alertExpression';
+import {
+	AlertExpression,
+	alertExpressionTransportProblem,
+	parseAlertExpression,
+	printAlertExpression,
+} from './alertExpression';
 import { AlertFacetsResult, BASE_ALERT_FACET_FIELDS } from './alertQuery';
 import { TAG_KEY_COLUMN_PREFIX, getTagKeyColumnId, isTagKeyColumn } from './alertView';
 
@@ -167,5 +172,7 @@ export const sanitizeExpression = (raw: unknown, facets: AlertFacetsResult): str
 	// The canonical text is longer than what was accepted (quotes, spelled-out AND); it
 	// must itself pass the parser's caps or it would be refused on arrival.
 	const canonical = printAlertExpression(fixed);
-	return parseAlertExpression(canonical).ok ? canonical : undefined;
+	return parseAlertExpression(canonical).ok && alertExpressionTransportProblem(canonical) === null
+		? canonical
+		: undefined;
 };

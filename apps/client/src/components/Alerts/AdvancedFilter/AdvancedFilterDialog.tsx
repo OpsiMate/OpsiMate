@@ -20,7 +20,7 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
 import { cn } from '@/lib/utils';
-import { parseAlertExpression, printAlertExpression } from '@OpsiMate/shared';
+import { alertExpressionTransportProblem, parseAlertExpression, printAlertExpression } from '@OpsiMate/shared';
 import { ListFilter, Plus, Trash2 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import {
@@ -91,14 +91,22 @@ const AdvancedFilterEditor = ({ expression, tagKeys, onApply, onClose }: Advance
 	const [text, setText] = useState(expression);
 
 	const parsedText = useMemo(() => (text.trim() === '' ? null : parseAlertExpression(text)), [text]);
-	const textError = parsedText && parsedText.ok === false ? parsedText : null;
+	// A syntax error, or — for text that parses — the transport cap (bytes once URL-encoded).
+	const textError = useMemo(() => {
+		if (!parsedText) return null;
+		if (parsedText.ok === false) return parsedText;
+		const problem = alertExpressionTransportProblem(text);
+		return problem ? { message: problem, position: text.length } : null;
+	}, [parsedText, text]);
 	// Format offers the canonical text only when that text is itself accepted: quotes
 	// and spelled-out ANDs make it longer than what was typed, and a text right under
 	// the length cap could otherwise be replaced by one over it.
 	const formatted = useMemo(() => {
 		if (!parsedText?.ok) return null;
 		const canonical = printAlertExpression(parsedText.expression);
-		return parseAlertExpression(canonical).ok ? canonical : null;
+		return parseAlertExpression(canonical).ok && alertExpressionTransportProblem(canonical) === null
+			? canonical
+			: null;
 	}, [parsedText]);
 	const builderText = useMemo(() => builderToText(root), [root]);
 	const incomplete = useMemo(() => incompleteRuleCount(root), [root]);
@@ -127,7 +135,12 @@ const AdvancedFilterEditor = ({ expression, tagKeys, onApply, onClose }: Advance
 	// the next request. Incomplete rules block Apply too — a rule the person wrote and
 	// then silently dropped would change the filter behind their back.
 	const builderParsed = useMemo(() => (builderText === '' ? null : parseAlertExpression(builderText)), [builderText]);
-	const builderError = builderParsed && builderParsed.ok === false ? builderParsed : null;
+	const builderError = useMemo(() => {
+		if (!builderParsed) return null;
+		if (builderParsed.ok === false) return builderParsed;
+		const problem = alertExpressionTransportProblem(builderText);
+		return problem ? { message: problem, position: builderText.length } : null;
+	}, [builderParsed, builderText]);
 
 	const result = mode === 'builder' ? builderText : text.trim();
 	const canApply = mode === 'builder' ? incomplete === 0 && !builderError : !textError;
