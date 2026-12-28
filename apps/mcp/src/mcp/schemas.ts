@@ -1,3 +1,4 @@
+import { ALERT_EXPRESSION_MAX_LENGTH, alertExpressionTransportProblem } from '@OpsiMate/shared';
 import { z } from 'zod';
 
 // Input and output schemas of the MCP tools. Inputs are what an assistant fills in, so
@@ -5,6 +6,24 @@ import { z } from 'zod';
 // here so clients that read `outputSchema` can type the `structuredContent`.
 
 // ---------- shared input pieces ----------
+
+// Advanced filter in the alertExpression grammar; validated (syntax) before it is sent, so
+// the model gets the parser's message and position back instead of a 400.
+export const expressionInputSchema = z
+	.string()
+	.max(ALERT_EXPRESSION_MAX_LENGTH)
+	// The expression rides the request URL; one that encodes past the transport cap would
+	// come back as an opaque 431, so it is refused here with the reason.
+	.refine((value) => alertExpressionTransportProblem(value) === null, {
+		message:
+			'expression is too long to send once URL-encoded (symbols and non-ASCII characters cost up to nine bytes each)',
+	})
+	.describe(
+		'Advanced filter, ANDed with filters and search: a boolean expression such as ' +
+			'(application = "shark" AND site = "japan" AND NOT site = "israel") AND (alertName contains "1234" OR alertName contains "213"). ' +
+			'Fields: alertName, summary, status, severity, type, owner, lastComment, a bare tag key or tag.<key>. ' +
+			'Operators: =, !=, contains, not contains, starts with, exists, not exists; AND, OR, NOT, parentheses. Case-insensitive.'
+	);
 
 export const filtersInputSchema = z
 	.record(z.string(), z.array(z.string()))

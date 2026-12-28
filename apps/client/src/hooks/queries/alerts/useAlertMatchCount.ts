@@ -13,7 +13,7 @@ export interface AlertMatchCountOptions {
 }
 
 export const useAlertMatchCount = (
-	params: Pick<AlertQueryParams, 'filters' | 'from' | 'to' | 'search'>,
+	params: Pick<AlertQueryParams, 'filters' | 'from' | 'to' | 'search' | 'expression'>,
 	enabled: boolean,
 	options?: AlertMatchCountOptions
 ) => {
@@ -25,6 +25,7 @@ export const useAlertMatchCount = (
 			params.from ?? null,
 			params.to ?? null,
 			params.search ?? null,
+			params.expression ?? null,
 		],
 		enabled,
 		queryFn: async () => {

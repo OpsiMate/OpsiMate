@@ -3,7 +3,7 @@ import { useGetDashboards } from '@/hooks/queries/dashboards/useGetDashboards';
 import { Badge } from '@/components/ui/badge';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { extractTagKeyFromColumnId, isTagKeyColumn } from '@/types';
-import { LayoutDashboard, Search } from 'lucide-react';
+import { LayoutDashboard, Search, Sigma } from 'lucide-react';
 import { useMemo } from 'react';
 
 interface DashboardScopePickerProps {
@@ -40,7 +40,8 @@ export const DashboardScopePicker = ({ selectedId, onSelect }: DashboardScopePic
 	const filterEntries = selected
 		? Object.entries(selected.filters ?? {}).filter(([, values]) => values.length > 0)
 		: [];
-	const hasScope = !!selected && (filterEntries.length > 0 || !!selected.query?.trim());
+	const expression = selected?.expression?.trim() ?? '';
+	const hasScope = !!selected && (filterEntries.length > 0 || !!selected.query?.trim() || expression !== '');
 
 	return (
 		<div className="flex flex-col gap-1.5">
@@ -77,6 +78,16 @@ export const DashboardScopePicker = ({ selectedId, onSelect }: DashboardScopePic
 								{values.join(', ')}
 							</Badge>
 						))}
+						{expression !== '' && (
+							<Badge
+								variant="outline"
+								className="h-5 max-w-xs gap-1 px-1.5 font-mono text-[10px] font-normal"
+								title={expression}
+							>
+								<Sigma className="h-2.5 w-2.5 shrink-0" />
+								<span className="truncate">{expression}</span>
+							</Badge>
+						)}
 					</div>
 				) : (
 					// An unfiltered dashboard scopes nothing; say so instead of showing

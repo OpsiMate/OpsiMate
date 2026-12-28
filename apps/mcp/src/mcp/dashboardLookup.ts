@@ -77,6 +77,7 @@ export const resolveDashboardRef = (dashboards: Dashboard[], ref: DashboardRef):
 
 export interface DashboardAlertScope {
 	filters: Record<string, string[]>;
+	expression: string | undefined;
 	search: string | undefined;
 	window: ResolvedTimeWindow;
 }
@@ -106,6 +107,7 @@ export const dashboardAlertScope = (dashboard: Dashboard, options: DashboardScop
 	const { status: _status, ['!status']: _notStatus, ...rest } = parseDashboardFilters(dashboard.filters);
 	return {
 		filters: options.resolved ? rest : parseDashboardFilters(dashboard.filters),
+		expression: dashboard.expression?.trim() || undefined,
 		search: dashboard.query?.trim() || undefined,
 		window: options.window ?? resolveDashboardWindow(dashboard, options.timeZone),
 	};
@@ -127,6 +129,8 @@ export const describeDashboardScope = (dashboard: Dashboard, window: ResolvedTim
 	}
 	const search = dashboard.query?.trim();
 	if (search) parts.push(`name or summary contains "${search}"`);
+	const expression = dashboard.expression?.trim();
+	if (expression) parts.push(`advanced filter: ${expression}`);
 	const preset = dashboard.timeRange?.preset;
 	if (isQuickTimePreset(preset)) {
 		const label = QUICK_TIME_PRESETS.find((config) => config.value === preset)?.label ?? preset;

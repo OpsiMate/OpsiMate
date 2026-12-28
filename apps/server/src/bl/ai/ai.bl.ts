@@ -5,6 +5,7 @@ import {
 	AiTestResult,
 	AlertFacetsResult,
 	buildVocabulary,
+	sanitizeExpression,
 	sanitizeFilters,
 	AuditActionType,
 	AuditResourceType,
@@ -370,6 +371,15 @@ export class AiBL {
 						'Phrases like "not X" or "except X" become an exclusion: prefix the field name with "!". ' +
 						'Time phrases ("last hour", "today") become lastMinutes. ' +
 						'Unowned/unassigned alerts: owner=["Unassigned"]. ' +
+						'When the request cannot be said with `filters` and `search` alone — an OR between different fields, ' +
+						'"contains" on alert names or summaries, a condition that holds only together with another, or a negated group — ' +
+						'put the WHOLE condition in `expression` instead and leave `filters` empty. The expression grammar: ' +
+						'conditions `field = "value"`, `field != "value"`, `field contains "text"`, `field not contains "text"`, ' +
+						'`field starts with "text"`, `field exists`, `field not exists`; combine with AND, OR, NOT and parentheses. ' +
+						'Fields: alertName, summary, status, severity, type, owner, lastComment, or a tag key from the vocabulary ' +
+						'written as `tag.<key>` (e.g. `tag.site = "japan"`), never bare, so a tag named like a field is not mistaken for it; ' +
+						'a key with spaces or punctuation is written quoted instead (`"my tag" = "x"`). Example: ' +
+						'`(tag.application = "shark" AND tag.site = "japan" AND NOT tag.site = "israel") AND (alertName contains "1234" OR alertName contains "213")`. ' +
 						'Keep `explanation` to one short sentence describing your interpretation.',
 				},
 			],
@@ -399,6 +409,11 @@ export class AiBL {
 											type: 'string',
 											description: 'Free-text search over alert names and messages.',
 										},
+										expression: {
+											type: 'string',
+											description:
+												'An advanced filter expression (AND / OR / NOT, parentheses, =, !=, contains, starts with, exists) for conditions the flat filters cannot express.',
+										},
 										lastMinutes: {
 											type: 'integer',
 											minimum: 1,
@@ -427,6 +442,7 @@ export class AiBL {
 		const raw = toolUse.input as {
 			filters?: Record<string, unknown>;
 			search?: unknown;
+			expression?: unknown;
 			lastMinutes?: unknown;
 			explanation?: unknown;
 		};
@@ -434,6 +450,7 @@ export class AiBL {
 		return {
 			filters: sanitizeFilters(raw.filters, facets),
 			search: typeof raw.search === 'string' && raw.search.trim() ? raw.search.trim().slice(0, 200) : undefined,
+			expression: sanitizeExpression(raw.expression, facets),
 			lastMinutes:
 				typeof raw.lastMinutes === 'number' && Number.isFinite(raw.lastMinutes)
 					? Math.min(Math.max(Math.round(raw.lastMinutes), 1), 7 * 24 * 60)

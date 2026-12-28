@@ -287,6 +287,8 @@ export const integrationApi = {
 // paramless call keeps the legacy full-list response.
 export interface AlertQueryParams {
 	filters?: Record<string, string[]>;
+	// Advanced filter in the alertExpression grammar, ANDed with filters and search.
+	expression?: string;
 	from?: string | null;
 	to?: string | null;
 	search?: string;
@@ -300,6 +302,7 @@ export interface AlertAnalyticsRequest {
 	from: string | null;
 	timeZone: string;
 	filters?: Record<string, string[]>;
+	expression?: string;
 	search?: string;
 	tagKey?: string;
 }
@@ -328,12 +331,15 @@ export interface AlertFacetsOptions {
 	// The list's coarse time window, so the sidebar counts what the rows under it show.
 	from?: string | null;
 	to?: string | null;
+	// The list's advanced expression, so the counts follow it too.
+	expression?: string;
 }
 
 const alertQueryString = (params?: AlertQueryParams): string => {
 	if (!params) return '';
 	const q = new URLSearchParams();
 	if (params.filters && Object.keys(params.filters).length > 0) q.set('filters', JSON.stringify(params.filters));
+	if (params.expression?.trim()) q.set('expression', params.expression.trim());
 	if (params.from) q.set('from', params.from);
 	if (params.to) q.set('to', params.to);
 	if (params.search?.trim()) q.set('search', params.search);
@@ -360,6 +366,7 @@ export const alertsApi = {
 		const q = new URLSearchParams();
 		q.set('groupBy', JSON.stringify(groupBy));
 		if (params.filters && Object.keys(params.filters).length > 0) q.set('filters', JSON.stringify(params.filters));
+		if (params.expression?.trim()) q.set('expression', params.expression.trim());
 		if (params.from) q.set('from', params.from);
 		if (params.to) q.set('to', params.to);
 		if (params.search?.trim()) q.set('search', params.search);
@@ -380,6 +387,7 @@ export const alertsApi = {
 					...(body.query.filters && Object.keys(body.query.filters).length > 0
 						? { filters: body.query.filters }
 						: {}),
+					...(body.query.expression?.trim() ? { expression: body.query.expression.trim() } : {}),
 					...(body.query.from ? { from: body.query.from } : {}),
 					...(body.query.to ? { to: body.query.to } : {}),
 					...(body.query.search?.trim() ? { search: body.query.search } : {}),
@@ -425,6 +433,7 @@ export const alertsApi = {
 	): Promise<ApiResponse<AlertFacetsResponse>> {
 		const q = new URLSearchParams();
 		if (Object.keys(filters).length > 0) q.set('filters', JSON.stringify(filters));
+		if (options?.expression?.trim()) q.set('expression', options.expression.trim());
 		if (options?.from) q.set('from', options.from);
 		if (options?.to) q.set('to', options.to);
 		const base = options?.resolved ? '/alerts/resolved/facets' : '/alerts/facets';
@@ -482,6 +491,7 @@ export const alertsApi = {
 		params.set('tz', query.timeZone);
 		if (query.filters && Object.keys(query.filters).length > 0)
 			params.set('filters', JSON.stringify(query.filters));
+		if (query.expression?.trim()) params.set('expression', query.expression.trim());
 		if (query.search?.trim()) params.set('search', query.search);
 		if (query.tagKey) params.set('tagKey', query.tagKey);
 		return apiRequest<AlertAnalytics>(`/alerts/analytics?${params.toString()}`);

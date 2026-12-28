@@ -1,11 +1,11 @@
 import { McpServer } from '@modelcontextprotocol/server';
-import { AlertAnalytics, validateFilters } from '@OpsiMate/shared';
+import { AlertAnalytics, parseAlertExpression, validateFilters } from '@OpsiMate/shared';
 import { z } from 'zod';
 import { loadFacets } from '../alertLists';
 import { dashboardAlertScope, resolveDashboardRef } from '../dashboardLookup';
 import { McpDeps } from '../deps';
 import { READ_ONLY_ANNOTATIONS, toolError, toolResult } from '../results';
-import { filtersInputSchema, timeWindowInputShape, timeZoneInputSchema } from '../schemas';
+import { expressionInputSchema, filtersInputSchema, timeWindowInputShape, timeZoneInputSchema } from '../schemas';
 import { resolveWindowArgs, timeZoneProblem } from '../timeWindow';
 
 // The Insights aggregates, trimmed for a conversation: the per-name table keeps its top
@@ -58,6 +58,7 @@ export const registerAnalyticsTools = (server: McpServer, deps: McpDeps): void =
 				dashboardId: z.string().optional().describe('Scope to this dashboard (id from list_dashboards).'),
 				dashboardName: z.string().optional().describe('Scope to this dashboard, by name (see get_dashboard).'),
 				filters: filtersInputSchema.optional(),
+				expression: expressionInputSchema.optional(),
 				search: z.string().max(200).optional().describe('Scope to alerts whose name or summary contains this.'),
 				tagKey: z.string().max(200).optional().describe('A tag key to break the numbers down by its values.'),
 			}),
@@ -65,6 +66,7 @@ export const registerAnalyticsTools = (server: McpServer, deps: McpDeps): void =
 				scope: z.object({
 					dashboard: z.string().optional().describe('The dashboard name when scoped to one.'),
 					filters: filtersInputSchema,
+					expression: z.string().optional(),
 					search: z.string().optional(),
 					tagKey: z.string().optional(),
 				}),
@@ -83,19 +85,35 @@ export const registerAnalyticsTools = (server: McpServer, deps: McpDeps): void =
 			}),
 			annotations: READ_ONLY_ANNOTATIONS,
 		},
-		async ({ from, to, lastMinutes, timeZone, dashboardId, dashboardName, filters, search, tagKey }) => {
+		async ({
+			from,
+			to,
+			lastMinutes,
+			timeZone,
+			dashboardId,
+			dashboardName,
+			filters,
+			expression,
+			search,
+			tagKey,
+		}) => {
 			const zoneProblem = timeZoneProblem(timeZone);
 			if (zoneProblem) return toolError(zoneProblem);
+			if (expression?.trim()) {
+				const parsed = parseAlertExpression(expression);
+				if (!parsed.ok) return toolError(`expression: ${parsed.message} (at character ${parsed.position})`);
+			}
 			const resolvedWindow = resolveWindowArgs({ from, to, lastMinutes });
 			if (!resolvedWindow.ok) return toolError(resolvedWindow.message);
 
 			let window = resolvedWindow.window;
 			let scopeFilters: Record<string, string[]> = {};
+			let scopeExpression = expression?.trim() || undefined;
 			let scopeSearch = search?.trim() || undefined;
 			let dashboardLabel: string | undefined;
 			if (dashboardId !== undefined || dashboardName !== undefined) {
-				if (filters !== undefined || search !== undefined) {
-					return toolError('Scope to a dashboard OR to filters/search, not both.');
+				if (filters !== undefined || expression !== undefined || search !== undefined) {
+					return toolError('Scope to a dashboard OR to filters/expression/search, not both.');
 				}
 				const found = resolveDashboardRef(await deps.client.listDashboards(), {
 					id: dashboardId,
@@ -107,6 +125,7 @@ export const registerAnalyticsTools = (server: McpServer, deps: McpDeps): void =
 					resolved: false,
 				});
 				scopeFilters = scope.filters;
+				scopeExpression = scope.expression;
 				scopeSearch = scope.search;
 				dashboardLabel = found.dashboard.name;
 				const explicitWindow = from !== undefined || to !== undefined || lastMinutes !== undefined;
@@ -122,6 +141,7 @@ export const registerAnalyticsTools = (server: McpServer, deps: McpDeps): void =
 				to: window.to,
 				timeZone,
 				filters: Object.keys(scopeFilters).length > 0 ? scopeFilters : undefined,
+				expression: scopeExpression,
 				search: scopeSearch,
 				tagKey: tagKey?.trim() || undefined,
 			});
@@ -129,6 +149,7 @@ export const registerAnalyticsTools = (server: McpServer, deps: McpDeps): void =
 				scope: {
 					dashboard: dashboardLabel,
 					filters: scopeFilters,
+					expression: scopeExpression,
 					search: scopeSearch,
 					tagKey,
 				},

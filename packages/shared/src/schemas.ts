@@ -1,5 +1,10 @@
 import { validateJsonTemplate } from './jsonTemplate';
 import { z } from 'zod';
+import {
+	ALERT_EXPRESSION_MAX_LENGTH,
+	alertExpressionTransportProblem,
+	parseAlertExpression,
+} from './alerts/alertExpression';
 import { IntegrationType, Role, SecretType, RetentionResource, DASHBOARD_TYPES, ALERT_CALLBACK_EVENTS } from './types';
 
 export const CreateIntegrationSchema = z.object({
@@ -261,6 +266,19 @@ export const CreateDashboardSchema = z.object({
 	splitByAssignment: z.boolean().optional(),
 	severityColors: z.boolean().optional(),
 	query: z.string().max(10000),
+	// A saved expression must parse: a dashboard that opens to a syntax error would show
+	// an unconstrained list under a filter it claims to apply.
+	expression: z
+		.string()
+		.max(ALERT_EXPRESSION_MAX_LENGTH)
+		.refine((value) => value.trim() === '' || parseAlertExpression(value).ok, {
+			message: 'expression must be a valid advanced filter',
+		})
+		// New saves also respect the transport cap; reads of older dashboards do not re-check it.
+		.refine((value) => value.trim() === '' || alertExpressionTransportProblem(value) === null, {
+			message: 'expression is too long to send once URL-encoded',
+		})
+		.optional(),
 	groupBy: z.array(z.string()),
 	timeRange: z
 		.object({

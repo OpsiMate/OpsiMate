@@ -1,4 +1,12 @@
-import { Alert, AlertGroupSummaryNode, AlertOwnerInfo, getOwnerDisplayName, groupKeySegment } from '@OpsiMate/shared';
+import {
+	Alert,
+	AlertGroupSummaryNode,
+	AlertOwnerInfo,
+	alertExpressionFields,
+	getOwnerDisplayName,
+	groupKeySegment,
+	parseAlertExpression,
+} from '@OpsiMate/shared';
 import { QueryClient, QueryKey } from '@tanstack/react-query';
 import { queryKeys } from '../queryKeys';
 import { UserInfo } from '../users/useUsers';
@@ -34,6 +42,7 @@ interface ScopeParams {
 	from?: string | null;
 	to?: string | null;
 	search?: string | null;
+	expression?: string | null;
 }
 
 const canonical = (value: unknown): string =>
@@ -44,7 +53,13 @@ const canonical = (value: unknown): string =>
 	);
 
 const scopeKey = (params: ScopeParams | null | undefined): string =>
-	canonical([params?.filters ?? null, params?.from ?? null, params?.to ?? null, params?.search ?? null]);
+	canonical([
+		params?.filters ?? null,
+		params?.from ?? null,
+		params?.to ?? null,
+		params?.search ?? null,
+		params?.expression ?? null,
+	]);
 
 // Active list caches are keyed [...alerts, 'api' | 'playground', query] (see useAlerts).
 const listScope = (key: QueryKey): string | null =>
@@ -53,7 +68,7 @@ const listScope = (key: QueryKey): string | null =>
 		: null;
 
 // Active owner summaries are keyed [...alerts, 'groups', 'active', groupBy, filters,
-// from, to, search] (see useAlertGroupSummaries). Only the flat owner grouping is
+// from, to, search, expression] (see useAlertGroupSummaries). Only the flat owner grouping is
 // shifted: a nested one would need its children and rollup status recomputed too, and
 // nothing reads it for the panes — it waits for the refetch.
 // A scope filtered BY owner cannot be shifted blind: an alert handed to another owner
@@ -61,16 +76,26 @@ const listScope = (key: QueryKey): string | null =>
 const filtersByOwner = (filters: ScopeParams['filters']): boolean =>
 	!!filters && ((filters.owner?.length ?? 0) > 0 || (filters['!owner']?.length ?? 0) > 0);
 
+// The same holds for an advanced expression that tests the owner: the alert may leave
+// the scope rather than move between buckets.
+const expressionByOwner = (expression: string | null | undefined): boolean => {
+	if (!expression) return false;
+	const parsed = parseAlertExpression(expression);
+	return parsed.ok ? alertExpressionFields(parsed.expression).includes('owner') : false;
+};
+
 const ownerSummaryScope = (key: QueryKey): string | null => {
 	const groupBy = key[3];
 	if (key[1] !== 'groups' || key[2] !== 'active' || !Array.isArray(groupBy)) return null;
 	if (groupBy.length !== 1 || groupBy[0] !== 'owner') return null;
 	if (filtersByOwner(key[4] as ScopeParams['filters'])) return null;
+	if (expressionByOwner(key[8] as string | null | undefined)) return null;
 	return scopeKey({
 		filters: key[4] as ScopeParams['filters'],
 		from: key[5] as string | null,
 		to: key[6] as string | null,
 		search: key[7] as string | null,
+		expression: key[8] as string | null,
 	});
 };
 

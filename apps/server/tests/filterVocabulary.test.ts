@@ -2,6 +2,7 @@ import {
 	AlertFacetsResult,
 	buildVocabulary,
 	knownFilterValues,
+	sanitizeExpression,
 	sanitizeFilters,
 	validateFilters,
 } from '@OpsiMate/shared';
@@ -132,5 +133,45 @@ describe('knownFilterValues', () => {
 	test('an unknown field has no known values', () => {
 		expect(knownFilterValues('priority', facets)).toEqual([]);
 		expect(knownFilterValues('priority', emptyFacets)).toEqual([]);
+	});
+});
+
+describe("sanitizeExpression (the AI feature's advanced filter)", () => {
+	test('returns the canonical text of an expression that names only known fields', () => {
+		expect(sanitizeExpression('(env = prod OR env = staging) AND NOT alertName contains "noise"', facets)).toBe(
+			'(env = "prod" OR env = "staging") AND NOT alertName contains "noise"'
+		);
+	});
+
+	test('canonicalises fixed-vocabulary values and tag key casing', () => {
+		expect(sanitizeExpression('severity = critical AND ENV != Prod AND owner = "idan l"', facets)).toBe(
+			'severity = "Critical" AND env != "Prod" AND owner = "Idan L"'
+		);
+	});
+
+	test('leaves contains / starts with values alone', () => {
+		expect(sanitizeExpression('severity contains crit', facets)).toBe('severity contains "crit"');
+	});
+
+	test('drops the whole expression when it names a tag no alert carries', () => {
+		expect(sanitizeExpression('env = prod AND region = eu', facets)).toBeUndefined();
+	});
+
+	test('drops an expression whose canonical form would exceed the caps', () => {
+		// 199 leaves of 23 characters parse (4577 < 5000) but print past the cap (+8 each).
+		const text = Array.from({ length: 199 }, () => 'env=abcdefghijklmnopqr').join('&');
+		expect(text.length).toBeLessThan(5000);
+		expect(sanitizeExpression(text, facets)).toBeUndefined();
+	});
+
+	test('drops an expression that parses but is too long to send once URL-encoded', () => {
+		expect(sanitizeExpression(`alertName = "${'漢'.repeat(1500)}"`, facets)).toBeUndefined();
+	});
+
+	test('drops what does not parse, and anything that is not a string', () => {
+		expect(sanitizeExpression('env = (', facets)).toBeUndefined();
+		expect(sanitizeExpression('   ', facets)).toBeUndefined();
+		expect(sanitizeExpression(42, facets)).toBeUndefined();
+		expect(sanitizeExpression(undefined, facets)).toBeUndefined();
 	});
 });

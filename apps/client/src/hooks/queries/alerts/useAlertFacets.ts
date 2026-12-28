@@ -17,7 +17,14 @@ export interface UseAlertFacetsOptions extends AlertFacetsOptions {
 export const useAlertFacets = (filters: Record<string, string[]>, options?: UseAlertFacetsOptions) => {
 	const window = { from: options?.from ?? null, to: options?.to ?? null };
 	return useQuery<AlertFacetsResponse>({
-		queryKey: [...queryKeys.alerts, 'facets', options?.resolved ? 'resolved' : 'active', filters, window],
+		queryKey: [
+			...queryKeys.alerts,
+			'facets',
+			options?.resolved ? 'resolved' : 'active',
+			filters,
+			window,
+			options?.expression ?? null,
+		],
 		enabled: options?.enabled ?? true,
 		queryFn: async () => {
 			const response = await alertsApi.getAlertFacets(filters, options);

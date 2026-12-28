@@ -121,6 +121,7 @@ export const Dashboards = () => {
 					severityColors: dashboard.severityColors ?? readLegacySeverityColors(),
 					groupBy: dashboard.groupBy || [],
 					query: dashboard.query || '',
+					expression: dashboard.expression ?? '',
 					timeRange: deserializeTimeRange(dashboard.timeRange),
 				});
 				navigate(`${ROUTES.alerts}${location.search}`);

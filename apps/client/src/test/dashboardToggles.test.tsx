@@ -25,6 +25,7 @@ const defaults: DashboardState = {
 	severityColors: false,
 	groupBy: [],
 	query: '',
+	expression: '',
 	timeRange: { from: null, to: null, preset: null },
 };
 

@@ -152,6 +152,7 @@ export const registerDashboardTools = (server: McpServer, deps: McpDeps): void =
 				scopes.set(list, scope);
 				const page = await queryList(deps, list, {
 					filters: scope.filters,
+					expression: scope.expression,
 					search: scope.search,
 					from: scope.window.from,
 					to: scope.window.to,
@@ -177,6 +178,7 @@ export const registerDashboardTools = (server: McpServer, deps: McpDeps): void =
 							list,
 							{
 								filters: scope.filters,
+								expression: scope.expression,
 								search: scope.search,
 								from: scope.window.from,
 								to: scope.window.to,

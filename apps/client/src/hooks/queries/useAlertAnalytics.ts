@@ -4,9 +4,11 @@ import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { queryKeys } from './queryKeys';
 
 export interface AnalyticsScope {
-	// A dashboard's saved filters + free-text query; both empty = all alerts.
+	// A dashboard's saved filters, advanced expression and free-text query; all empty =
+	// all alerts.
 	filters?: Record<string, string[]>;
 	search?: string;
+	expression?: string;
 	// Tag key to research; the response then carries the tagInsights section.
 	tagKey?: string;
 }
@@ -20,6 +22,7 @@ export const useAlertAnalytics = (from: string | null, scope?: AnalyticsScope) =
 		queryKey: queryKeys.alertAnalytics(from, timeZone, {
 			filters: scope?.filters ?? null,
 			search: scope?.search ?? null,
+			expression: scope?.expression ?? null,
 			tagKey: scope?.tagKey ?? null,
 		}),
 		queryFn: async (): Promise<AlertAnalytics> => {
@@ -28,6 +31,7 @@ export const useAlertAnalytics = (from: string | null, scope?: AnalyticsScope) =
 				timeZone,
 				filters: scope?.filters,
 				search: scope?.search,
+				expression: scope?.expression,
 				tagKey: scope?.tagKey,
 			});
 			if (!response.success || !response.data) {

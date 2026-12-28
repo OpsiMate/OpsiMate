@@ -27,6 +27,7 @@ const defaultState: DashboardState = {
 	severityColors: false,
 	groupBy: [],
 	query: '',
+	expression: '',
 	timeRange: DEFAULT_TIME_RANGE,
 };
 
@@ -86,6 +87,7 @@ export const DashboardProvider = ({ children }: { children: ReactNode }) => {
 			'columnOrder',
 			'columnWidths',
 			'query',
+			'expression',
 			'timeRange',
 			'splitByAssignment',
 			'severityColors',

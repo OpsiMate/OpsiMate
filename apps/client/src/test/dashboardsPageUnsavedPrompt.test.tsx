@@ -22,6 +22,7 @@ const dashboards: Dashboard[] = [
 		filters: {},
 		visibleColumns: [],
 		query: '',
+		expression: '',
 		groupBy: [],
 	},
 	{
@@ -32,6 +33,7 @@ const dashboards: Dashboard[] = [
 		filters: {},
 		visibleColumns: [],
 		query: '',
+		expression: '',
 		groupBy: [],
 	},
 ];
@@ -70,6 +72,7 @@ const savedA: DashboardState = {
 	severityColors: false,
 	groupBy: [],
 	query: '',
+	expression: '',
 	timeRange: { from: null, to: null, preset: null },
 };
 

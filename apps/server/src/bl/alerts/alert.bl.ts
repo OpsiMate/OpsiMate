@@ -63,6 +63,7 @@ import {
 	computeAlertFacets,
 	computeAlertGroupSummaries,
 	alertMatchesFilters,
+	compileAlertExpressionText,
 	searchAlerts,
 } from '@OpsiMate/shared';
 
@@ -186,6 +187,8 @@ export interface AlertAnalyticsQuery {
 	to: string | null;
 	timeZone?: string;
 	filters?: Record<string, string[]>;
+	// Advanced expression (alertExpression grammar), ANDed with filters and search.
+	expression?: string;
 	search?: string;
 	tagKey?: string;
 }
@@ -596,13 +599,14 @@ export class AlertBL {
 	async getAlertFacets(
 		filters: Record<string, string[]>,
 		fields?: string[],
-		window?: AlertFacetsWindow
+		window?: AlertFacetsWindow,
+		expression?: string
 	): Promise<AlertFacetsResult> {
 		const [snapshot, owners] = await Promise.all([this.activeSnapshot.get(), this.ownersSnapshot.get()]);
-		const key = `${snapshot.etag}|${owners.etag}|${stableQueryKey({ filters, fields, window })}`;
+		const key = `${snapshot.etag}|${owners.etag}|${stableQueryKey({ filters, fields, window, expression })}`;
 		const cached = this.facetsCache.get(key);
 		if (cached) return cached;
-		const result = computeAlertFacets(snapshot.value, filters, fields, owners.value, window);
+		const result = computeAlertFacets(snapshot.value, filters, fields, owners.value, window, expression);
 		this.facetsCache.set(key, result);
 		return result;
 	}
@@ -612,16 +616,17 @@ export class AlertBL {
 	async getResolvedAlertFacets(
 		filters: Record<string, string[]>,
 		fields?: string[],
-		window?: AlertFacetsWindow
+		window?: AlertFacetsWindow,
+		expression?: string
 	): Promise<AlertFacetsResult> {
 		const [snapshot, owners] = await Promise.all([
 			this.resolvedSnapshotFor({ from: window?.from ?? undefined }).get(),
 			this.ownersSnapshot.get(),
 		]);
-		const key = `${snapshot.etag}|${owners.etag}|${stableQueryKey({ filters, fields, window })}`;
+		const key = `${snapshot.etag}|${owners.etag}|${stableQueryKey({ filters, fields, window, expression })}`;
 		const cached = this.facetsCache.get(key);
 		if (cached) return cached;
-		const result = computeAlertFacets(snapshot.value, filters, fields, owners.value, window);
+		const result = computeAlertFacets(snapshot.value, filters, fields, owners.value, window, expression);
 		this.facetsCache.set(key, result);
 		return result;
 	}
@@ -1541,7 +1546,7 @@ export class AlertBL {
 	// below; revisit with incremental episode materialization if history tables
 	// reach the millions of rows where reconstruction itself becomes the cost.
 	async getAlertAnalytics(query: AlertAnalyticsQuery): Promise<AlertAnalytics> {
-		const { from, timeZone, filters, search, tagKey } = query;
+		const { from, timeZone, filters, expression, search, tagKey } = query;
 		const to = query.to ?? new Date().toISOString();
 		const [activeSnapshot, resolvedSnapshot, historySnapshot, eventsSnapshot, ownersSnapshot] = await Promise.all([
 			this.activeSnapshot.get(),
@@ -1565,7 +1570,7 @@ export class AlertBL {
 			eventsSnapshot.etag,
 			// Owners participate: dashboard scopes can filter by owner display name.
 			ownersSnapshot.etag,
-			stableQueryKey({ from, to: query.to, timeZone, filters, search, tagKey }),
+			stableQueryKey({ from, to: query.to, timeZone, filters, search, expression, tagKey }),
 		].join('|');
 		if (cacheTtl > 0) {
 			const cached = this.analyticsCache.get(cacheKey);
@@ -1580,10 +1585,14 @@ export class AlertBL {
 		let allowedAlertIds: Set<string> | undefined;
 		const hasFilters = filters && Object.keys(filters).length > 0;
 		const hasSearch = !!search?.trim();
-		if (hasFilters || hasSearch) {
+		const expressionPredicate = compileAlertExpressionText(expression);
+		if (hasFilters || hasSearch || expressionPredicate) {
 			let candidates = [...activeSnapshot.value, ...resolvedSnapshot.value];
 			if (hasFilters) {
 				candidates = candidates.filter((alert) => alertMatchesFilters(alert, filters, owners));
+			}
+			if (expressionPredicate) {
+				candidates = candidates.filter((alert) => expressionPredicate(alert, owners));
 			}
 			if (hasSearch) {
 				candidates = searchAlerts(candidates, search as string);

@@ -62,10 +62,12 @@ export class AlertController {
 	async getAlertFacets(req: Request, res: Response) {
 		try {
 			const params = AlertFacetsParamsSchema.parse(req.query);
-			const result = await this.alertBL.getAlertFacets(params.filters ?? {}, params.fields, {
-				from: params.from,
-				to: params.to,
-			});
+			const result = await this.alertBL.getAlertFacets(
+				params.filters ?? {},
+				params.fields,
+				{ from: params.from, to: params.to },
+				params.expression
+			);
 			return res.json({ success: true, data: result });
 		} catch (error) {
 			if (isZodError(error)) {
@@ -107,10 +109,12 @@ export class AlertController {
 	async getResolvedAlertFacets(req: Request, res: Response) {
 		try {
 			const params = AlertFacetsParamsSchema.parse(req.query);
-			const result = await this.alertBL.getResolvedAlertFacets(params.filters ?? {}, params.fields, {
-				from: params.from,
-				to: params.to,
-			});
+			const result = await this.alertBL.getResolvedAlertFacets(
+				params.filters ?? {},
+				params.fields,
+				{ from: params.from, to: params.to },
+				params.expression
+			);
 			return res.json({ success: true, data: result });
 		} catch (error) {
 			if (isZodError(error)) {
@@ -468,6 +472,7 @@ export class AlertController {
 				to: params.to ?? null,
 				timeZone: params.tz,
 				filters: params.filters,
+				expression: params.expression,
 				search: params.search,
 				tagKey: params.tagKey,
 			});

@@ -29,6 +29,8 @@ export interface DashboardRow {
 	split_by_assignment?: number | null;
 	severity_colors?: number | null;
 	query: string;
+	// Advanced filter text; NULL/empty when the dashboard has none.
+	expression?: string | null;
 	group_by: string; // string[]
 	time_range?: string | null; // DashboardTimeRange
 }

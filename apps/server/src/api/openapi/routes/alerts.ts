@@ -11,6 +11,16 @@ const AlertListQuery = z.object({
 		.string()
 		.optional()
 		.describe('JSON object of field → allowed values, e.g. {"severity":["critical"],"tag:env":["production"]}'),
+	expression: z
+		.string()
+		.optional()
+		.describe(
+			'Advanced filter, ANDed with filters and search: a boolean expression over fields — ' +
+				'(application = "shark" AND site = "japan" AND NOT site = "israel") AND (alertName contains "1234" OR alertName contains "213"). ' +
+				'Fields: alertName, summary, status, severity, type, owner, lastComment, tag.<key> or a bare tag key. ' +
+				'Operators: =, !=, contains, not contains, starts with, exists, not exists; AND / OR / NOT, parentheses. ' +
+				'Case-insensitive. A syntax error is a 400 naming the position.'
+		),
 	from: z.string().optional().describe('ISO-8601 with offset; alerts active at or after this time'),
 	to: z.string().optional().describe('ISO-8601 with offset'),
 	search: z.string().optional().describe('Free-text search across names, summaries and tags'),
