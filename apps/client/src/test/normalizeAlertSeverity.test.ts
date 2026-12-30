@@ -3,9 +3,16 @@ import { AlertSeverity, normalizeAlertSeverity } from '@OpsiMate/shared';
 
 describe('normalizeAlertSeverity', () => {
 	it.each([
+		['emergency', AlertSeverity.EMERGENCY],
+		['FATAL', AlertSeverity.EMERGENCY],
+		['p0', AlertSeverity.EMERGENCY],
+		['sev0', AlertSeverity.EMERGENCY],
 		['crit', AlertSeverity.CRITICAL],
 		['P1', AlertSeverity.CRITICAL],
+		// An integration's ordinary top level stays critical; only the explicit words above
+		// reach emergency (which puts the whole app in a red state).
 		[' disaster ', AlertSeverity.CRITICAL],
+		['high', AlertSeverity.CRITICAL],
 		['warn', AlertSeverity.WARNING],
 		['average', AlertSeverity.WARNING],
 		['ok', AlertSeverity.INFO],

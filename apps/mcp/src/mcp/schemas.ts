@@ -29,7 +29,7 @@ export const filtersInputSchema = z
 	.record(z.string(), z.array(z.string()))
 	.describe(
 		'Filter record: field -> accepted display values (an alert matches when its value is one of them). ' +
-			'Fields: status (Firing, Silenced, Muted, Resolved), severity (Critical, Warning, Info), type ' +
+			'Fields: status (Firing, Silenced, Muted, Resolved), severity (Emergency, Critical, Warning, Info), type ' +
 			'(Custom, Grafana, Datadog, ...), owner (a user\'s full name, or "Unassigned"), alertName, and ' +
 			'"tagKey:<key>" for a tag (e.g. "tagKey:env"). Prefix a field with "!" to exclude instead: ' +
 			'{"!status": ["Silenced"]}. Values are matched case-insensitively; call list_alert_filter_values ' +
@@ -98,7 +98,7 @@ export const alertSummarySchema = z.object({
 	alertName: z.string(),
 	// Display values, the same ones the filters take.
 	status: z.string().describe('Firing, Silenced, Muted or Resolved.'),
-	severity: z.string().describe('Critical, Warning or Info.'),
+	severity: z.string().describe('Emergency, Critical, Warning or Info.'),
 	type: z.string().describe('The source: Custom, Grafana, Datadog, GCP, UptimeKuma, Zabbix.'),
 	owner: z.string().describe('Full name of the assigned user, or "Unassigned".'),
 	team: z.string().nullable(),

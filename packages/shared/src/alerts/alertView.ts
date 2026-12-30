@@ -9,12 +9,14 @@ import { Alert, AlertFix, AlertSeverity, AlertType, normalizeAlertFix, normalize
 
 // Sort rank: higher = more severe, so a descending sort shows critical first.
 export const SEVERITY_RANK: Record<AlertSeverity, number> = {
+	[AlertSeverity.EMERGENCY]: 4,
 	[AlertSeverity.CRITICAL]: 3,
 	[AlertSeverity.WARNING]: 2,
 	[AlertSeverity.INFO]: 1,
 };
 
 export const SEVERITY_LABELS: Record<AlertSeverity, string> = {
+	[AlertSeverity.EMERGENCY]: 'Emergency',
 	[AlertSeverity.CRITICAL]: 'Critical',
 	[AlertSeverity.WARNING]: 'Warning',
 	[AlertSeverity.INFO]: 'Info',

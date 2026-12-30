@@ -28,6 +28,14 @@ export const VolumeAreaChart = ({ data, granularity }: VolumeAreaChartProps) => 
 				<Tooltip contentStyle={tooltipStyle} />
 				<Area
 					type="monotone"
+					dataKey="emergency"
+					stackId="v"
+					stroke={SEVERITY_COLORS.emergency}
+					fill={SEVERITY_COLORS.emergency}
+					fillOpacity={0.7}
+				/>
+				<Area
+					type="monotone"
 					dataKey="critical"
 					stackId="v"
 					stroke={SEVERITY_COLORS.critical}

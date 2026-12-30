@@ -100,7 +100,7 @@ describe('sanitizeFilters (the AI feature keeps dropping silently)', () => {
 	test('the vocabulary carries the fixed values and skips alertName', () => {
 		const vocabulary = buildVocabulary(facets);
 		expect(vocabulary.status).toEqual(['Firing', 'Muted', 'Silenced', 'Resolved']);
-		expect(vocabulary.severity).toEqual(['Critical', 'Warning', 'Info']);
+		expect(vocabulary.severity).toEqual(['Emergency', 'Critical', 'Warning', 'Info']);
 		expect(vocabulary['tagKey:env']).toEqual(['prod', 'staging']);
 		expect(vocabulary.alertName).toBeUndefined();
 	});
@@ -111,7 +111,7 @@ describe('knownFilterValues', () => {
 
 	test('a field with static values only returns the static enum', () => {
 		expect(knownFilterValues('status', emptyFacets)).toEqual(['Firing', 'Muted', 'Silenced', 'Resolved']);
-		expect(knownFilterValues('severity', emptyFacets)).toEqual(['Critical', 'Warning', 'Info']);
+		expect(knownFilterValues('severity', emptyFacets)).toEqual(['Emergency', 'Critical', 'Warning', 'Info']);
 	});
 
 	test('a field whose values come only from facets returns the facet values', () => {
@@ -126,7 +126,13 @@ describe('knownFilterValues', () => {
 		};
 		// Static values come first in enum order, duplicates are dropped, and the
 		// facet-only Custom value is retained after them.
-		expect(knownFilterValues('severity', severityFacets)).toEqual(['Critical', 'Warning', 'Info', 'Custom']);
+		expect(knownFilterValues('severity', severityFacets)).toEqual([
+			'Emergency',
+			'Critical',
+			'Warning',
+			'Info',
+			'Custom',
+		]);
 		expect(knownFilterValues('status', facets)).toEqual(['Firing', 'Muted', 'Silenced', 'Resolved']);
 	});
 

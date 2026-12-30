@@ -19,7 +19,7 @@ import { TAG_KEY_COLUMN_PREFIX, getTagKeyColumnId, isTagKeyColumn } from './aler
 // validates against the live vocabulary only.
 export const STATIC_FIELD_VALUES: Record<string, string[]> = {
 	status: ['Firing', 'Muted', 'Silenced', 'Resolved'],
-	severity: ['Critical', 'Warning', 'Info'],
+	severity: ['Emergency', 'Critical', 'Warning', 'Info'],
 };
 
 // Values a field accepts right now: the static enum plus whatever the facets carry.

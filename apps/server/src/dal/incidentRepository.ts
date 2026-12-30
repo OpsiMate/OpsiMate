@@ -50,9 +50,10 @@ export interface MembershipTransition {
 // Worst-first; members carry free-text severity in theory, so anything unrecognized
 // ranks below the known three and never masks a real critical.
 const SEVERITY_RANK: Record<string, number> = {
-	[AlertSeverity.CRITICAL]: 0,
-	[AlertSeverity.WARNING]: 1,
-	[AlertSeverity.INFO]: 2,
+	[AlertSeverity.EMERGENCY]: 0,
+	[AlertSeverity.CRITICAL]: 1,
+	[AlertSeverity.WARNING]: 2,
+	[AlertSeverity.INFO]: 3,
 };
 
 const worstSeverity = (severities: string | null): AlertSeverity | null => {

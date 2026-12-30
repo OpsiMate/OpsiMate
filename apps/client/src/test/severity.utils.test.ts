@@ -36,6 +36,7 @@ describe('getAlertSeverity', () => {
 
 describe('severity display helpers', () => {
 	test('ranks critical above warning above info', () => {
+		expect(SEVERITY_RANK[AlertSeverity.EMERGENCY]).toBeGreaterThan(SEVERITY_RANK[AlertSeverity.CRITICAL]);
 		expect(SEVERITY_RANK[AlertSeverity.CRITICAL]).toBeGreaterThan(SEVERITY_RANK[AlertSeverity.WARNING]);
 		expect(SEVERITY_RANK[AlertSeverity.WARNING]).toBeGreaterThan(SEVERITY_RANK[AlertSeverity.INFO]);
 	});

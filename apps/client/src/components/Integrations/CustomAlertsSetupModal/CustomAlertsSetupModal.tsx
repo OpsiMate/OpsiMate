@@ -206,8 +206,8 @@ export const CustomAlertsSetupModal = ({ open, onOpenChange }: CustomAlertsSetup
 												<span className="text-muted-foreground">No</span>
 											</td>
 											<td className="p-3 text-muted-foreground">
-												critical / warning / info (free-form synonyms accepted — P1, error,
-												disaster, ...); defaults to warning
+												emergency / critical / warning / info (free-form synonyms accepted — P1,
+												error, disaster, ...); defaults to warning
 											</td>
 										</tr>
 										<tr>
