@@ -40,7 +40,14 @@ import { pluralize } from '@/lib/text';
 import { getCurrentUser } from '@/lib/auth';
 import { isPlaygroundMode } from '@/lib/playground';
 import { cn } from '@/lib/utils';
-import { AiFilterResult, Alert, AUTO_FIX_RESOLVE_REFUSED, isAutoFixed, IncidentSummary } from '@OpsiMate/shared';
+import {
+	AiFilterResult,
+	Alert,
+	RED_STATE_EXPRESSION,
+	AUTO_FIX_RESOLVE_REFUSED,
+	isAutoFixed,
+	IncidentSummary,
+} from '@OpsiMate/shared';
 import {
 	Bell,
 	BellOff,
@@ -181,20 +188,6 @@ const Alerts = () => {
 		setInitialState,
 	} = useDashboard();
 
-	// A deep link can set the advanced filter: /alerts?expression=… (the red-state banner's
-	// Open button uses it). Applied once, then removed from the URL so a reload or a
-	// shared link does not keep re-applying it over what the person changed since.
-	const [searchParams, setSearchParams] = useSearchParams();
-	const linkedExpression = searchParams.get('expression');
-	useEffect(() => {
-		if (linkedExpression === null) return;
-		if (linkedExpression.trim() !== '') updateDashboardField('expression', linkedExpression.trim());
-		const next = new URLSearchParams(searchParams);
-		next.delete('expression');
-		setSearchParams(next, { replace: true });
-		// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [linkedExpression]);
-
 	// The Resolved and All VIEWS run with the status filter suspended — not deleted
 	// (see the view notes below). The SERVER query always uses the suspended record:
 	// it's the superset of all three views, so one active query serves them all and the
@@ -219,6 +212,35 @@ const Alerts = () => {
 	// every matching alert (filtered/searched/time-bounded), which the client groups
 	// exactly as it always did. Flat views keep the page limit and infinite-scroll.
 	const [activeTab, setActiveTab] = useState<AlertTab>(AlertTab.Active);
+
+	// Deep links. `?expression=…` sets the advanced filter on top of the current view.
+	// `?view=emergency` (the red-state banner's Open button) must show every firing
+	// emergency whatever the person was looking at, so it also selects the Active view
+	// and clears the filters, the search and the time window that would otherwise hide
+	// them; the draft's other settings (columns, grouping) stay, and the view notice
+	// offers to undo the filter change. Applied once, then removed from the URL so a
+	// reload or a shared link does not keep re-applying it over later changes.
+	const [searchParams, setSearchParams] = useSearchParams();
+	const linkedExpression = searchParams.get('expression');
+	const linkedView = searchParams.get('view');
+	useEffect(() => {
+		if (linkedExpression === null && linkedView === null) return;
+		if (linkedView === 'emergency') {
+			setActiveTab(AlertTab.Active);
+			handleSelectAlerts([]);
+			updateDashboardField('filters', {});
+			updateDashboardField('query', '');
+			updateDashboardField('timeRange', { from: null, to: null, preset: null });
+			updateDashboardField('expression', RED_STATE_EXPRESSION);
+		} else if (linkedExpression !== null && linkedExpression.trim() !== '') {
+			updateDashboardField('expression', linkedExpression.trim());
+		}
+		const next = new URLSearchParams(searchParams);
+		next.delete('expression');
+		next.delete('view');
+		setSearchParams(next, { replace: true });
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, [linkedExpression, linkedView]);
 
 	const isGrouping = dashboardState.groupBy.length > 0;
 

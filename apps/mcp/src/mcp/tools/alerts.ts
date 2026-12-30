@@ -156,8 +156,8 @@ export const registerAlertTools = (server: McpServer, deps: McpDeps): void => {
 			description:
 				'Every filterable field with the values alerts currently carry (most common first), including one ' +
 				'"tagKey:<key>" field per tag key — the vocabulary for the `filters` argument of search_alerts and ' +
-				'get_alert_analytics. Fixed values (status: Firing, Silenced, Muted, Resolved; severity: Critical, ' +
-				'Warning, Info) are listed even when no alert has them right now.',
+				'get_alert_analytics. Fixed values (status: Firing, Silenced, Muted, Resolved; severity: Emergency, ' +
+				'Critical, Warning, Info) are listed even when no alert has them right now.',
 			inputSchema: z.object({
 				include: includeInputSchema.default('all'),
 				maxValuesPerField: z

@@ -17,9 +17,11 @@ export const SeveritySetupNote = ({ children }: SeveritySetupNoteProps) => (
 		</h4>
 		<div className="text-sm text-muted-foreground space-y-1">{children}</div>
 		<p className="text-xs text-muted-foreground">
-			Allowed values: <code>critical</code>, <code>warning</code>, <code>info</code>. Common synonyms (
-			<code>P1</code>, <code>error</code>, <code>high</code>, <code>disaster</code>, <code>low</code>, …) are
-			mapped automatically. Alerts without a recognized severity default to <code>warning</code>.
+			Allowed values: <code>emergency</code>, <code>critical</code>, <code>warning</code>, <code>info</code>.
+			Common synonyms (<code>P1</code>, <code>error</code>, <code>high</code>, <code>disaster</code>,{' '}
+			<code>low</code>, …) are mapped automatically; only <code>emergency</code>, <code>fatal</code>,{' '}
+			<code>p0</code> and <code>sev0</code> reach emergency, which puts the whole app in a red state while the
+			alert fires. Alerts without a recognized severity default to <code>warning</code>.
 		</p>
 	</div>
 );

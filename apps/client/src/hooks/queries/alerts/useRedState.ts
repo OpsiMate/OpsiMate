@@ -18,5 +18,8 @@ export const useRedState = () =>
 		},
 		staleTime: 4 * 1000,
 		refetchInterval: ACTIVE_ALERTS_POLL_MS,
+		// The tab title and favicon are for the person who is NOT looking at this tab, so
+		// the poll must keep going while it is hidden (react-query pauses it by default).
+		refetchIntervalInBackground: true,
 		placeholderData: keepPreviousData,
 	});

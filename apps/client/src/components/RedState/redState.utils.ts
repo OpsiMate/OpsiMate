@@ -8,21 +8,53 @@ import { ROUTES } from '@/lib/routes';
 export const RED_STATE_COLLAPSED_UNTIL_KEY = 'opsimate-red-state-collapsed-until';
 export const RED_STATE_COLLAPSE_MS = 30 * 60 * 1000;
 
-// The alerts page with the advanced filter set to the emergency alerts.
+// The alerts page in its emergency view: Active, no filters, no search, all time, and
+// the advanced filter set to the emergency alerts — so every firing one is shown
+// whatever the person was looking at (see the deep-link handling in Alerts.tsx).
+export const RED_STATE_VIEW_PARAM = 'emergency';
 export const redStateAlertsHref = (): string =>
-	`${ROUTES.alerts}?${new URLSearchParams({ expression: RED_STATE_EXPRESSION }).toString()}`;
+	`${ROUTES.alerts}?${new URLSearchParams({ view: RED_STATE_VIEW_PARAM }).toString()}`;
+// Re-exported so the banner's tests can assert what the view applies.
+export { RED_STATE_EXPRESSION };
 
+// The collapse deadline lives in localStorage so it survives a reload, with an
+// in-memory copy so a storage that refuses writes (quota, private mode) still collapses
+// for this page's lifetime.
+let collapsedUntilMemory: number | null = null;
 export const isRedStateCollapsed = (now = Date.now()): boolean => {
-	const until = localStorage.getItem(RED_STATE_COLLAPSED_UNTIL_KEY);
-	return until !== null && Date.parse(until) > now;
+	if (collapsedUntilMemory !== null && collapsedUntilMemory > now) return true;
+	try {
+		const until = localStorage.getItem(RED_STATE_COLLAPSED_UNTIL_KEY);
+		return until !== null && Date.parse(until) > now;
+	} catch {
+		return false;
+	}
 };
 
 export const collapseRedState = (now = Date.now()): void => {
-	localStorage.setItem(RED_STATE_COLLAPSED_UNTIL_KEY, new Date(now + RED_STATE_COLLAPSE_MS).toISOString());
+	const until = now + RED_STATE_COLLAPSE_MS;
+	collapsedUntilMemory = until;
+	try {
+		localStorage.setItem(RED_STATE_COLLAPSED_UNTIL_KEY, new Date(until).toISOString());
+	} catch {
+		// Kept in memory only.
+	}
 };
 
 export const expandRedState = (): void => {
-	localStorage.removeItem(RED_STATE_COLLAPSED_UNTIL_KEY);
+	collapsedUntilMemory = null;
+	try {
+		localStorage.removeItem(RED_STATE_COLLAPSED_UNTIL_KEY);
+	} catch {
+		// Nothing stored to remove.
+	}
+};
+
+// "for 12 minutes" / "for 3 hours" / "started just now" — how long the first emergency
+// has been going, as the banner says it.
+export const redStateSince = (since: string, now = Date.now()): string => {
+	const duration = redStateDuration(since, now);
+	return duration === 'just now' ? 'started just now' : `for ${duration}`;
 };
 
 // "12 minutes" / "3 hours" / "2 days" since the first emergency started.

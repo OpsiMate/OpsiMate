@@ -8,6 +8,7 @@ import {
 	isRedStateCollapsed,
 	redStateAlertsHref,
 	redStateDuration,
+	redStateSince,
 	RED_STATE_COLLAPSED_UNTIL_KEY,
 } from '@/components/RedState/redState.utils';
 
@@ -19,8 +20,24 @@ describe('red state helpers', () => {
 		localStorage.removeItem(RED_STATE_COLLAPSED_UNTIL_KEY);
 	});
 
-	test('the Open link lands on the alerts page with the emergency expression', () => {
-		expect(redStateAlertsHref()).toBe('/alerts?expression=severity+%3D+%22emergency%22');
+	test('the Open link lands on the alerts page in its emergency view', () => {
+		expect(redStateAlertsHref()).toBe('/alerts?view=emergency');
+	});
+
+	test('a storage that refuses writes still collapses for this page', () => {
+		const setItem = Storage.prototype.setItem;
+		Storage.prototype.setItem = () => {
+			throw new DOMException('quota', 'QuotaExceededError');
+		};
+		try {
+			const now = Date.parse('2026-12-30T10:00:00Z');
+			expect(() => collapseRedState(now)).not.toThrow();
+			expect(isRedStateCollapsed(now + 60_000)).toBe(true);
+			expandRedState();
+			expect(isRedStateCollapsed(now + 60_000)).toBe(false);
+		} finally {
+			Storage.prototype.setItem = setItem;
+		}
 	});
 
 	test('collapsing lasts half an hour, expanding ends it', () => {
@@ -40,6 +57,8 @@ describe('red state helpers', () => {
 		expect(redStateDuration('2026-12-30T09:48:00Z', now)).toBe('12 minutes');
 		expect(redStateDuration('2026-12-30T07:00:00Z', now)).toBe('3 hours');
 		expect(redStateDuration('2026-12-27T10:00:00Z', now)).toBe('3 days');
+		expect(redStateSince('2026-12-30T09:59:50Z', now)).toBe('started just now');
+		expect(redStateSince('2026-12-30T09:48:00Z', now)).toBe('for 12 minutes');
 	});
 
 	test('the tab title gets the prefix while active and comes back afterwards', () => {

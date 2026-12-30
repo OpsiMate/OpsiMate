@@ -9,7 +9,7 @@ import {
 	expandRedState,
 	isRedStateCollapsed,
 	redStateAlertsHref,
-	redStateDuration,
+	redStateSince,
 } from './redState.utils';
 
 interface RedStateBannerProps {
@@ -22,15 +22,22 @@ interface RedStateBannerProps {
 // acknowledged it keeps its screen. Also shown in full-screen mode.
 export const RedStateBanner = ({ state }: RedStateBannerProps) => {
 	const [collapsed, setCollapsed] = useState(() => isRedStateCollapsed());
-	// A collapse expires on its own; re-check each minute so the band comes back.
+	// A clock that ticks each minute: it re-checks whether a collapse has expired so the
+	// band comes back on its own, and keeps "for 12 minutes" current while the state is
+	// unchanged (the poll answers with equal data, which alone would not re-render).
+	const [now, setNow] = useState(() => Date.now());
 	useEffect(() => {
-		const id = window.setInterval(() => setCollapsed(isRedStateCollapsed()), 60_000);
+		const id = window.setInterval(() => {
+			const tick = Date.now();
+			setNow(tick);
+			setCollapsed(isRedStateCollapsed(tick));
+		}, 60_000);
 		return () => window.clearInterval(id);
 	}, []);
 
 	const names = state.alerts.map((alert) => alert.alertName);
 	const more = state.count - names.length;
-	const duration = state.since ? redStateDuration(state.since) : null;
+	const duration = state.since ? redStateSince(state.since, now) : null;
 
 	if (collapsed) {
 		return (
@@ -42,7 +49,7 @@ export const RedStateBanner = ({ state }: RedStateBannerProps) => {
 				<span className="flex items-center gap-2">
 					<Siren className="h-3.5 w-3.5 animate-pulse" aria-hidden />
 					EMERGENCY · {state.count} {state.count === 1 ? 'alert' : 'alerts'} firing
-					{duration && <span className="font-normal opacity-90">for {duration}</span>}
+					{duration && <span className="font-normal opacity-90">{duration}</span>}
 				</span>
 				<span className="flex items-center gap-2">
 					<Button asChild size="sm" variant="secondary" className="h-6 px-2 text-xs">
@@ -78,7 +85,7 @@ export const RedStateBanner = ({ state }: RedStateBannerProps) => {
 					<div className="text-base font-bold uppercase tracking-wide">
 						Emergency · {state.count} {state.count === 1 ? 'alert' : 'alerts'} firing
 						{duration && (
-							<span className="ml-2 text-sm font-medium normal-case opacity-90">for {duration}</span>
+							<span className="ml-2 text-sm font-medium normal-case opacity-90">{duration}</span>
 						)}
 					</div>
 					<div className="truncate text-sm opacity-95" title={names.join(', ')}>

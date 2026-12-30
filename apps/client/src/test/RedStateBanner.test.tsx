@@ -1,8 +1,8 @@
 import { RedStateBanner } from '@/components/RedState';
 import { RED_STATE_COLLAPSED_UNTIL_KEY } from '@/components/RedState/redState.utils';
 import { AlertRedState } from '@OpsiMate/shared';
-import { afterEach, describe, expect, test } from 'vitest';
-import { fireEvent, render, screen } from './test-utils';
+import { afterEach, describe, expect, test, vi } from 'vitest';
+import { act, cleanup, fireEvent, render, screen } from './test-utils';
 
 const state: AlertRedState = {
 	active: true,
@@ -24,10 +24,7 @@ describe('RedStateBanner', () => {
 		const banner = screen.getByRole('alert');
 		expect(banner).toHaveTextContent('Emergency · 3 alerts firing');
 		expect(banner).toHaveTextContent('Checkout API down · Payments DB fatal · +1 more');
-		expect(screen.getByRole('link', { name: 'Open the alerts' })).toHaveAttribute(
-			'href',
-			'/alerts?expression=severity+%3D+%22emergency%22'
-		);
+		expect(screen.getByRole('link', { name: 'Open the alerts' })).toHaveAttribute('href', '/alerts?view=emergency');
 		expect(screen.queryByRole('button', { name: /dismiss|close/i })).not.toBeInTheDocument();
 	});
 
@@ -43,6 +40,26 @@ describe('RedStateBanner', () => {
 		fireEvent.click(screen.getByRole('button', { name: 'Expand the emergency banner' }));
 		expect(screen.getByRole('alert')).toHaveTextContent('Checkout API down');
 		expect(localStorage.getItem(RED_STATE_COLLAPSED_UNTIL_KEY)).toBeNull();
+	});
+
+	test('says how long it has been going, and keeps that current without new data', () => {
+		vi.useFakeTimers();
+		try {
+			vi.setSystemTime(Date.parse('2026-12-30T09:10:00Z'));
+			render(<RedStateBanner state={state} />);
+			expect(screen.getByRole('alert')).toHaveTextContent('for 10 minutes');
+			act(() => {
+				vi.advanceTimersByTime(10 * 60_000);
+			});
+			expect(screen.getByRole('alert')).toHaveTextContent('for 20 minutes');
+			cleanup();
+			vi.setSystemTime(Date.parse('2026-12-30T09:00:20Z'));
+			render(<RedStateBanner state={state} />);
+			expect(screen.getByRole('alert')).toHaveTextContent('started just now');
+			expect(screen.getByRole('alert')).not.toHaveTextContent('for started');
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 
 	test('starts collapsed when a collapse is still in force', () => {
