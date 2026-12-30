@@ -51,6 +51,7 @@ import {
 	AlertCallbackTestResult,
 	AlertCallbackWithSecret,
 	ViewerFormatting,
+	AlertRedState,
 } from '@OpsiMate/shared';
 import { isPlaygroundMode } from './playground';
 import { ROUTES } from './routes';
@@ -427,6 +428,11 @@ export const alertsApi = {
 	},
 
 	// Faceted sidebar counts + tag keys over the raw dataset, computed server-side.
+	// Whether an emergency alert is firing (the app-wide red state).
+	async getRedState(): Promise<ApiResponse<AlertRedState>> {
+		return await apiRequest<AlertRedState>('/alerts/red-state');
+	},
+
 	async getAlertFacets(
 		filters: Record<string, string[]>,
 		options?: AlertFacetsOptions

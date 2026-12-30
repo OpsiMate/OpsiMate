@@ -388,6 +388,7 @@ const createAuditLogs = (): AuditLog[] => {
 // tags here. This powers the filter facets, the labels popover, tag-based dashboards, and
 // enrichment/action label matching in the playground.
 const TAG_SEVERITY = ['critical', 'warning', 'info'];
+const EMERGENCY_ALERT_INDEX = 24;
 const TAG_SERVICE = ['api-gateway', 'postgres', 'redis', 'elasticsearch', 'kafka', 'nginx'];
 const TAG_ENVIRONMENT = ['production', 'production', 'staging'];
 const TAG_TEAM = ['platform', 'data', 'frontend', 'sre'];
@@ -397,14 +398,28 @@ const seedAlerts = () => {
 	return alerts.map((alert, idx) => {
 		// Every fifth alert has no owning team — the field defaults to none.
 		const team = idx % 5 === 0 ? null : TAG_TEAM[idx % TAG_TEAM.length];
+		// One firing emergency, so the playground shows the red state; silence or resolve
+		// it to see the app return to normal.
+		const emergency = idx === EMERGENCY_ALERT_INDEX;
+		const severityTag = emergency ? 'emergency' : TAG_SEVERITY[idx % TAG_SEVERITY.length];
 		return {
 			...alert,
+			...(emergency
+				? {
+						alertName: 'Checkout API down — all regions',
+						status: AlertStatus.FIRING,
+						isSilenced: false,
+						// Started a few minutes ago, so it sits inside the default "Today" window.
+						startsAt: new Date(Date.now() - 7 * 60_000).toISOString(),
+						updatedAt: new Date(Date.now() - 60_000).toISOString(),
+					}
+				: {}),
 			// First-class severity mirrors production ingestion (derived from the severity tag).
-			severity: normalizeAlertSeverity(TAG_SEVERITY[idx % TAG_SEVERITY.length]),
+			severity: normalizeAlertSeverity(severityTag),
 			// First-class team mirrors production ingestion (derived from the team tag).
 			team,
 			tags: {
-				severity: TAG_SEVERITY[idx % TAG_SEVERITY.length],
+				severity: severityTag,
 				service: TAG_SERVICE[idx % TAG_SERVICE.length],
 				environment: TAG_ENVIRONMENT[idx % TAG_ENVIRONMENT.length],
 				...(team ? { team } : {}),

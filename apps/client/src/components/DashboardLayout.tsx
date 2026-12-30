@@ -1,5 +1,7 @@
 import { LeftSidebar } from '@/components/LeftSidebar';
+import { RedStateBanner, useRedStateChrome } from '@/components/RedState';
 import { PlaygroundBanner } from '@/components/shared';
+import { useRedState } from '@/hooks/queries/alerts';
 import { Button } from '@/components/ui/button';
 import { isPlaygroundMode } from '@/lib/playground';
 import { cn } from '@/lib/utils';
@@ -21,6 +23,11 @@ export const DashboardLayout = ({ children, fullScreen = false }: DashboardLayou
 	);
 	const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
 	const showPlaygroundBanner = isPlaygroundMode();
+	// The red state (an emergency alert is firing) is shown on every page, full screen
+	// included: the band at the top, a frame around the viewport and the tab's title.
+	const { data: redState } = useRedState();
+	const redStateActive = redState?.active === true;
+	useRedStateChrome(redState);
 
 	useEffect(() => {
 		localStorage.setItem(SIDEBAR_COLLAPSED_STORAGE_KEY, String(isSidebarCollapsed));
@@ -44,6 +51,14 @@ export const DashboardLayout = ({ children, fullScreen = false }: DashboardLayou
 		// that keep every sibling's position, so the page content (`children`) stays mounted
 		// across a toggle and keeps its state — an unsent comment, the open details tab.
 		<div className="flex flex-col h-screen">
+			{redStateActive && redState && <RedStateBanner state={redState} />}
+			{redStateActive && (
+				<div
+					aria-hidden
+					data-testid="red-state-frame"
+					className="pointer-events-none fixed inset-0 z-[60] shadow-[inset_0_0_0_6px_rgb(185,28,28)]"
+				/>
+			)}
 			{!fullScreen && showPlaygroundBanner && <PlaygroundBanner />}
 			{/* Mobile Header */}
 			{!fullScreen && (

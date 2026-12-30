@@ -1,6 +1,14 @@
 import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { DashboardLayout } from '@/components/DashboardLayout';
+import { AlertRedState } from '@OpsiMate/shared';
+
+// The red state comes from one polled query; the layout tests drive it directly.
+const redState: { current: AlertRedState | undefined } = { current: undefined };
+vi.mock('@/hooks/queries/alerts', async (importOriginal) => {
+	const actual = await importOriginal<typeof import('@/hooks/queries/alerts')>();
+	return { ...actual, useRedState: () => ({ data: redState.current }) };
+});
 import { fireEvent, render, screen } from './test-utils';
 
 // Stands in for the alerts page: local state that must survive a full-screen toggle.
@@ -111,5 +119,47 @@ describe('DashboardLayout sidebar preference', () => {
 		fireEvent.click(screen.getByRole('button', { name: 'Expand sidebar' }));
 		expect(screen.getByRole('button', { name: 'Collapse sidebar' })).toBeInTheDocument();
 		expect(localStorage.getItem('sidebarCollapsed')).toBe('false');
+	});
+});
+
+describe('DashboardLayout red state', () => {
+	const firing: AlertRedState = {
+		active: true,
+		count: 1,
+		alerts: [{ id: 'a', alertName: 'Checkout API down', startsAt: '2026-12-30T09:00:00Z' }],
+		since: '2026-12-30T09:00:00Z',
+	};
+
+	afterEach(() => {
+		redState.current = undefined;
+	});
+
+	test('shows nothing extra while no emergency is firing', () => {
+		redState.current = { active: false, count: 0, alerts: [], since: null };
+		render(
+			<DashboardLayout>
+				<div>page</div>
+			</DashboardLayout>
+		);
+		expect(screen.queryByTestId('red-state-banner')).not.toBeInTheDocument();
+		expect(screen.queryByTestId('red-state-frame')).not.toBeInTheDocument();
+	});
+
+	test('shows the banner and the frame, in full screen too', () => {
+		redState.current = firing;
+		const { rerender } = render(
+			<DashboardLayout>
+				<div>page</div>
+			</DashboardLayout>
+		);
+		expect(screen.getByTestId('red-state-banner')).toHaveTextContent('Checkout API down');
+		expect(screen.getByTestId('red-state-frame')).toBeInTheDocument();
+		rerender(
+			<DashboardLayout fullScreen>
+				<div>page</div>
+			</DashboardLayout>
+		);
+		expect(screen.getByTestId('red-state-banner')).toBeInTheDocument();
+		expect(screen.getByTestId('red-state-frame')).toBeInTheDocument();
 	});
 });

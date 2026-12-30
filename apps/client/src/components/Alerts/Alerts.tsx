@@ -1,3 +1,4 @@
+import { useSearchParams } from 'react-router-dom';
 import { DashboardLayout } from '@/components/DashboardLayout';
 import { FilterSidebar } from '@/components/shared';
 import { Button } from '@/components/ui/button';
@@ -179,6 +180,20 @@ const Alerts = () => {
 		setPendingNavigation,
 		setInitialState,
 	} = useDashboard();
+
+	// A deep link can set the advanced filter: /alerts?expression=… (the red-state banner's
+	// Open button uses it). Applied once, then removed from the URL so a reload or a
+	// shared link does not keep re-applying it over what the person changed since.
+	const [searchParams, setSearchParams] = useSearchParams();
+	const linkedExpression = searchParams.get('expression');
+	useEffect(() => {
+		if (linkedExpression === null) return;
+		if (linkedExpression.trim() !== '') updateDashboardField('expression', linkedExpression.trim());
+		const next = new URLSearchParams(searchParams);
+		next.delete('expression');
+		setSearchParams(next, { replace: true });
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, [linkedExpression]);
 
 	// The Resolved and All VIEWS run with the status filter suspended — not deleted
 	// (see the view notes below). The SERVER query always uses the suspended record:
