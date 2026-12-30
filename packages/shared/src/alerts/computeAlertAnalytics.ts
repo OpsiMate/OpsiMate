@@ -104,7 +104,7 @@ const HOURLY_MAX_SPAN_MS = 48 * HOUR_MS;
 const TOP_NAMES = 10;
 const TOP_TAGS = 12;
 
-const SEVERITY_RANK: Record<string, number> = { critical: 0, warning: 1, info: 2 };
+const SEVERITY_RANK: Record<string, number> = { emergency: 0, critical: 1, warning: 2, info: 3 };
 
 const percentile = (sorted: number[], p: number): number | null => {
 	if (sorted.length === 0) return null;
@@ -269,7 +269,7 @@ export const computeAlertAnalytics = (inputs: AnalyticsInputs): AlertAnalytics =
 	const seedBucket = (key: string): DayVolumePoint => {
 		let point = dayPoints.get(key);
 		if (!point) {
-			point = { date: key, critical: 0, warning: 0, info: 0, total: 0, resolved: 0 };
+			point = { date: key, emergency: 0, critical: 0, warning: 0, info: 0, total: 0, resolved: 0 };
 			dayPoints.set(key, point);
 		}
 		return point;
@@ -296,7 +296,8 @@ export const computeAlertAnalytics = (inputs: AnalyticsInputs): AlertAnalytics =
 		const m = meta.get(episode.alertId);
 		const severity = m?.severity ?? 'warning';
 		const point = seedBucket(local.bucket(episode.startMs));
-		if (severity === 'critical') point.critical += 1;
+		if (severity === 'emergency') point.emergency += 1;
+		else if (severity === 'critical') point.critical += 1;
 		else if (severity === 'info') point.info += 1;
 		else point.warning += 1;
 		point.total += 1;

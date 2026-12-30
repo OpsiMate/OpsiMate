@@ -1,5 +1,6 @@
 export { useAlerts } from './useAlerts';
 export { useAlertFacets } from './useAlertFacets';
+export { useRedState } from './useRedState';
 export { useAlertGroupSummaries } from './useAlertGroupSummaries';
 export { useAlertMatchCount } from './useAlertMatchCount';
 export { useBulkAlertAction } from './useBulkAlertAction';

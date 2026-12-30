@@ -1,3 +1,4 @@
+import { useRedState } from '@/hooks/queries/alerts';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { BarChart3, Bell, BellOff, LayoutDashboard, PhoneCall, Puzzle, Settings, Sparkles, Zap } from 'lucide-react';
@@ -17,6 +18,9 @@ interface LeftSidebarProps {
 }
 
 export const LeftSidebar = ({ collapsed }: LeftSidebarProps) => {
+	// Shares the layout's red-state query (react-query dedupes it): the logo wears a red ring
+	// while an emergency alert is firing.
+	const { data: redState } = useRedState();
 	const location = useLocation();
 	const isAlertsActive = ALERTS_PATHS.includes(location.pathname as (typeof ALERTS_PATHS)[number]);
 	const showIntegrations = isEditor();
@@ -36,7 +40,14 @@ export const LeftSidebar = ({ collapsed }: LeftSidebarProps) => {
 				)}
 			>
 				<div className="flex items-center">
-					<div className="relative w-11 h-11 shrink-0 transition-all duration-200 hover:drop-shadow-lg hover:scale-110">
+					<div
+						className={cn(
+							'relative w-11 h-11 shrink-0 transition-all duration-200 hover:drop-shadow-lg hover:scale-110',
+							redState?.active &&
+								'rounded-full ring-4 ring-red-700 ring-offset-2 ring-offset-background animate-pulse'
+						)}
+						title={redState?.active ? 'Emergency alert firing' : undefined}
+					>
 						<AppIcon className="w-full h-full text-primary" />
 					</div>
 					<div className={cn('ml-3', collapsed && 'sr-only')}>

@@ -170,8 +170,8 @@ export const UptimeKumaSetupModal = ({ open, onOpenChange }: UptimeKumaSetupModa
 					<SeveritySetupNote>
 						<p>
 							Add a tag named <code>severity</code> to the monitor (
-							<strong>Edit monitor &rarr; Tags</strong>) with the value <code>critical</code>,{' '}
-							<code>warning</code> or <code>info</code>.
+							<strong>Edit monitor &rarr; Tags</strong>) with the value <code>emergency</code>,{' '}
+							<code>critical</code>, <code>warning</code> or <code>info</code>.
 						</p>
 					</SeveritySetupNote>
 

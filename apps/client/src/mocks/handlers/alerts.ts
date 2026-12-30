@@ -5,6 +5,7 @@ import {
 	applyAlertListQuery,
 	computeAlertAnalytics,
 	computeAlertFacets,
+	computeAlertRedState,
 } from '@OpsiMate/shared';
 import { http, HttpResponse } from 'msw';
 import { playgroundState } from '../state';
@@ -67,6 +68,15 @@ export const alertHandlers = [
 
 	http.get(`${API_BASE}/alerts/resolved/groups`, ({ request }) =>
 		mockGroupSummaries(request, playgroundState.resolvedAlerts.map(withLastComment))
+	),
+
+	// The app-wide red state, over the same alerts the list shows (enrichments applied,
+	// since a rule can promote an alert to emergency).
+	http.get(`${API_BASE}/alerts/red-state`, () =>
+		HttpResponse.json({
+			success: true,
+			data: computeAlertRedState(playgroundState.alerts.map(withAppliedEnrichments)),
+		})
 	),
 
 	http.get(`${API_BASE}/alerts/facets`, ({ request }) => {

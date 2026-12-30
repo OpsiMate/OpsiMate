@@ -87,6 +87,30 @@ export const alertRoutes: ApiRouteDoc[] = [
 	},
 	{
 		method: 'get',
+		path: '/api/v1/alerts/red-state',
+		tag: 'Alerts',
+		summary: 'Red state',
+		description:
+			'Whether an **emergency** alert is firing right now (not silenced, not muted by a policy). While `active`, ' +
+			'the UI shows an app-wide red state. Lists the earliest few such alerts and when the first one started.',
+		auth: 'user',
+		responses: {
+			200: {
+				description: 'OK',
+				schema: okEnvelope(
+					z.object({
+						active: z.boolean(),
+						count: z.number().int(),
+						alerts: z.array(z.object({ id: z.string(), alertName: z.string(), startsAt: z.string() })),
+						since: z.string().nullable(),
+					})
+				),
+			},
+			401: errors.unauthorized,
+		},
+	},
+	{
+		method: 'get',
 		path: '/api/v1/alerts/:alertId',
 		tag: 'Alerts',
 		summary: 'Get one alert',

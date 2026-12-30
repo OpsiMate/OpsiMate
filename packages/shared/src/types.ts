@@ -86,8 +86,13 @@ export enum AlertStatus {
 }
 
 // Fixed severity scale. Integrations send free-form values (Zabbix "Disaster", Datadog
-// "error", …) which are normalized onto this scale at ingestion time.
+// "error", …) which are normalized onto this scale at ingestion time. EMERGENCY sits
+// above critical and is reserved for "the service is down" alerts: while one is firing
+// the whole app shows a red state (see the red-state endpoint and banner), so only the
+// explicit words below reach it — an integration's ordinary top level (Zabbix Disaster,
+// P1) stays critical, and a team promotes what it wants with an enrichment rule.
 export enum AlertSeverity {
+	EMERGENCY = 'emergency',
 	CRITICAL = 'critical',
 	WARNING = 'warning',
 	INFO = 'info',
@@ -97,11 +102,13 @@ export const DEFAULT_ALERT_SEVERITY = AlertSeverity.WARNING;
 
 // Synonyms seen across integrations, mapped case-insensitively onto the fixed scale.
 const SEVERITY_SYNONYMS: Record<string, AlertSeverity> = {
+	emergency: AlertSeverity.EMERGENCY,
+	fatal: AlertSeverity.EMERGENCY,
+	p0: AlertSeverity.EMERGENCY,
+	sev0: AlertSeverity.EMERGENCY,
 	critical: AlertSeverity.CRITICAL,
 	crit: AlertSeverity.CRITICAL,
 	disaster: AlertSeverity.CRITICAL,
-	emergency: AlertSeverity.CRITICAL,
-	fatal: AlertSeverity.CRITICAL,
 	error: AlertSeverity.CRITICAL,
 	high: AlertSeverity.CRITICAL,
 	p1: AlertSeverity.CRITICAL,
@@ -273,7 +280,7 @@ export interface IncidentSummary extends Incident {
 	// Active members that are silenced (a silenced alert is still firing at its source).
 	silencedCount: number;
 	resolvedCount: number;
-	// Worst severity across members (critical > warning > info); null for an incident
+	// Worst severity across members (emergency > critical > warning > info); null for an incident
 	// whose members all vanished (shouldn't persist — empty incidents dissolve).
 	worstSeverity: AlertSeverity | null;
 	// Earliest member startsAt and latest member updatedAt, ISO strings.

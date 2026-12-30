@@ -61,6 +61,7 @@ export const formatBucketTick = (value: string, granularity: BucketGranularity):
 // Severity palette shared by every chart on the page (CSS-var free: recharts needs
 // concrete colors, and these read correctly on both themes).
 export const SEVERITY_COLORS: Record<string, string> = {
+	emergency: '#991b1b',
 	critical: '#ef4444',
 	warning: '#f59e0b',
 	info: '#3b82f6',

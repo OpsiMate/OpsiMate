@@ -38,6 +38,7 @@ export interface DayVolumePoint {
 	// Bucket key in the requester's timezone: "YYYY-MM-DD" for day granularity, or
 	// "YYYY-MM-DD HH:00" for hour granularity. See AnalyticsRange.granularity.
 	date: string;
+	emergency: number;
 	critical: number;
 	warning: number;
 	info: number;

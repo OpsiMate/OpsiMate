@@ -58,6 +58,8 @@ import {
 	AlertListPage,
 	AlertListQuery,
 	AlertOwnerInfo,
+	AlertRedState,
+	computeAlertRedState,
 	applyAlertListQuery,
 	AlertFacetsWindow,
 	computeAlertFacets,
@@ -567,6 +569,18 @@ export class AlertBL {
 	async getOwners(): Promise<AlertOwnerInfo[]> {
 		return (await this.ownersSnapshot.get()).value;
 	}
+
+	// The red state (see shared/alerts/redState.ts): a scan of the active snapshot, which
+	// already carries silences and mute-policy marks. Polled by every open client, so it
+	// is memoised on the snapshot etag like the list queries.
+	async getRedState(): Promise<AlertRedState> {
+		const snapshot = await this.activeSnapshot.get();
+		if (this.redStateCache?.etag !== snapshot.etag) {
+			this.redStateCache = { etag: snapshot.etag, value: computeAlertRedState(snapshot.value) };
+		}
+		return this.redStateCache.value;
+	}
+	private redStateCache: { etag: string; value: AlertRedState } | null = null;
 
 	// Server-side execution of the client's own query engine over the cached snapshot:
 	// filter/search/sort/page semantics are the shared implementation, so a pushed-down

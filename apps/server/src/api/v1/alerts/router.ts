@@ -16,6 +16,8 @@ export default function createAlertRouter(
 	router.get('/facets', controller.getAlertFacets.bind(controller));
 	// Owner names for the owner ids alerts carry (what the facets already show as names)
 	router.get('/owners', controller.getAlertOwners.bind(controller));
+	// Whether an emergency alert is firing (the app-wide red state); polled by every client.
+	router.get('/red-state', controller.getRedState.bind(controller));
 	router.get('/analytics', controller.getAlertAnalytics.bind(controller));
 	router.get('/groups', controller.getAlertGroupSummaries.bind(controller));
 

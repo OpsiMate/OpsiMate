@@ -1,10 +1,11 @@
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
 import { AlertSeverity } from '@OpsiMate/shared';
-import { Info, OctagonAlert, TriangleAlert } from 'lucide-react';
+import { Info, OctagonAlert, Siren, TriangleAlert } from 'lucide-react';
 import { SEVERITY_LABELS, SEVERITY_TEXT_CLASSES } from '../utils/severity.utils';
 
 const SEVERITY_ICONS: Record<AlertSeverity, typeof Info> = {
+	[AlertSeverity.EMERGENCY]: Siren,
 	[AlertSeverity.CRITICAL]: OctagonAlert,
 	[AlertSeverity.WARNING]: TriangleAlert,
 	[AlertSeverity.INFO]: Info,

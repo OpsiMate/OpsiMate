@@ -135,7 +135,12 @@ describe('StatusBadge silencedUntil formatting and testid presence', () => {
 });
 
 describe('SeverityBadge', () => {
-	const severities: AlertSeverity[] = [AlertSeverity.CRITICAL, AlertSeverity.WARNING, AlertSeverity.INFO];
+	const severities: AlertSeverity[] = [
+		AlertSeverity.EMERGENCY,
+		AlertSeverity.CRITICAL,
+		AlertSeverity.WARNING,
+		AlertSeverity.INFO,
+	];
 
 	test.each(severities)('renders role="img" and aria-label for %s', (severity) => {
 		const expectedLabel = `Severity: ${SEVERITY_LABELS[severity]}`;
