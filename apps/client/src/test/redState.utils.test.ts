@@ -24,11 +24,14 @@ describe('red state helpers', () => {
 		expect(redStateAlertsHref()).toBe('/alerts?view=emergency');
 	});
 
-	test('a storage that refuses writes still collapses for this page', () => {
-		const setItem = Storage.prototype.setItem;
-		Storage.prototype.setItem = () => {
+	test('an unusable storage still collapses for this page, from memory', () => {
+		const { setItem, getItem, removeItem } = Storage.prototype;
+		const refuse = () => {
 			throw new DOMException('quota', 'QuotaExceededError');
 		};
+		Storage.prototype.setItem = refuse;
+		Storage.prototype.getItem = refuse;
+		Storage.prototype.removeItem = refuse;
 		try {
 			const now = Date.parse('2026-12-30T10:00:00Z');
 			expect(() => collapseRedState(now)).not.toThrow();
@@ -36,8 +39,16 @@ describe('red state helpers', () => {
 			expandRedState();
 			expect(isRedStateCollapsed(now + 60_000)).toBe(false);
 		} finally {
-			Storage.prototype.setItem = setItem;
+			Object.assign(Storage.prototype, { setItem, getItem, removeItem });
 		}
+	});
+
+	test('expanding in another tab (the stored deadline disappears) expands here too', () => {
+		const now = Date.parse('2026-12-30T10:00:00Z');
+		collapseRedState(now);
+		expect(isRedStateCollapsed(now + 60_000)).toBe(true);
+		localStorage.removeItem(RED_STATE_COLLAPSED_UNTIL_KEY);
+		expect(isRedStateCollapsed(now + 60_000)).toBe(false);
 	});
 
 	test('collapsing lasts half an hour, expanding ends it', () => {

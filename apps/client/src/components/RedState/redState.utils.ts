@@ -17,17 +17,16 @@ export const redStateAlertsHref = (): string =>
 // Re-exported so the banner's tests can assert what the view applies.
 export { RED_STATE_EXPRESSION };
 
-// The collapse deadline lives in localStorage so it survives a reload, with an
-// in-memory copy so a storage that refuses writes (quota, private mode) still collapses
-// for this page's lifetime.
+// The collapse deadline lives in localStorage so it survives a reload and so expanding
+// in one tab expands every tab; an in-memory copy is used only while the storage itself
+// is unusable (quota, private mode), so the collapse still works for this page's lifetime.
 let collapsedUntilMemory: number | null = null;
 export const isRedStateCollapsed = (now = Date.now()): boolean => {
-	if (collapsedUntilMemory !== null && collapsedUntilMemory > now) return true;
 	try {
 		const until = localStorage.getItem(RED_STATE_COLLAPSED_UNTIL_KEY);
 		return until !== null && Date.parse(until) > now;
 	} catch {
-		return false;
+		return collapsedUntilMemory !== null && collapsedUntilMemory > now;
 	}
 };
 

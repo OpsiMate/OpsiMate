@@ -21,7 +21,8 @@ export const SeveritySetupNote = ({ children }: SeveritySetupNoteProps) => (
 			Common synonyms (<code>P1</code>, <code>error</code>, <code>high</code>, <code>disaster</code>,{' '}
 			<code>low</code>, …) are mapped automatically; only <code>emergency</code>, <code>fatal</code>,{' '}
 			<code>p0</code> and <code>sev0</code> reach emergency, which puts the whole app in a red state while the
-			alert fires. Alerts without a recognized severity default to <code>warning</code>.
+			alert fires (not while it is silenced or muted by a policy). Alerts without a recognized severity default to{' '}
+			<code>warning</code>.
 		</p>
 	</div>
 );

@@ -2,6 +2,44 @@ import Database from 'better-sqlite3';
 import { SuperTest, Test } from 'supertest';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 import { setupDB, setupExpressApp, setupUserWithToken } from './setup';
+import { Alert, AlertSeverity, AlertStatus, computeAlertRedState } from '@OpsiMate/shared';
+
+const alertRow = (overrides: Partial<Alert>): Alert => ({
+	id: 'x',
+	alertName: 'x',
+	status: AlertStatus.FIRING,
+	severity: AlertSeverity.EMERGENCY,
+	type: 'Custom',
+	tags: {},
+	startsAt: '2026-12-30T08:00:00.000Z',
+	updatedAt: '2026-12-30T08:00:00.000Z',
+	isSilenced: false,
+	alertUrl: '',
+	createdAt: '2026-12-30T08:00:00.000Z',
+	...overrides,
+});
+
+// The shared computation itself, on rows the database can hold.
+describe('computeAlertRedState', () => {
+	test('orders by the parsed instant, puts unknown start times last, never throws on them', () => {
+		const offset = alertRow({ id: 'offset', startsAt: '2026-12-30T10:00:00+03:00' }); // 07:00Z
+		const later = alertRow({ id: 'later', startsAt: '2026-12-30T09:00:00.000Z' });
+		const unknown = alertRow({ id: 'unknown', startsAt: null as unknown as string });
+		const state = computeAlertRedState([later, unknown, offset]);
+		expect(state.alerts.map((a) => a.id)).toEqual(['offset', 'later', 'unknown']);
+		expect(state.since).toBe('2026-12-30T10:00:00+03:00');
+		expect(computeAlertRedState([unknown]).since).toBeNull();
+	});
+
+	test('silenced and muted emergencies do not count; other severities never do', () => {
+		const state = computeAlertRedState([
+			alertRow({ id: 'silenced', isSilenced: true }),
+			alertRow({ id: 'muted', isMuted: true }),
+			alertRow({ id: 'critical', severity: AlertSeverity.CRITICAL }),
+		]);
+		expect(state).toEqual({ active: false, count: 0, alerts: [], since: null });
+	});
+});
 
 interface RedStateBody {
 	active: boolean;

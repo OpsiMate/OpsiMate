@@ -31,14 +31,23 @@ export const RED_STATE_EXPRESSION = `severity = "${AlertSeverity.EMERGENCY}"`;
 const isRedStateAlert = (alert: Alert): boolean =>
 	getAlertSeverity(alert) === AlertSeverity.EMERGENCY && !alert.isSilenced && !alert.isMuted;
 
+// startsAt is nullable in storage and may carry an offset, so ordering goes by the
+// parsed instant, unknown times last; an unparseable earliest time leaves `since` null
+// rather than throwing on every poll.
+const startMs = (alert: Alert): number => {
+	const ms = alert.startsAt ? Date.parse(alert.startsAt) : Number.NaN;
+	return Number.isNaN(ms) ? Number.POSITIVE_INFINITY : ms;
+};
+
 export const computeAlertRedState = (activeAlerts: Alert[]): AlertRedState => {
-	const matching = activeAlerts.filter(isRedStateAlert).sort((a, b) => a.startsAt.localeCompare(b.startsAt));
+	const matching = activeAlerts.filter(isRedStateAlert).sort((a, b) => startMs(a) - startMs(b));
+	const earliest = matching[0];
 	return {
 		active: matching.length > 0,
 		count: matching.length,
 		alerts: matching
 			.slice(0, RED_STATE_MAX_LISTED)
-			.map((alert) => ({ id: alert.id, alertName: alert.alertName, startsAt: alert.startsAt })),
-		since: matching[0]?.startsAt ?? null,
+			.map((alert) => ({ id: alert.id, alertName: alert.alertName, startsAt: alert.startsAt ?? '' })),
+		since: earliest && Number.isFinite(startMs(earliest)) ? earliest.startsAt : null,
 	};
 };
