@@ -31,7 +31,7 @@ import {
 } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import { GripVertical, Phone, Plus, X } from 'lucide-react';
-import { useEffect, useId, useMemo, useState } from 'react';
+import { useId, useMemo, useState } from 'react';
 
 export interface OncallTeamDraft {
 	name: string;
@@ -112,21 +112,21 @@ const SortableMemberRow = ({ userId, index, user, disabled, onRemove }: Sortable
 
 // Create/edit an on-call team: name, rotation cadence, and the ordered member list
 // (the order is the call order — first member is on call first; drag rows to reorder).
-export const OncallTeamFormDialog = ({ open, team, users, saving, onClose, onSave }: OncallTeamFormDialogProps) => {
-	const id = useId();
-	const [name, setName] = useState('');
-	const [rotationDays, setRotationDays] = useState('');
-	const [userIds, setUserIds] = useState<string[]>([]);
-	const [addOpen, setAddOpen] = useState(false);
+export const OncallTeamFormDialog = (props: OncallTeamFormDialogProps) => (
+	<OncallTeamFormDialogContent key={`${props.open}-${props.team?.id ?? 'new'}`} {...props} />
+);
 
-	// Reset the draft each time the dialog opens; editing starts from the team's CURRENT
-	// call order (priority), so what the admin sees is what saving will keep.
-	useEffect(() => {
-		if (!open) return;
-		setName(team?.name ?? '');
-		setRotationDays(team?.rotationIntervalDays ? String(team.rotationIntervalDays) : '');
-		setUserIds(team ? [...team.members].sort((a, b) => a.priority - b.priority).map((m) => m.userId) : []);
-	}, [open, team]);
+const OncallTeamFormDialogContent = ({ open, team, users, saving, onClose, onSave }: OncallTeamFormDialogProps) => {
+	const id = useId();
+
+	const [name, setName] = useState(team?.name ?? '');
+	const [rotationDays, setRotationDays] = useState(
+		team?.rotationIntervalDays ? String(team.rotationIntervalDays) : ''
+	);
+	const [userIds, setUserIds] = useState<string[]>(
+		team ? [...team.members].sort((a, b) => a.priority - b.priority).map((m) => m.userId) : []
+	);
+	const [addOpen, setAddOpen] = useState(false);
 
 	const usersById = useMemo(() => new Map(users.map((u) => [u.id, u])), [users]);
 	const availableUsers = useMemo(() => users.filter((u) => !userIds.includes(u.id)), [users, userIds]);

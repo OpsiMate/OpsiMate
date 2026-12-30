@@ -42,8 +42,7 @@ import {
 import { ActionTypeIcon } from '@/components/Actions/ActionTypeIcon';
 import { EditableFieldsPicker } from '@/components/Actions/EditableFieldsPicker';
 import { Filter, Loader2, Play, Plus, Send, Trash2, Zap } from 'lucide-react';
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
-
+import { useId, useMemo, useRef, useState } from 'react';
 interface ActionFormDialogProps {
 	open: boolean;
 	onOpenChange: (open: boolean) => void;
@@ -73,7 +72,11 @@ const rowsToHeaders = (rows: HeaderRow[]): Record<string, string> | null => {
 	}, {});
 };
 
-export const ActionFormDialog = ({ open, onOpenChange, action }: ActionFormDialogProps) => {
+export const ActionFormDialog = (props: ActionFormDialogProps) => (
+	<ActionFormDialogContent key={`${props.open}-${props.action?.id ?? 'new'}`} {...props} />
+);
+
+const ActionFormDialogContent = ({ open, onOpenChange, action }: ActionFormDialogProps) => {
 	const typeId = useId();
 	const httpMethodId = useId();
 	const httpFireAndForgetId = useId();
@@ -84,44 +87,57 @@ export const ActionFormDialog = ({ open, onOpenChange, action }: ActionFormDialo
 	const updateMutation = useUpdateAction();
 	const testMutation = useTestAction();
 
-	const [name, setName] = useState('');
-	const [type, setType] = useState<ActionType>('slack');
+	const [name, setName] = useState(action?.name ?? '');
+	const [type, setType] = useState<ActionType>(action?.type ?? 'slack');
 
 	// Alert filter (empty = applies to all alerts)
-	const [nameContainsAny, setNameContainsAny] = useState<string[]>([]);
-	const [matcherGroups, setMatcherGroups] = useState<HeaderRow[][]>([]);
+	const [nameContainsAny, setNameContainsAny] = useState<string[]>(action ? getNameNeedles(action) : []);
+	const [matcherGroups, setMatcherGroups] = useState<HeaderRow[][]>(
+		action?.labelMatcherGroups?.length
+			? action.labelMatcherGroups.map((g) => g.map((m) => ({ ...m })))
+			: (action?.labelMatchers ?? []).length
+				? [(action?.labelMatchers ?? []).map((m) => ({ ...m }))]
+				: []
+	);
+
 	const { data: alerts = [] } = useAlerts();
 	const matcherSuggestions = useAlertTagKeys(alerts);
 
 	// Slack
-	const [slackWebhookUrl, setSlackWebhookUrl] = useState('');
-	const [slackChannel, setSlackChannel] = useState('');
-	const [slackMessage, setSlackMessage] = useState('');
+	const slackConfig = action?.type === 'slack' ? (action.config as SlackActionConfig) : undefined;
+	const [slackWebhookUrl, setSlackWebhookUrl] = useState(slackConfig?.webhookUrl ?? '');
+	const [slackChannel, setSlackChannel] = useState(slackConfig?.channel ?? '');
+	const [slackMessage, setSlackMessage] = useState(slackConfig?.messageTemplate ?? '');
 
 	// Teams
-	const [teamsWebhookUrl, setTeamsWebhookUrl] = useState('');
-	const [teamsTitle, setTeamsTitle] = useState('');
-	const [teamsMessage, setTeamsMessage] = useState('');
+	const teamsConfig = action?.type === 'teams' ? (action.config as TeamsActionConfig) : undefined;
+	const [teamsWebhookUrl, setTeamsWebhookUrl] = useState(teamsConfig?.webhookUrl ?? '');
+	const [teamsTitle, setTeamsTitle] = useState(teamsConfig?.titleTemplate ?? '');
+	const [teamsMessage, setTeamsMessage] = useState(teamsConfig?.messageTemplate ?? '');
 
 	// Jira
-	const [jiraBaseUrl, setJiraBaseUrl] = useState('');
-	const [jiraEmail, setJiraEmail] = useState('');
-	const [jiraApiToken, setJiraApiToken] = useState('');
-	const [jiraProjectKey, setJiraProjectKey] = useState('');
-	const [jiraIssueType, setJiraIssueType] = useState('Task');
-	const [jiraSummary, setJiraSummary] = useState('');
-	const [jiraDescription, setJiraDescription] = useState('');
+	const jiraConfig = action?.type === 'jira' ? (action.config as JiraActionConfig) : undefined;
+	const [jiraBaseUrl, setJiraBaseUrl] = useState(jiraConfig?.baseUrl ?? '');
+	const [jiraEmail, setJiraEmail] = useState(jiraConfig?.email ?? '');
+	const [jiraApiToken, setJiraApiToken] = useState(jiraConfig?.apiToken ?? '');
+	const [jiraProjectKey, setJiraProjectKey] = useState(jiraConfig?.projectKey ?? '');
+	const [jiraIssueType, setJiraIssueType] = useState(jiraConfig?.issueType ?? 'Task');
+	const [jiraSummary, setJiraSummary] = useState(jiraConfig?.summaryTemplate ?? '');
+	const [jiraDescription, setJiraDescription] = useState(jiraConfig?.descriptionTemplate ?? '');
 
 	// HTTP
-	const [httpUrl, setHttpUrl] = useState('');
-	const [httpMethod, setHttpMethod] = useState<HttpActionMethod>('POST');
-	const [httpHeaders, setHttpHeaders] = useState<HeaderRow[]>([]);
-	const [httpBody, setHttpBody] = useState('');
-	const [httpFireAndForget, setHttpFireAndForget] = useState(false);
-	const [httpEditableFields, setHttpEditableFields] = useState<HttpEditableField[]>([]);
+	const httpConfig = action?.type === 'http' ? (action.config as HttpActionConfig) : undefined;
+	const [httpUrl, setHttpUrl] = useState(httpConfig?.url ?? '');
+	const [httpMethod, setHttpMethod] = useState<HttpActionMethod>(httpConfig?.method ?? 'POST');
+	const [httpHeaders, setHttpHeaders] = useState<HeaderRow[]>(headersToRows(httpConfig?.headers));
+	const [httpBody, setHttpBody] = useState(httpConfig?.bodyTemplate ?? '');
+	const [httpFireAndForget, setHttpFireAndForget] = useState(httpConfig?.fireAndForget ?? false);
+	const [httpEditableFields, setHttpEditableFields] = useState<HttpEditableField[]>(httpConfig?.editableFields ?? []);
+	// On for a new action. Older saved actions without this field load as text.
+	const [httpBodyIsJson, setHttpBodyIsJson] = useState(httpConfig ? httpConfig.bodyFormat === 'json' : true);
+
 	// On for a new action (the body is JSON in almost every case). An action saved before
 	// the field existed loads as text: its behaviour does not change until the user says so.
-	const [httpBodyIsJson, setHttpBodyIsJson] = useState(true);
 
 	// Template variables offered by the picker under each templated field: the fixed
 	// alert fields plus one alert.tags.<key> per tag key seen on current alerts.
@@ -151,80 +167,6 @@ export const ActionFormDialog = ({ open, onOpenChange, action }: ActionFormDialo
 	const jiraDescriptionRef = useRef<HTMLTextAreaElement>(null);
 	const httpUrlRef = useRef<HTMLInputElement>(null);
 	const httpBodyRef = useRef<HTMLTextAreaElement>(null);
-
-	const resetTypeFields = () => {
-		setSlackWebhookUrl('');
-		setSlackChannel('');
-		setSlackMessage('');
-		setTeamsWebhookUrl('');
-		setTeamsTitle('');
-		setTeamsMessage('');
-		setJiraBaseUrl('');
-		setJiraEmail('');
-		setJiraApiToken('');
-		setJiraProjectKey('');
-		setJiraIssueType('Task');
-		setJiraSummary('');
-		setJiraDescription('');
-		setHttpUrl('');
-		setHttpMethod('POST');
-		setHttpHeaders([]);
-		setHttpBody('');
-		setHttpBodyIsJson(true);
-		setHttpFireAndForget(false);
-		setHttpEditableFields([]);
-	};
-
-	useEffect(() => {
-		if (!open) return;
-		resetTypeFields();
-		if (action) {
-			setName(action.name);
-			setType(action.type);
-			setNameContainsAny(getNameNeedles(action));
-			setMatcherGroups(
-				action.labelMatcherGroups?.length
-					? action.labelMatcherGroups.map((g) => g.map((m) => ({ ...m })))
-					: (action.labelMatchers ?? []).length
-						? [(action.labelMatchers ?? []).map((m) => ({ ...m }))]
-						: []
-			);
-			if (action.type === 'slack') {
-				const cfg = action.config as SlackActionConfig;
-				setSlackWebhookUrl(cfg.webhookUrl ?? '');
-				setSlackChannel(cfg.channel ?? '');
-				setSlackMessage(cfg.messageTemplate ?? '');
-			} else if (action.type === 'teams') {
-				const cfg = action.config as TeamsActionConfig;
-				setTeamsWebhookUrl(cfg.webhookUrl ?? '');
-				setTeamsTitle(cfg.titleTemplate ?? '');
-				setTeamsMessage(cfg.messageTemplate ?? '');
-			} else if (action.type === 'jira') {
-				const cfg = action.config as JiraActionConfig;
-				setJiraBaseUrl(cfg.baseUrl ?? '');
-				setJiraEmail(cfg.email ?? '');
-				setJiraApiToken(cfg.apiToken ?? '');
-				setJiraProjectKey(cfg.projectKey ?? '');
-				setJiraIssueType(cfg.issueType ?? 'Task');
-				setJiraSummary(cfg.summaryTemplate ?? '');
-				setJiraDescription(cfg.descriptionTemplate ?? '');
-			} else if (action.type === 'http') {
-				const cfg = action.config as HttpActionConfig;
-				setHttpUrl(cfg.url ?? '');
-				setHttpMethod(cfg.method ?? 'POST');
-				setHttpHeaders(headersToRows(cfg.headers));
-				setHttpBody(cfg.bodyTemplate ?? '');
-				setHttpBodyIsJson(cfg.bodyFormat === 'json');
-				setHttpFireAndForget(cfg.fireAndForget ?? false);
-				setHttpEditableFields(cfg.editableFields ?? []);
-			}
-		} else {
-			setName('');
-			setType('slack');
-			setNameContainsAny([]);
-			setMatcherGroups([]);
-		}
-	}, [open, action]);
 
 	// Why the JSON body cannot be saved, or null. Shown under the body field as it is typed.
 	const httpBodyProblem = useMemo(

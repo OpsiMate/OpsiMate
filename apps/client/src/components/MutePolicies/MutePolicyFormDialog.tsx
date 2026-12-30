@@ -23,7 +23,7 @@ import { useCreateMutePolicy, useUpdateMutePolicy } from '@/hooks/queries/mute-p
 import { MutePolicyPayload } from '@/lib/api';
 import { MutePolicy, getNameNeedles } from '@OpsiMate/shared';
 import { BellOff, Tag } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 
 type Matcher = { key: string; value: string };
 type MutePolicyMode = 'one-time' | 'recurring';
@@ -76,78 +76,46 @@ const PRESETS: Preset[] = [
 	{ label: '7d', minutes: 10080 },
 ];
 
-export const MutePolicyFormDialog = ({ open, onOpenChange, mutePolicy }: MutePolicyFormDialogProps) => {
+export const MutePolicyFormDialog = (props: MutePolicyFormDialogProps) => (
+	<MutePolicyFormDialogContent key={`${props.open}-${props.mutePolicy?.id ?? 'new'}`} {...props} />
+);
+
+const MutePolicyFormDialogContent = ({ open, onOpenChange, mutePolicy }: MutePolicyFormDialogProps) => {
 	const isEdit = !!mutePolicy;
 	const { toast } = useToast();
 	const createMutation = useCreateMutePolicy();
 	const updateMutation = useUpdateMutePolicy();
 
-	const [name, setName] = useState('');
-	const [nameContainsAny, setNameContainsAny] = useState<string[]>([]);
-	const [matcherGroups, setMatcherGroups] = useState<Matcher[][]>([]);
-	const [matchAll, setMatchAll] = useState(false);
+	const [name, setName] = useState(mutePolicy?.name ?? '');
+	const [nameContainsAny, setNameContainsAny] = useState<string[]>(mutePolicy ? getNameNeedles(mutePolicy) : []);
+	const [matcherGroups, setMatcherGroups] = useState<Matcher[][]>(
+		mutePolicy?.labelMatcherGroups?.length
+			? mutePolicy.labelMatcherGroups.map((g) => g.map((m) => ({ ...m })))
+			: (mutePolicy?.labelMatchers ?? []).length
+				? [(mutePolicy?.labelMatchers ?? []).map((m) => ({ ...m }))]
+				: []
+	);
+	const [matchAll, setMatchAll] = useState(!!mutePolicy?.matchAll);
 	const { data: alerts = [] } = useAlerts();
 	const matcherSuggestions = useAlertTagKeys(alerts);
-	const [reason, setReason] = useState('');
-	const [mode, setMode] = useState<MutePolicyMode>('one-time');
-	const [hasStart, setHasStart] = useState(false);
-	const [hasEnd, setHasEnd] = useState(true);
-	const [startsAt, setStartsAt] = useState('');
-	const [endsAt, setEndsAt] = useState('');
-	const [daysOfWeek, setDaysOfWeek] = useState<number[]>([]);
-	const [recurStartTime, setRecurStartTime] = useState('09:00');
-	const [recurEndTime, setRecurEndTime] = useState('17:00');
 
-	useEffect(() => {
-		if (!open) return;
-		if (mutePolicy) {
-			setName(mutePolicy.name);
-			setNameContainsAny(getNameNeedles(mutePolicy));
-			setMatcherGroups(
-				mutePolicy.labelMatcherGroups?.length
-					? mutePolicy.labelMatcherGroups.map((g) => g.map((m) => ({ ...m })))
-					: (mutePolicy.labelMatchers ?? []).length
-						? [(mutePolicy.labelMatchers ?? []).map((m) => ({ ...m }))]
-						: []
-			);
-			setMatchAll(!!mutePolicy.matchAll);
-			setReason(mutePolicy.reason ?? '');
-			if (mutePolicy.schedule) {
-				setMode('recurring');
-				setDaysOfWeek([...mutePolicy.schedule.daysOfWeek].sort((a, b) => a - b));
-				setRecurStartTime(mutePolicy.schedule.startTime);
-				setRecurEndTime(mutePolicy.schedule.endTime);
-				setHasStart(false);
-				setStartsAt('');
-				setHasEnd(true);
-				setEndsAt('');
-			} else {
-				setMode('one-time');
-				setHasStart(!!mutePolicy.startsAt);
-				setStartsAt(toLocalInputValue(mutePolicy.startsAt));
-				setHasEnd(!!mutePolicy.endsAt);
-				setEndsAt(toLocalInputValue(mutePolicy.endsAt));
-				setDaysOfWeek([]);
-				setRecurStartTime('09:00');
-				setRecurEndTime('17:00');
-			}
-		} else {
-			setName('');
-			setNameContainsAny([]);
-			setMatcherGroups([]);
-			setMatchAll(false);
-			setReason('');
-			setMode('one-time');
-			setHasStart(false);
-			setStartsAt('');
-			setHasEnd(true);
-			const inFourHours = new Date(Date.now() + 4 * 60 * 60 * 1000);
-			setEndsAt(toLocalInputValue(inFourHours.toISOString()));
-			setDaysOfWeek([]);
-			setRecurStartTime('09:00');
-			setRecurEndTime('17:00');
-		}
-	}, [open, mutePolicy]);
+	const [reason, setReason] = useState(mutePolicy?.reason ?? '');
+	const [mode, setMode] = useState<MutePolicyMode>(mutePolicy?.schedule ? 'recurring' : 'one-time');
+	const [hasStart, setHasStart] = useState(mutePolicy?.schedule ? false : !!mutePolicy?.startsAt);
+	const [hasEnd, setHasEnd] = useState(mutePolicy?.schedule ? true : mutePolicy ? !!mutePolicy.endsAt : true);
+	const [startsAt, setStartsAt] = useState(mutePolicy?.schedule ? '' : toLocalInputValue(mutePolicy?.startsAt));
+	const [endsAt, setEndsAt] = useState(
+		mutePolicy?.schedule
+			? ''
+			: mutePolicy
+				? toLocalInputValue(mutePolicy.endsAt)
+				: toLocalInputValue(new Date(Date.now() + 4 * 60 * 60 * 1000).toISOString())
+	);
+	const [daysOfWeek, setDaysOfWeek] = useState<number[]>(
+		mutePolicy?.schedule ? [...mutePolicy.schedule.daysOfWeek].sort((a, b) => a - b) : []
+	);
+	const [recurStartTime, setRecurStartTime] = useState(mutePolicy?.schedule?.startTime ?? '09:00');
+	const [recurEndTime, setRecurEndTime] = useState(mutePolicy?.schedule?.endTime ?? '17:00');
 
 	const toggleDay = (day: number) => {
 		setDaysOfWeek((prev) =>

@@ -31,7 +31,7 @@ import {
 } from '@OpsiMate/shared';
 import { Plus, Sparkles, Tag, Trash2, Wand2 } from 'lucide-react';
 import { AlertLinkIcon } from '@/components/Alerts/AlertLinkIcon';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 
 type KeyValue = { key: string; value: string };
 
@@ -203,20 +203,40 @@ const LinkRows = ({ rows, onChange }: LinkRowsProps) => (
 	</div>
 );
 
-export const EnrichmentFormDialog = ({ open, onOpenChange, enrichment, duplicateFrom }: EnrichmentFormDialogProps) => {
+export const EnrichmentFormDialog = (props: EnrichmentFormDialogProps) => {
+	const modeKey = props.enrichment
+		? `edit-${props.enrichment.id}`
+		: props.duplicateFrom
+			? `dup-${props.duplicateFrom.id}`
+			: 'new';
+
+	return <EnrichmentFormDialogContent key={`${props.open}-${modeKey}`} {...props} />;
+};
+
+const EnrichmentFormDialogContent = ({ open, onOpenChange, enrichment, duplicateFrom }: EnrichmentFormDialogProps) => {
 	const isEdit = !!enrichment;
 	const { toast } = useToast();
 	const createMutation = useCreateEnrichment();
 	const updateMutation = useUpdateEnrichment();
 
-	const [name, setName] = useState('');
-	const [nameContainsAny, setNameContainsAny] = useState<string[]>([]);
-	const [matcherGroups, setMatcherGroups] = useState<KeyValue[][]>([]);
-	const [matchAll, setMatchAll] = useState(false);
-	const [addFields, setAddFields] = useState<KeyValue[]>([]);
-	const [addLinks, setAddLinks] = useState<AlertLink[]>([]);
-	const [summaryTemplate, setSummaryTemplate] = useState('');
-	const [priority, setPriority] = useState('0');
+	const source = enrichment ?? duplicateFrom;
+
+	const [name, setName] = useState(source ? (enrichment ? source.name : `${source.name} (copy)`) : '');
+	const [nameContainsAny, setNameContainsAny] = useState<string[]>(source ? getNameNeedles(source) : []);
+	const [matcherGroups, setMatcherGroups] = useState<KeyValue[][]>(
+		source?.labelMatcherGroups?.length
+			? source.labelMatcherGroups.map((g) => g.map((m) => ({ ...m })))
+			: (source?.labelMatchers ?? []).length
+				? [(source?.labelMatchers ?? []).map((m) => ({ ...m }))]
+				: []
+	);
+	const [matchAll, setMatchAll] = useState(!!source?.matchAll);
+	const [addFields, setAddFields] = useState<KeyValue[]>((source?.addFields ?? []).map((f) => ({ ...f })));
+	const [addLinks, setAddLinks] = useState<AlertLink[]>((source?.addLinks ?? []).map((l) => ({ ...l })));
+	const [summaryTemplate, setSummaryTemplate] = useState(
+		source ? (source.summaryTemplate ?? '') : DEFAULT_SUMMARY_TEMPLATE
+	);
+	const [priority, setPriority] = useState(String(source?.priority ?? 0));
 
 	// Alert data feeds both the matcher suggestions and the template-variable picker —
 	// the SAME canonical alert.* vocabulary the action forms offer (the enrichment
@@ -241,38 +261,6 @@ export const EnrichmentFormDialog = ({ open, onOpenChange, enrichment, duplicate
 	);
 
 	const summaryRef = useRef<HTMLTextAreaElement>(null);
-
-	useEffect(() => {
-		if (!open) return;
-		// Editing loads the rule; "copy from existing" loads a source rule into a new draft.
-		const source = enrichment ?? duplicateFrom;
-		if (source) {
-			setName(enrichment ? source.name : `${source.name} (copy)`);
-			setNameContainsAny(getNameNeedles(source));
-			setMatcherGroups(
-				source.labelMatcherGroups?.length
-					? source.labelMatcherGroups.map((g) => g.map((m) => ({ ...m })))
-					: (source.labelMatchers ?? []).length
-						? [(source.labelMatchers ?? []).map((m) => ({ ...m }))]
-						: []
-			);
-			setMatchAll(!!source.matchAll);
-			setAddFields((source.addFields ?? []).map((f) => ({ ...f })));
-			setAddLinks((source.addLinks ?? []).map((l) => ({ ...l })));
-			setSummaryTemplate(source.summaryTemplate ?? '');
-			setPriority(String(source.priority ?? 0));
-		} else {
-			setName('');
-			setNameContainsAny([]);
-			setMatcherGroups([]);
-			setMatchAll(false);
-			setAddFields([]);
-			setAddLinks([]);
-			// Pre-fill with {{summary}} so the user keeps the existing summary and appends to it.
-			setSummaryTemplate(DEFAULT_SUMMARY_TEMPLATE);
-			setPriority('0');
-		}
-	}, [open, enrichment, duplicateFrom]);
 
 	const isValid = useMemo(() => {
 		if (!name.trim()) return false;
